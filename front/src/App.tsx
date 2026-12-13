@@ -2,12 +2,14 @@ import { useState, useEffect, useCallback } from "react"
 import Map from "./Map"
 import ToolBar from "./ToolBar"
 import DashboardLayout from "./DashboardLayout"
-import type { Card, Wire, Mode, Side, Projet } from "./types"
+import type { Card, Wire, Mode, Side, Projet, UserProfile } from "./types"
 import {
   apiFetchGet,
   apiFetchPost,
   apiFetchDelete,
   apiFetchUpdate,
+  apiFetchPatch,
+  apiFetchDeletePath,
   clearAuthTokens,
   hasStoredSession,
   setAuthExpiredListener,
@@ -19,6 +21,7 @@ const getErrorMessage = (error: unknown, fallback: string) =>
 
 function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(() => hasStoredSession())
+  const [user, setUser] = useState<UserProfile | null>(null)
   const [modeMenu, setModeMenu] = useState<"menu" | "canevas">("menu")
 
   const [projects, setProjects] = useState<Projet[]>([])
@@ -37,6 +40,7 @@ function App() {
   const handleLogout = useCallback(() => {
     clearAuthTokens()
     setIsAuthenticated(false)
+    setUser(null)
     setModeMenu("menu")
     setProjects([])
     setActiveProjectId(null)
@@ -64,6 +68,16 @@ function App() {
   useEffect(() => {
     if (!isAuthenticated) return
     let active = true
+
+    apiFetchGet("me/")
+      .then((profile: UserProfile) => {
+        if (active) {
+          setUser(profile)
+        }
+      })
+      .catch(() => {
+        // Handled by auth expiration listener if 401
+      })
 
     apiFetchGet("projects/")
       .then((data: Projet[]) => {
@@ -313,6 +327,23 @@ function App() {
     return () => window.removeEventListener("keydown", handleKeyDown, true)
   }, [selectedWire, removeWire])
 
+  const updateProfile = useCallback(async (data: { username: string; email: string }) => {
+    const updated: UserProfile = await apiFetchPatch("me/", data)
+    setUser(updated)
+  }, [])
+
+  const changePassword = useCallback(async (oldPassword: string, newPassword: string) => {
+    await apiFetchPost("me/password/", {
+      old_password: oldPassword,
+      new_password: newPassword,
+    })
+  }, [])
+
+  const deleteAccount = useCallback(async () => {
+    await apiFetchDeletePath("me/")
+    handleLogout()
+  }, [handleLogout])
+
   if (!isAuthenticated) {
     return <AuthPage onLoginSuccess={() => setIsAuthenticated(true)} />
   }
@@ -320,12 +351,16 @@ function App() {
   if (modeMenu === "menu" || activeProjectId === null) {
     return (
       <DashboardLayout
+        user={user}
         projets={projects}
         error={projectError}
         onOuvrirProjet={openProject}
         onCreerProjet={createProject}
         onRenommerProjet={renameProject}
         onSupprimerProjet={deleteProject}
+        onUpdateProfile={updateProfile}
+        onChangePassword={changePassword}
+        onDeleteAccount={deleteAccount}
         onLogout={handleLogout}
       />
     )

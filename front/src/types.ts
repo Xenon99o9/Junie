@@ -31,4 +31,10 @@ export type Wire = {
   toSide: Side
 }
 
+export type UserProfile = {
+  id: number
+  username: string
+  email: string
+}
+
 export type Mode = "select" | "connect"
