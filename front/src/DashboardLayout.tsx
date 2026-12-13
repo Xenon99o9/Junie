@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Home, Folder, LogOut } from 'lucide-react';
+import { Home, Folder, LogOut, LogIn } from 'lucide-react';
 import PageAccueil from './PageAccueil';
 import PageMesProjets from './PageMesProjets';
 import AccountModal from './AccountModal';
 import type { Projet, UserProfile } from './types';
 
 interface DashboardLayoutProps {
+  isGuest: boolean;
   user: UserProfile | null;
   projets: Projet[];
   error: string | null;
@@ -16,6 +17,7 @@ interface DashboardLayoutProps {
   onUpdateProfile: (data: { username: string; email: string }) => Promise<void>;
   onChangePassword: (oldPassword: string, newPassword: string) => Promise<void>;
   onDeleteAccount: () => Promise<void>;
+  onOpenAuth: () => void;
   onLogout: () => void;
 }
 
@@ -37,6 +39,7 @@ function getInitials(username: string): string {
 }
 
 export default function DashboardLayout({
+  isGuest,
   user,
   projets,
   error,
@@ -47,6 +50,7 @@ export default function DashboardLayout({
   onUpdateProfile,
   onChangePassword,
   onDeleteAccount,
+  onOpenAuth,
   onLogout,
 }: DashboardLayoutProps) {
   const [pageActive, setPageActive] = useState<ActivePage>('accueil');
@@ -76,12 +80,21 @@ export default function DashboardLayout({
         </nav>
 
         <div className="p-4 border-t border-gray-200">
-          <button
-            onClick={onLogout}
-            className="flex items-center w-full px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-          >
-            <LogOut className="w-5 h-5 mr-3" /> Déconnexion
-          </button>
+          {isGuest ? (
+            <button
+              onClick={onOpenAuth}
+              className="flex items-center w-full px-3 py-2 text-sm font-medium text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+            >
+              <LogIn className="w-5 h-5 mr-3" /> Se connecter
+            </button>
+          ) : (
+            <button
+              onClick={onLogout}
+              className="flex items-center w-full px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+            >
+              <LogOut className="w-5 h-5 mr-3" /> Déconnexion
+            </button>
+          )}
         </div>
       </aside>
 
@@ -91,22 +104,47 @@ export default function DashboardLayout({
             {pageActive === 'accueil' ? 'Tableau de bord' : 'Gestion des projets'}
           </span>
 
-          {user && (
+          {isGuest ? (
             <button
               type="button"
-              onClick={() => setAccountOpen(true)}
-              title="Gérer mon compte"
-              className="flex items-center gap-3 rounded-full pl-1.5 pr-3 py-1 hover:bg-gray-100 transition-colors"
+              onClick={onOpenAuth}
+              className="px-4 py-2 text-sm font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-sm"
             >
-              <span className="w-9 h-9 rounded-full bg-indigo-600 text-white font-semibold text-sm flex items-center justify-center shadow-sm">
-                {getInitials(user.username)}
-              </span>
-              <span className="text-sm font-medium text-gray-700 hidden sm:inline">
-                {user.username}
-              </span>
+              Se connecter / Créer un compte
             </button>
+          ) : (
+            user && (
+              <button
+                type="button"
+                onClick={() => setAccountOpen(true)}
+                title="Gérer mon compte"
+                className="flex items-center gap-3 rounded-full pl-1.5 pr-3 py-1 hover:bg-gray-100 transition-colors"
+              >
+                <span className="w-9 h-9 rounded-full bg-indigo-600 text-white font-semibold text-sm flex items-center justify-center shadow-sm">
+                  {getInitials(user.username)}
+                </span>
+                <span className="text-sm font-medium text-gray-700 hidden sm:inline">
+                  {user.username}
+                </span>
+              </button>
+            )
           )}
         </header>
+
+        {isGuest && (
+          <div className="bg-amber-50 border-b border-amber-200 px-8 py-2.5 flex items-center justify-between text-sm text-amber-900">
+            <span>
+              Mode invité : vous pouvez explorer et créer librement, vos modifications ne sont pas sauvegardées.
+            </span>
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="font-semibold text-indigo-700 hover:underline shrink-0 ml-4"
+            >
+              Se connecter pour sauvegarder
+            </button>
+          </div>
+        )}
 
         {error && (
           <div role="alert" className="mx-8 mt-4 rounded-lg bg-red-100 px-4 py-2 text-sm text-red-800">
