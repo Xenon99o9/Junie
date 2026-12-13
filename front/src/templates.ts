@@ -35,7 +35,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     description: "Partez d'une feuille blanche infinie.",
     accentClass: "from-slate-500 to-slate-700",
     defaultTitle: "Nouveau projet",
-    theme: "nord",
+    theme: "junie",
     background_pattern: "dots",
     wire_style: "curved",
     cards: [],
@@ -47,7 +47,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     description: "Idée centrale entourée de branches thématiques reliées.",
     accentClass: "from-indigo-500 to-purple-600",
     defaultTitle: "Mindmap",
-    theme: "nord",
+    theme: "junie",
     background_pattern: "dots",
     wire_style: "curved",
     cards: [
@@ -156,7 +156,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     description: "Colonnes À faire, En cours et Terminé prêtes à organiser.",
     accentClass: "from-emerald-500 to-teal-600",
     defaultTitle: "Tableau Kanban",
-    theme: "nord",
+    theme: "junie",
     background_pattern: "grid",
     wire_style: "straight",
     cards: [
@@ -271,7 +271,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     description: "Diagramme de flux avec étapes, décision Oui/Non et flèches étiquetées.",
     accentClass: "from-sky-500 to-blue-600",
     defaultTitle: "Flowchart",
-    theme: "nord",
+    theme: "junie",
     background_pattern: "grid",
     wire_style: "curved",
     cards: [
