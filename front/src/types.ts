@@ -14,6 +14,8 @@ export type BackgroundPattern = "dots" | "grid" | "none"
 
 export type WireStyle = "curved" | "straight" | "dashed"
 
+export type ArrowMode = "none" | "end" | "both"
+
 export type CardShadow = "none" | "sm" | "md" | "lg" | "xl"
 
 export type TextAlign = "left" | "center" | "right"
@@ -76,6 +78,8 @@ export type Wire = {
   color?: string
   style?: WireStyle | ""
   stroke_width?: number
+  label?: string
+  arrow_mode?: ArrowMode
 }
 
 export type UserProfile = {

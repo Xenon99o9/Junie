@@ -5,6 +5,7 @@ import PageMesProjets from './PageMesProjets';
 import PageCommunaute from './PageCommunaute';
 import AccountModal from './AccountModal';
 import type { Projet, UserProfile } from './types';
+import type { TemplateId } from './templates';
 
 interface DashboardLayoutProps {
   isGuest: boolean;
@@ -12,7 +13,7 @@ interface DashboardLayoutProps {
   projets: Projet[];
   error: string | null;
   onOuvrirProjet: (projectId: number) => void;
-  onCreerProjet: (title?: string) => Promise<void>;
+  onCreerProjet: (title?: string, templateId?: TemplateId) => Promise<void>;
   onRenommerProjet: (projectId: number, title: string) => Promise<void>;
   onTogglePublic: (projectId: number, nextPublic: boolean) => Promise<void>;
   onCopyPublicProject: (projectId: number) => Promise<void>;

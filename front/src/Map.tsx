@@ -2,7 +2,16 @@ import { useState, useRef, useEffect } from "react"
 import CardItem from "./CardItem"
 import ContextMenu, { type ContextMenuState } from "./ContextMenu"
 import Minimap from "./Minimap"
-import type { BackgroundPattern, Card, CardType, Side, Mode, Wire, WireStyle } from "./types"
+import type {
+  ArrowMode,
+  BackgroundPattern,
+  Card,
+  CardType,
+  Side,
+  Mode,
+  Wire,
+  WireStyle,
+} from "./types"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
 
 type CardPositionSnapshot = { id: number; x: number; y: number }
@@ -440,6 +449,44 @@ const Map = ({
       >
         {/* Calque des fils (placé en premier pour être en dessous des cartes) */}
         <svg className="absolute top-0 left-0 overflow-visible pointer-events-none z-0">
+          <defs>
+            {wires.map((wire) => {
+              const isSelected = selectedWire === wire.id
+              const resolvedColor = wire.color || defaultWireColor || ""
+              const markerFill = isSelected ? "currentColor" : resolvedColor || "currentColor"
+              const markerClass = isSelected
+                ? "text-accent"
+                : resolvedColor
+                  ? ""
+                  : "text-primary"
+              return (
+                <g key={`markers-${wire.id}`} className={markerClass}>
+                  <marker
+                    id={`arrow-end-${wire.id}`}
+                    viewBox="0 0 10 10"
+                    refX="8.5"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill={markerFill} />
+                  </marker>
+                  <marker
+                    id={`arrow-start-${wire.id}`}
+                    viewBox="0 0 10 10"
+                    refX="1.5"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto"
+                  >
+                    <path d="M 10 1 L 0 5 L 10 9 z" fill={markerFill} />
+                  </marker>
+                </g>
+              )
+            })}
+          </defs>
           {wires.map((wire) => {
             const fromCard = cardsById.get(wire.fromId)
             const toCard = cardsById.get(wire.toId)
@@ -450,8 +497,12 @@ const Map = ({
             const isSelected = selectedWire === wire.id
             const resolvedColor = wire.color || defaultWireColor || ""
             const resolvedStyle: WireStyle = (wire.style || defaultWireStyle) as WireStyle
+            const arrowMode: ArrowMode = wire.arrow_mode || "end"
             const strokeWidth = wire.stroke_width ?? 3
             const pathD = buildWirePath(start, end, wire.fromSide, wire.toSide, resolvedStyle)
+            const midX = (start.x + end.x) / 2
+            const midY = (start.y + end.y) / 2
+            const labelText = (wire.label || "").trim()
 
             return (
               <g
@@ -478,9 +529,39 @@ const Map = ({
                   strokeWidth={isSelected ? strokeWidth + 2 : strokeWidth}
                   strokeDasharray={resolvedStyle === "dashed" ? "8 6" : undefined}
                   strokeLinecap="round"
+                  markerEnd={
+                    arrowMode === "end" || arrowMode === "both"
+                      ? `url(#arrow-end-${wire.id})`
+                      : undefined
+                  }
+                  markerStart={
+                    arrowMode === "both" ? `url(#arrow-start-${wire.id})` : undefined
+                  }
                   className={isSelected ? "text-accent" : resolvedColor ? "" : "text-primary"}
                   pointerEvents="none"
                 />
+                {labelText && (
+                  <g transform={`translate(${midX}, ${midY})`} pointerEvents="none">
+                    <rect
+                      x={-(labelText.length * 4 + 12)}
+                      y={-12}
+                      width={labelText.length * 8 + 24}
+                      height={24}
+                      rx={12}
+                      className="fill-base-100 stroke-base-300"
+                      strokeWidth={1.5}
+                    />
+                    <text
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fontSize={12}
+                      fontWeight={600}
+                      className="fill-base-content select-none"
+                    >
+                      {labelText}
+                    </text>
+                  </g>
+                )}
               </g>
             )
           })}

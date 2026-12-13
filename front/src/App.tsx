@@ -6,6 +6,7 @@ import ProjectPreloader from "./ProjectPreloader"
 import DashboardLayout from "./DashboardLayout"
 import { useCollabSocket, type CollabEvent } from "./useCollabSocket"
 import { DEFAULT_THEME } from "./stickers"
+import { getTemplateById, type TemplateId } from "./templates"
 import type { Card, CardType, Wire, Mode, Side, Projet, UserProfile } from "./types"
 import {
   API_BASE_URL,
@@ -389,24 +390,109 @@ function App() {
   )
 
   const createProject = useCallback(
-    async (title?: string) => {
+    async (title?: string, templateId: TemplateId = "blank") => {
+      const template = getTemplateById(templateId)
+
       if (isGuest) {
-        if (title?.trim()) {
-          setGuestProject((prev) => ({ ...prev, title: title.trim() }))
-        }
+        const nextTitle = (title ?? "").trim() || `${template.defaultTitle} (non sauvegardé)`
+        setGuestProject({
+          ...createDefaultGuestProject(),
+          title: nextTitle,
+          theme: template.theme,
+          background_pattern: template.background_pattern,
+          wire_style: template.wire_style,
+        })
+        const tempToLocal = new globalThis.Map<number, number>()
+        const newCards: Card[] = template.cards.map((spec) => {
+          const id = nextLocalId()
+          tempToLocal.set(spec.tempId, id)
+          const { tempId: _ignored, ...rest } = spec
+          return { id, project: GUEST_PROJECT_ID, ...rest }
+        })
+        const newWires: Wire[] = template.wires
+          .map((w) => {
+            const fromId = tempToLocal.get(w.fromTempId)
+            const toId = tempToLocal.get(w.toTempId)
+            if (!fromId || !toId) return null
+            const wireObj: Wire = {
+              id: nextLocalId(),
+              project: GUEST_PROJECT_ID,
+              fromId,
+              fromSide: w.fromSide,
+              toId,
+              toSide: w.toSide,
+              label: w.label || "",
+              arrow_mode: w.arrow_mode || "end",
+              style: w.style ?? "",
+              color: w.color || "",
+            }
+            return wireObj
+          })
+          .filter((w): w is NonNullable<typeof w> => w !== null)
+
+        setCards(newCards)
+        setWires(newWires)
+        setSelectedIds([])
+        setSelectedWire(null)
+        setUndoStack([])
+        setRedoStack([])
         setActiveProjectId(GUEST_PROJECT_ID)
         setModeMenu("canevas")
         return
       }
-      const nextTitle = (title ?? "").trim() || `Nouveau projet ${projects.length + 1}`
+
+      const nextTitle =
+        (title ?? "").trim() ||
+        (templateId === "blank"
+          ? `Nouveau projet ${projects.length + 1}`
+          : `${template.defaultTitle} ${projects.length + 1}`)
       try {
         const created: Projet = await apiFetchPost("projects/", {
           title: nextTitle,
           description: "",
           public: false,
+          theme: template.theme,
+          background_pattern: template.background_pattern,
+          wire_style: template.wire_style,
         })
         setProjects((prev) => [created, ...prev])
         setProjectError(null)
+
+        if (template.cards.length > 0) {
+          const tempToSaved = new globalThis.Map<number, number>()
+          const savedCards: Card[] = []
+          for (const spec of template.cards) {
+            const { tempId, ...rest } = spec
+            const saved: Card = await apiFetchPost("cards/", {
+              project: created.id,
+              ...rest,
+            })
+            tempToSaved.set(tempId, saved.id)
+            savedCards.push(saved)
+          }
+          const savedWires: Wire[] = []
+          for (const w of template.wires) {
+            const fromId = tempToSaved.get(w.fromTempId)
+            const toId = tempToSaved.get(w.toTempId)
+            if (fromId && toId) {
+              const saved: Wire = await apiFetchPost("wires/", {
+                project: created.id,
+                fromId,
+                fromSide: w.fromSide,
+                toId,
+                toSide: w.toSide,
+                label: w.label || "",
+                arrow_mode: w.arrow_mode || "end",
+                style: w.style || "",
+                color: w.color || "",
+              })
+              savedWires.push(saved)
+            }
+          }
+          setCards(savedCards)
+          setWires(savedWires)
+        }
+
         openProject(created.id)
       } catch (error) {
         setProjectError(getErrorMessage(error, "Erreur lors de la création du projet"))

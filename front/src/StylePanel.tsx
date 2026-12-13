@@ -9,6 +9,7 @@ import {
   RotateCcw,
 } from "lucide-react"
 import type {
+  ArrowMode,
   BackgroundPattern,
   Card,
   CardShadow,
@@ -466,6 +467,39 @@ export default function StylePanel({
           <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">
             Fil sélectionné
           </h4>
+          <div>
+            <label className="block text-xs font-medium mb-1">Étiquette du fil</label>
+            <input
+              type="text"
+              placeholder="ex: Oui, Étape 2..."
+              value={selectedWire.label || ""}
+              onChange={(e) => onUpdateWire(selectedWire.id, { label: e.target.value })}
+              className="input input-bordered input-sm w-full"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Flèches</label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { value: "none", label: "Aucune" },
+                  { value: "end", label: "Fin" },
+                  { value: "both", label: "Double" },
+                ] as { value: ArrowMode; label: string }[]
+              ).map(({ value, label }) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => onUpdateWire(selectedWire.id, { arrow_mode: value })}
+                  className={`btn btn-xs ${
+                    (selectedWire.arrow_mode || "end") === value ? "btn-primary" : "btn-outline"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
           <ColorSwatchPicker
             label="Couleur du fil"
             value={selectedWire.color}
