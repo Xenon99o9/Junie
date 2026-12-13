@@ -11,6 +11,8 @@ type Props = {
   saveCardPosition: (id: number, x: number, y: number) => void
   updateCardText: (id: number, text: string) => void
   saveCardText: (id: number, text: string) => void
+  uploadCardImage: (id: number, file: File) => void
+  saveCardImageUrl: (id: number, imageUrl: string) => void
   updateCardPositionAndSize: (id: number, x: number, y: number, width: number, height: number) => void
   saveCardPositionAndSize: (id: number, x: number, y: number, width: number, height: number) => void
   removeCard: (id: number) => void
@@ -49,6 +51,8 @@ const Map = ({
   saveCardPosition,
   updateCardText,
   saveCardText,
+  uploadCardImage,
+  saveCardImageUrl,
   updateCardPositionAndSize,
   saveCardPositionAndSize,
   removeCard,
@@ -288,6 +292,8 @@ const Map = ({
             onPointerDown={handlePointerDown}
             updateCardText={updateCardText}
             saveCardText={saveCardText}
+            uploadCardImage={uploadCardImage}
+            saveCardImageUrl={saveCardImageUrl}
             updateCardPositionAndSize={updateCardPositionAndSize}
             saveCardPositionAndSize={saveCardPositionAndSize}
             removeCard={removeCard}

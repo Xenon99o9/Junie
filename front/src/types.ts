@@ -1,7 +1,12 @@
+export type CardType = "text" | "image" | "image_text"
+
 export type Card = {
   id: number
   project: number
+  card_type: CardType
   text: string
+  image?: string | null
+  image_url?: string | null
   x: number
   y: number
   width: number

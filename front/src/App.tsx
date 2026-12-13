@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react"
 import Map from "./Map"
 import ToolBar from "./ToolBar"
 import DashboardLayout from "./DashboardLayout"
-import type { Card, Wire, Mode, Side, Projet, UserProfile } from "./types"
+import type { Card, CardType, Wire, Mode, Side, Projet, UserProfile } from "./types"
 import {
   apiFetchGet,
   apiFetchPost,
@@ -10,6 +10,7 @@ import {
   apiFetchUpdate,
   apiFetchPatch,
   apiFetchDeletePath,
+  apiFetchPatchFormData,
   clearAuthTokens,
   hasStoredSession,
   setAuthExpiredListener,
@@ -230,6 +231,23 @@ function App() {
   const saveCardText = (id: number, text: string) =>
     saveCardPatch(id, { text })
 
+  const uploadCardImage = async (id: number, file: File) => {
+    const formData = new FormData()
+    formData.append("image", file)
+    try {
+      const updated: Card = await apiFetchPatchFormData("cards", id, formData)
+      setCards((prevCards) => prevCards.map((card) => (card.id === id ? updated : card)))
+      setCardError(null)
+    } catch (error) {
+      setCardError(getErrorMessage(error, "Erreur lors de l'envoi de l'image"))
+    }
+  }
+
+  const saveCardImageUrl = (id: number, imageUrl: string) => {
+    patchCardLocal(id, { image_url: imageUrl || null, image: null })
+    saveCardPatch(id, { image_url: imageUrl || null, image: null })
+  }
+
   const updateCardPositionAndSize = (
     id: number,
     x: number,
@@ -246,15 +264,17 @@ function App() {
     height: number,
   ) => saveCardPatch(id, { x, y, width, height })
 
-  const addCard = async () => {
+  const addCard = async (cardType: CardType = "text") => {
     if (activeProjectId === null) return
+    const isImageCard = cardType === "image" || cardType === "image_text"
     const defaultCard = {
       project: activeProjectId,
-      text: "Text",
+      card_type: cardType,
+      text: cardType === "image" ? "" : "Text",
       x: 0,
       y: 0,
-      width: 100,
-      height: 100,
+      width: isImageCard ? 220 : 120,
+      height: cardType === "image_text" ? 220 : isImageCard ? 160 : 100,
       index: 10,
     }
 
@@ -381,6 +401,8 @@ function App() {
         saveCardPosition={saveCardPosition}
         updateCardText={updateCardText}
         saveCardText={saveCardText}
+        uploadCardImage={uploadCardImage}
+        saveCardImageUrl={saveCardImageUrl}
         updateCardPositionAndSize={updateCardPositionAndSize}
         saveCardPositionAndSize={saveCardPositionAndSize}
         removeCard={removeCard}
