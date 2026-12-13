@@ -1,5 +1,10 @@
+import io
+import tempfile
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from django.urls import reverse
+from PIL import Image
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -278,3 +283,87 @@ class UserSearchTests(APITestCase):
         self.assertEqual(set(res.data[0].keys()), {"id", "username"})
         self.assertEqual(res.data[0]["id"], self.bob.id)
         self.assertEqual(res.data[0]["username"], "bob_design")
+
+
+class CardImageTypesTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="alice", email="alice@example.com", password="StrongPassword!2026"
+        )
+        self.project = Project.objects.create(owner=self.user, title="Media Board")
+        self.client.force_authenticate(user=self.user)
+
+    def _make_png(self, name="test.png"):
+        buf = io.BytesIO()
+        Image.new("RGB", (10, 10), color="red").save(buf, format="PNG")
+        return SimpleUploadedFile(name, buf.getvalue(), content_type="image/png")
+
+    def test_create_image_and_image_text_cards_with_external_url(self):
+        res_img = self.client.post(
+            "/api/cards/",
+            {
+                "project": self.project.id,
+                "card_type": "image",
+                "image_url": "https://example.com/photo.png",
+                "x": 0,
+                "y": 0,
+                "width": 200,
+                "height": 180,
+                "index": 10,
+            },
+            format="json",
+        )
+        self.assertEqual(res_img.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_img.data["card_type"], "image")
+        self.assertEqual(res_img.data["image_url"], "https://example.com/photo.png")
+
+        res_both = self.client.post(
+            "/api/cards/",
+            {
+                "project": self.project.id,
+                "card_type": "image_text",
+                "text": "Caption",
+                "image_url": "https://example.com/photo2.png",
+                "x": 50,
+                "y": 50,
+                "width": 220,
+                "height": 220,
+                "index": 11,
+            },
+            format="json",
+        )
+        self.assertEqual(res_both.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_both.data["card_type"], "image_text")
+        self.assertEqual(res_both.data["text"], "Caption")
+
+    def test_upload_image_file_and_reject_oversized(self):
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                card = Card.objects.create(
+                    project=self.project,
+                    card_type="image",
+                    x=0,
+                    y=0,
+                    width=200,
+                    height=180,
+                    index=10,
+                )
+                res_ok = self.client.patch(
+                    f"/api/cards/{card.id}/",
+                    {"image": self._make_png()},
+                    format="multipart",
+                )
+                self.assertEqual(res_ok.status_code, status.HTTP_200_OK)
+                self.assertTrue(res_ok.data["image"])
+
+                oversized = SimpleUploadedFile(
+                    "huge.png",
+                    b"\x89PNG\r\n\x1a\n" + b"0" * (5 * 1024 * 1024 + 10),
+                    content_type="image/png",
+                )
+                res_big = self.client.patch(
+                    f"/api/cards/{card.id}/",
+                    {"image": oversized},
+                    format="multipart",
+                )
+                self.assertEqual(res_big.status_code, status.HTTP_400_BAD_REQUEST)

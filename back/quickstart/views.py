@@ -1,5 +1,5 @@
 from django.contrib.auth.models import Group, User
-from rest_framework import generics, permissions, status, viewsets
+from rest_framework import generics, parsers, permissions, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
@@ -68,6 +68,7 @@ class ProjectScopedMixin:
 class CardViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
     queryset = Card.objects.all()
     serializer_class = CardSerializer
+    parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
 
 class WireViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
