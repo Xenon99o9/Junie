@@ -7,6 +7,7 @@ import PageAPropos from './PageAPropos';
 import AccountModal from './AccountModal';
 import type { Projet, UserProfile } from './types';
 import type { TemplateId } from './templates';
+import type { ProjectDetailsPatch } from './ProjectSettingsModal';
 import { getTabPath, type DashboardTab } from './router';
 import { LanguageToggle } from './i18n';
 import { useI18n } from './i18nContext';
@@ -21,6 +22,7 @@ interface DashboardLayoutProps {
   onOuvrirProjet: (projectId: number) => void;
   onCreerProjet: (title?: string, templateId?: TemplateId) => Promise<void>;
   onRenommerProjet: (projectId: number, title: string) => Promise<void>;
+  onUpdateProjectDetails: (projectId: number, patch: ProjectDetailsPatch) => Promise<void>;
   onTogglePublic: (projectId: number, nextPublic: boolean) => Promise<void>;
   onCopyPublicProject: (projectId: number) => Promise<void>;
   onSupprimerProjet: (projectId: number) => Promise<void>;
@@ -58,6 +60,7 @@ export default function DashboardLayout({
   onOuvrirProjet,
   onCreerProjet,
   onRenommerProjet,
+  onUpdateProjectDetails,
   onTogglePublic,
   onCopyPublicProject,
   onSupprimerProjet,
@@ -231,9 +234,12 @@ export default function DashboardLayout({
           ) : pageActive === 'projets' ? (
             <PageMesProjets
               projets={projets}
+              currentUser={user}
+              isGuest={isGuest}
               onOuvrirProjet={onOuvrirProjet}
               onCreerProjet={onCreerProjet}
               onRenommerProjet={onRenommerProjet}
+              onUpdateProjectDetails={onUpdateProjectDetails}
               onTogglePublic={onTogglePublic}
               onSupprimerProjet={onSupprimerProjet}
             />

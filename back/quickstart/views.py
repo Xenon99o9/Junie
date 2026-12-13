@@ -97,7 +97,15 @@ class ProjectViewSet(viewsets.ModelViewSet):
             return Project.objects.filter(pk=collab_project.pk)
         if not self.request.user.is_authenticated:
             return Project.objects.none()
-        return Project.objects.filter(owner=self.request.user).order_by("-updated_at", "-id")
+        return (
+            Project.objects.filter(
+                Q(owner=self.request.user) | Q(collaborators=self.request.user)
+            )
+            .select_related("owner")
+            .prefetch_related("collaborators", "cards", "wires")
+            .distinct()
+            .order_by("-updated_at", "-id")
+        )
 
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
@@ -121,7 +129,9 @@ class ProjectScopedMixin:
             return super().get_queryset().filter(project=collab_project)
         if not self.request.user.is_authenticated:
             return super().get_queryset().none()
-        qs = super().get_queryset().filter(project__owner=self.request.user)
+        qs = super().get_queryset().filter(
+            Q(project__owner=self.request.user) | Q(project__collaborators=self.request.user)
+        ).distinct()
         project_id = self.request.query_params.get("project")
         if project_id is not None:
             qs = qs.filter(project_id=project_id)
