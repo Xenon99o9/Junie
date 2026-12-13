@@ -441,6 +441,8 @@ class CustomizationTests(APITestCase):
                 "color": "#22c55e",
                 "style": "dashed",
                 "stroke_width": 5,
+                "label": "Étape suivante",
+                "arrow_mode": "both",
             },
             format="json",
         )
@@ -448,6 +450,8 @@ class CustomizationTests(APITestCase):
         self.assertEqual(res_wire.data["color"], "#22c55e")
         self.assertEqual(res_wire.data["style"], "dashed")
         self.assertEqual(res_wire.data["stroke_width"], 5)
+        self.assertEqual(res_wire.data["label"], "Étape suivante")
+        self.assertEqual(res_wire.data["arrow_mode"], "both")
 
     def test_default_theme_is_nord_and_rich_card_styles_persist(self):
         self.assertEqual(self.project.theme, "nord")

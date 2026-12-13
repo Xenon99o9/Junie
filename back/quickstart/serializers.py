@@ -136,7 +136,24 @@ class CardSerializer(serializers.ModelSerializer):
 class WireSerializer(serializers.ModelSerializer):
     class Meta:
         model = Wire
-        fields = ['id', 'project', 'fromId', 'fromSide', 'toId', 'toSide', 'color', 'style', 'stroke_width']
+        fields = [
+            'id',
+            'project',
+            'fromId',
+            'fromSide',
+            'toId',
+            'toSide',
+            'color',
+            'style',
+            'stroke_width',
+            'label',
+            'arrow_mode',
+        ]
+
+    def validate_arrow_mode(self, value):
+        if value not in {"none", "end", "both"}:
+            raise serializers.ValidationError("Mode de flèche invalide (none, end ou both).")
+        return value
 
     def validate_stroke_width(self, value):
         if not 1 <= value <= 10:
