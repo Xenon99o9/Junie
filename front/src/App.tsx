@@ -2,11 +2,18 @@ import { useState, useEffect, useCallback, useRef } from "react"
 import Map from "./Map"
 import ToolBar from "./ToolBar"
 import StylePanel from "./StylePanel"
+import SearchBar from "./SearchBar"
 import ProjectPreloader from "./ProjectPreloader"
 import DashboardLayout from "./DashboardLayout"
 import { useCollabSocket, type CollabEvent } from "./useCollabSocket"
 import { DEFAULT_THEME } from "./stickers"
 import { getTemplateById, type TemplateId } from "./templates"
+import {
+  exportBoardAsJson,
+  exportBoardAsPng,
+  exportBoardAsSvg,
+  parseImportedBoardJson,
+} from "./utils/exportBoard"
 import type { Card, CardType, Wire, Mode, Side, Projet, UserProfile } from "./types"
 import {
   API_BASE_URL,
@@ -106,6 +113,10 @@ function App() {
   const [selectedWire, setSelectedWire] = useState<number | null>(null)
   const [snapToGrid, setSnapToGrid] = useState(false)
   const [stylePanelOpen, setStylePanelOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [focusTarget, setFocusTarget] = useState<{ x: number; y: number; seq: number } | null>(
+    null,
+  )
   const [undoStack, setUndoStack] = useState<HistoryAction[]>([])
   const [redoStack, setRedoStack] = useState<HistoryAction[]>([])
   const [wireError, setWireError] = useState<string | null>(null)
@@ -1035,7 +1046,10 @@ function App() {
       const mod = event.ctrlKey || event.metaKey
       const key = event.key.toLowerCase()
 
-      if (mod && key === "z" && !event.shiftKey) {
+      if (mod && key === "f") {
+        event.preventDefault()
+        setSearchOpen(true)
+      } else if (mod && key === "z" && !event.shiftKey) {
         event.preventDefault()
         handleUndo()
       } else if ((mod && key === "y") || (mod && key === "z" && event.shiftKey)) {
@@ -1273,6 +1287,84 @@ function App() {
     }
   }
 
+  const importBoardJson = async (file: File) => {
+    if (activeProjectId === null) return
+    try {
+      const text = await file.text()
+      const parsed = parseImportedBoardJson(text)
+      const idMap = new globalThis.Map<number, number>()
+      const createdCards: Card[] = []
+
+      for (const raw of parsed.cards) {
+        const payload = {
+          project: activeProjectId,
+          card_type: raw.card_type || "text",
+          text: raw.text || "",
+          image_url: raw.image_url || null,
+          sticker_name: raw.sticker_name || "",
+          background_color: raw.background_color || "",
+          text_color: raw.text_color || "",
+          border_color: raw.border_color || "",
+          border_width: raw.border_width ?? 2,
+          border_radius: raw.border_radius ?? 12,
+          shadow: raw.shadow || "md",
+          text_align: raw.text_align || "center",
+          font_family: raw.font_family || "sans",
+          font_size: raw.font_size ?? 16,
+          font_bold: Boolean(raw.font_bold),
+          font_italic: Boolean(raw.font_italic),
+          font_underline: Boolean(raw.font_underline),
+          opacity: raw.opacity ?? 1,
+          x: Number(raw.x ?? 0),
+          y: Number(raw.y ?? 0),
+          width: Number(raw.width ?? 140),
+          height: Number(raw.height ?? 100),
+          index: Number(raw.index ?? 10),
+        }
+        if (isLocalOnly) {
+          const local: Card = { id: nextLocalId(), ...payload }
+          if (typeof raw.id === "number") idMap.set(raw.id, local.id)
+          createdCards.push(local)
+        } else {
+          const saved: Card = await apiFetchPost("cards/", payload)
+          if (typeof raw.id === "number") idMap.set(raw.id, saved.id)
+          createdCards.push(saved)
+        }
+      }
+
+      const createdWires: Wire[] = []
+      for (const rawW of parsed.wires) {
+        const mappedFrom = typeof rawW.fromId === "number" ? idMap.get(rawW.fromId) : undefined
+        const mappedTo = typeof rawW.toId === "number" ? idMap.get(rawW.toId) : undefined
+        if (!mappedFrom || !mappedTo) continue
+        const payload = {
+          project: activeProjectId,
+          fromId: mappedFrom,
+          fromSide: rawW.fromSide || "e",
+          toId: mappedTo,
+          toSide: rawW.toSide || "w",
+          color: rawW.color || "",
+          style: rawW.style ?? "",
+          stroke_width: rawW.stroke_width ?? 3,
+          label: rawW.label || "",
+          arrow_mode: rawW.arrow_mode || "end",
+        }
+        if (isLocalOnly) {
+          createdWires.push({ id: nextLocalId(), ...payload })
+        } else {
+          const saved: Wire = await apiFetchPost("wires/", payload)
+          createdWires.push(saved)
+        }
+      }
+
+      setCards((prev) => [...createdCards, ...prev])
+      setWires((prev) => [...prev, ...createdWires])
+      setCardError(null)
+    } catch (error) {
+      setCardError(getErrorMessage(error, "Erreur lors de l'import JSON"))
+    }
+  }
+
   if (showAuthView && !isAuthenticated) {
     return (
       <AuthPage
@@ -1399,6 +1491,7 @@ function App() {
         backgroundPattern={activeProject?.background_pattern}
         defaultWireColor={activeProject?.wire_color}
         defaultWireStyle={activeProject?.wire_style}
+        focusTarget={focusTarget}
       />
       {errorAlerts.map(
         ({ key, message, topClass }) =>
@@ -1421,6 +1514,21 @@ function App() {
         onDuplicateSelected={() => void duplicateSelectedCards()}
         snapToGrid={snapToGrid}
         onToggleSnapToGrid={() => setSnapToGrid((prev) => !prev)}
+        onOpenSearch={() => setSearchOpen(true)}
+        onExportPng={() => {
+          if (activeProject) {
+            void exportBoardAsPng(activeProject, cards, wires).catch((err: unknown) =>
+              setCardError(getErrorMessage(err, "Erreur lors de l'export PNG")),
+            )
+          }
+        }}
+        onExportSvg={() => {
+          if (activeProject) exportBoardAsSvg(activeProject, cards, wires)
+        }}
+        onExportJson={() => {
+          if (activeProject) exportBoardAsJson(activeProject, cards, wires)
+        }}
+        onImportJson={(file) => void importBoardJson(file)}
         onRetourMenu={() => {
           if (isSharedView || isCollabView) {
             window.history.replaceState({}, document.title, window.location.pathname)
@@ -1449,6 +1557,21 @@ function App() {
         shareToken={!isLocalOnly ? activeProject?.share_token : undefined}
         collabToken={!isLocalOnly ? activeProject?.collab_token : undefined}
       />
+      {searchOpen && (
+        <SearchBar
+          cards={cards}
+          onSelectCard={(card) => {
+            setSelectedIds([card.id])
+            setSelectedWire(null)
+            setFocusTarget((prev) => ({
+              x: card.x,
+              y: card.y,
+              seq: (prev?.seq ?? 0) + 1,
+            }))
+          }}
+          onClose={() => setSearchOpen(false)}
+        />
+      )}
       {stylePanelOpen && activeProject && (
         <StylePanel
           project={activeProject}
