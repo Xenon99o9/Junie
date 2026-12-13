@@ -439,11 +439,43 @@ class CustomizationTests(APITestCase):
                 "toId": 2,
                 "toSide": "s",
                 "color": "#22c55e",
+                "style": "dashed",
+                "stroke_width": 5,
             },
             format="json",
         )
         self.assertEqual(res_wire.status_code, status.HTTP_201_CREATED)
         self.assertEqual(res_wire.data["color"], "#22c55e")
+        self.assertEqual(res_wire.data["style"], "dashed")
+        self.assertEqual(res_wire.data["stroke_width"], 5)
+
+    def test_default_theme_is_nord_and_rich_card_styles_persist(self):
+        self.assertEqual(self.project.theme, "nord")
+        res = self.client.post(
+            "/api/cards/",
+            {
+                "project": self.project.id,
+                "card_type": "text",
+                "text": "Styled",
+                "border_color": "#6366f1",
+                "border_width": 4,
+                "border_radius": 20,
+                "shadow": "xl",
+                "text_align": "left",
+                "font_underline": True,
+                "x": 0,
+                "y": 0,
+                "width": 160,
+                "height": 120,
+                "index": 10,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["border_radius"], 20)
+        self.assertEqual(res.data["shadow"], "xl")
+        self.assertEqual(res.data["text_align"], "left")
+        self.assertTrue(res.data["font_underline"])
 
 
 class OAuthQuickLoginTests(APITestCase):
