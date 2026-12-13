@@ -1,9 +1,11 @@
 from django.contrib.auth.models import Group, User
 from rest_framework import generics, permissions, viewsets
+from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .models import Card, Project, Wire
 from .serializers import (
     CardSerializer,
+    EmailOrUsernameTokenObtainPairSerializer,
     GroupSerializer,
     ProjectSerializer,
     RegisterSerializer,
@@ -48,3 +50,11 @@ class WireViewSet(viewsets.ModelViewSet):
 class RegisterView(generics.CreateAPIView):
     queryset = User.objects.all()
     serializer_class = RegisterSerializer
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+
+class LoginView(TokenObtainPairView):
+    serializer_class = EmailOrUsernameTokenObtainPairSerializer
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
