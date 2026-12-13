@@ -142,10 +142,13 @@ function App() {
 
   const pushToast = useCallback((message: string, kind: ToastItem["kind"] = "info") => {
     const id = toastIdRef.current++
-    setToasts((prev) => [...prev.slice(-3), { id, kind, message }])
+    setToasts((prev) => {
+      const filtered = prev.filter((t) => t.message !== message)
+      return [...filtered.slice(-2), { id, kind, message }]
+    })
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id))
-    }, 3200)
+    }, 2600)
   }, [])
 
   const trackSave = useCallback(async <T,>(promise: Promise<T>): Promise<T> => {
@@ -1126,7 +1129,6 @@ function App() {
           setSearchOpen(false)
         } else if (mode === "connect") {
           setMode("select")
-          pushToast("Mode classique (sélection) activé.", "info")
         } else if (selectedIds.length > 0 || selectedWire !== null) {
           setSelectedIds([])
           setSelectedWire(null)
@@ -1136,35 +1138,27 @@ function App() {
       } else if (!mod && !event.altKey) {
         if (key === "c") {
           event.preventDefault()
-          setMode((prev) => {
-            const next = prev === "connect" ? "select" : "connect"
-            if (next === "connect") {
-              setSelectedIds([])
-              pushToast("Mode : Relier les cartes (V ou Échap pour revenir).", "info")
-            } else {
-              pushToast("Mode classique (sélection) activé.", "info")
-            }
-            return next
-          })
+          const next = mode === "connect" ? "select" : "connect"
+          setMode(next)
+          if (next === "connect") {
+            setSelectedIds([])
+          }
         } else if (key === "v") {
           event.preventDefault()
           if (mode !== "select") {
             setMode("select")
-            pushToast("Mode classique (sélection) activé.", "info")
           }
         } else if (key === "n") {
           event.preventDefault()
           void addCard("text")
         } else if (key === "g") {
           event.preventDefault()
-          setSnapToGrid((prev) => {
-            const next = !prev
-            pushToast(
-              next ? "Aimantation grille activée (20px)." : "Aimantation grille désactivée.",
-              "info",
-            )
-            return next
-          })
+          const next = !snapToGrid
+          setSnapToGrid(next)
+          pushToast(
+            next ? "Aimantation grille activée (20px)." : "Aimantation grille désactivée.",
+            "info",
+          )
         } else if (key === "p") {
           event.preventDefault()
           setStylePanelOpen((prev) => !prev)
