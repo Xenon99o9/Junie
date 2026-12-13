@@ -35,7 +35,7 @@ export default function PageMesProjets({
 
   const handleShare = async (projet: Projet) => {
     if (!projet.share_token) return;
-    const shareUrl = `${window.location.origin}/?share=${projet.share_token}`;
+    const shareUrl = `${window.location.origin}/partage/${projet.share_token}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopiedId(projet.id);

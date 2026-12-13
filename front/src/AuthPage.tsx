@@ -2,6 +2,8 @@ import { useState, useEffect, type FormEvent } from 'react';
 import { API_BASE_URL, setAuthTokens } from './fetch';
 
 interface AuthPageProps {
+  initialMode?: 'login' | 'register';
+  onModeChange?: (mode: 'login' | 'register') => void;
   onLoginSuccess: () => void;
   onCancel?: () => void;
 }
@@ -39,8 +41,13 @@ function hasOAuthCallback(): boolean {
   return Boolean(params.get('code') && (state === 'oauth_google' || state === 'oauth_github'));
 }
 
-export default function AuthPage({ onLoginSuccess, onCancel }: AuthPageProps) {
-  const [isLoginView, setIsLoginView] = useState(true);
+export default function AuthPage({
+  initialMode = 'login',
+  onModeChange,
+  onLoginSuccess,
+  onCancel,
+}: AuthPageProps) {
+  const [isLoginView, setIsLoginView] = useState(initialMode === 'login');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -297,7 +304,9 @@ export default function AuthPage({ onLoginSuccess, onCancel }: AuthPageProps) {
           <button
             type="button"
             onClick={() => {
-              setIsLoginView(!isLoginView);
+              const nextIsLogin = !isLoginView;
+              setIsLoginView(nextIsLogin);
+              onModeChange?.(nextIsLogin ? 'login' : 'register');
               setMessage('');
             }}
             className="text-indigo-600 font-semibold ml-1.5 hover:underline focus:outline-none"
