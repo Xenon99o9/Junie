@@ -3,6 +3,7 @@ import { API_BASE_URL, setAuthTokens } from './fetch';
 
 interface AuthPageProps {
   onLoginSuccess: () => void;
+  onCancel?: () => void;
 }
 
 interface OAuthProviderConfig {
@@ -38,7 +39,7 @@ function hasOAuthCallback(): boolean {
   return Boolean(params.get('code') && (state === 'oauth_google' || state === 'oauth_github'));
 }
 
-export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
+export default function AuthPage({ onLoginSuccess, onCancel }: AuthPageProps) {
   const [isLoginView, setIsLoginView] = useState(true);
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -146,11 +147,26 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
           setIsLoginView(true);
           setPassword('');
         }
-      } else if (isLoginView) {
-        setMessage('Identifiant ou mot de passe incorrect.');
+      } else if (response.status >= 500) {
+        setMessage(
+          `Erreur serveur (HTTP ${response.status}). Vérifiez que le backend Django est démarré et migré.`,
+        );
       } else {
-        const errorData = await response.json();
-        setMessage(formatErrorResponse(errorData));
+        const rawText = await response.text();
+        try {
+          const errorData = JSON.parse(rawText);
+          setMessage(
+            isLoginView && response.status === 401
+              ? 'Identifiant ou mot de passe incorrect.'
+              : formatErrorResponse(errorData),
+          );
+        } catch {
+          setMessage(
+            isLoginView
+              ? 'Identifiant ou mot de passe incorrect.'
+              : 'Erreur lors de la création du compte.',
+          );
+        }
       }
     } catch (error) {
       console.error(error);
@@ -289,6 +305,18 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
             {isLoginView ? "S'inscrire" : 'Se connecter'}
           </button>
         </div>
+
+        {onCancel && (
+          <div className="mt-4 text-center">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="text-xs text-gray-500 hover:text-gray-700 underline"
+            >
+              Continuer sans compte (mode invité)
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import Map from "./Map"
 import ToolBar from "./ToolBar"
 import StylePanel from "./StylePanel"
@@ -22,6 +22,23 @@ const getErrorMessage = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback
 
 const MAX_UNDO_HISTORY = 30
+const GUEST_PROJECT_ID = -1
+
+const createDefaultGuestProject = (): Projet => ({
+  id: GUEST_PROJECT_ID,
+  title: "Canevas invité (non sauvegardé)",
+  description: "",
+  public: false,
+  theme: "default",
+  background_color: "",
+  wire_color: "",
+})
+
+function hasOAuthRedirectParams(): boolean {
+  const params = new URLSearchParams(window.location.search)
+  const state = params.get("state")
+  return Boolean(params.get("code") && (state === "oauth_google" || state === "oauth_github"))
+}
 
 type UndoAction =
   | { target: "card"; id: number; previous: Partial<Card> }
@@ -41,10 +58,14 @@ function pickPreviousFields<T extends Record<string, unknown>>(
 
 function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(() => hasStoredSession())
+  const [showAuthView, setShowAuthView] = useState(
+    () => !hasStoredSession() && hasOAuthRedirectParams(),
+  )
   const [user, setUser] = useState<UserProfile | null>(null)
   const [modeMenu, setModeMenu] = useState<"menu" | "canevas">("menu")
 
   const [projects, setProjects] = useState<Projet[]>([])
+  const [guestProject, setGuestProject] = useState<Projet>(() => createDefaultGuestProject())
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null)
   const [projectError, setProjectError] = useState<string | null>(null)
 
@@ -58,6 +79,16 @@ function App() {
   const [undoStack, setUndoStack] = useState<UndoAction[]>([])
   const [wireError, setWireError] = useState<string | null>(null)
   const [cardError, setCardError] = useState<string | null>(null)
+
+  const localIdCounterRef = useRef(-1)
+  const nextLocalId = () => {
+    const id = localIdCounterRef.current
+    localIdCounterRef.current -= 1
+    return id
+  }
+
+  const isGuest = !isAuthenticated
+  const isLocalOnly = isGuest || activeProjectId === GUEST_PROJECT_ID
 
   const pushUndo = useCallback((action: UndoAction) => {
     setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), action])
@@ -125,7 +156,7 @@ function App() {
   }, [isAuthenticated])
 
   useEffect(() => {
-    if (!isAuthenticated || activeProjectId === null) {
+    if (!isAuthenticated || activeProjectId === null || activeProjectId < 0) {
       return
     }
     let active = true
@@ -161,18 +192,33 @@ function App() {
     }
   }, [isAuthenticated, activeProjectId])
 
-  const openProject = useCallback((projectId: number) => {
-    setCards([])
-    setWires([])
-    setSelected(null)
-    setSelectedWire(null)
-    setUndoStack([])
-    setActiveProjectId(projectId)
-    setModeMenu("canevas")
-  }, [])
+  const openProject = useCallback(
+    (projectId: number) => {
+      if (projectId !== activeProjectId) {
+        if (projectId >= 0) {
+          setCards([])
+          setWires([])
+        }
+        setSelected(null)
+        setSelectedWire(null)
+        setUndoStack([])
+      }
+      setActiveProjectId(projectId)
+      setModeMenu("canevas")
+    },
+    [activeProjectId],
+  )
 
   const createProject = useCallback(
     async (title?: string) => {
+      if (isGuest) {
+        if (title?.trim()) {
+          setGuestProject((prev) => ({ ...prev, title: title.trim() }))
+        }
+        setActiveProjectId(GUEST_PROJECT_ID)
+        setModeMenu("canevas")
+        return
+      }
       const nextTitle = (title ?? "").trim() || `Nouveau projet ${projects.length + 1}`
       try {
         const created: Projet = await apiFetchPost("projects/", {
@@ -187,23 +233,37 @@ function App() {
         setProjectError(getErrorMessage(error, "Erreur lors de la création du projet"))
       }
     },
-    [projects.length, openProject],
+    [isGuest, projects.length, openProject],
   )
 
-  const renameProject = useCallback(async (projectId: number, title: string) => {
-    const trimmed = title.trim()
-    if (!trimmed) return
-    try {
-      const updated: Projet = await apiFetchUpdate("projects", projectId, { title: trimmed })
-      setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)))
-      setProjectError(null)
-    } catch (error) {
-      setProjectError(getErrorMessage(error, "Erreur lors du renommage du projet"))
-    }
-  }, [])
+  const renameProject = useCallback(
+    async (projectId: number, title: string) => {
+      const trimmed = title.trim()
+      if (!trimmed) return
+      if (isGuest || projectId === GUEST_PROJECT_ID) {
+        setGuestProject((prev) => ({ ...prev, title: trimmed }))
+        return
+      }
+      try {
+        const updated: Projet = await apiFetchUpdate("projects", projectId, { title: trimmed })
+        setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)))
+        setProjectError(null)
+      } catch (error) {
+        setProjectError(getErrorMessage(error, "Erreur lors du renommage du projet"))
+      }
+    },
+    [isGuest],
+  )
 
   const deleteProject = useCallback(
     async (projectId: number) => {
+      if (isGuest || projectId === GUEST_PROJECT_ID) {
+        setGuestProject(createDefaultGuestProject())
+        setCards([])
+        setWires([])
+        setUndoStack([])
+        return
+      }
       try {
         await apiFetchDelete("projects", projectId)
         setProjects((prev) => prev.filter((p) => p.id !== projectId))
@@ -218,19 +278,27 @@ function App() {
         setProjectError(getErrorMessage(error, "Erreur lors de la suppression du projet"))
       }
     },
-    [activeProjectId],
+    [isGuest, activeProjectId],
   )
 
-  const removeWire = useCallback(async (id: number) => {
-    try {
-      await apiFetchDelete("wires", id)
-      setWires((prevWires) => prevWires.filter((wire) => wire.id !== id))
-      setSelectedWire((selectedId) => (selectedId === id ? null : selectedId))
-      setWireError(null)
-    } catch (error) {
-      setWireError(getErrorMessage(error, "Erreur lors de la suppression du wire"))
-    }
-  }, [])
+  const removeWire = useCallback(
+    async (id: number) => {
+      if (isLocalOnly) {
+        setWires((prevWires) => prevWires.filter((wire) => wire.id !== id))
+        setSelectedWire((selectedId) => (selectedId === id ? null : selectedId))
+        return
+      }
+      try {
+        await apiFetchDelete("wires", id)
+        setWires((prevWires) => prevWires.filter((wire) => wire.id !== id))
+        setSelectedWire((selectedId) => (selectedId === id ? null : selectedId))
+        setWireError(null)
+      } catch (error) {
+        setWireError(getErrorMessage(error, "Erreur lors de la suppression du wire"))
+      }
+    },
+    [isLocalOnly],
+  )
 
   const patchCardLocal = (id: number, patch: Partial<Card>) => {
     setCards((prevCards) =>
@@ -239,6 +307,7 @@ function App() {
   }
 
   const saveCardPatch = (id: number, patch: Partial<Card>) => {
+    if (isLocalOnly) return
     apiFetchUpdate("cards", id, patch)
       .then(() => setCardError(null))
       .catch((error: unknown) => {
@@ -272,6 +341,11 @@ function App() {
   }
 
   const uploadCardImage = async (id: number, file: File) => {
+    if (isLocalOnly) {
+      const localUrl = URL.createObjectURL(file)
+      patchCardLocal(id, { image: localUrl, image_url: null })
+      return
+    }
     const formData = new FormData()
     formData.append("image", file)
     try {
@@ -299,6 +373,15 @@ function App() {
 
   const updateProjectStyle = (patch: Partial<Projet>) => {
     if (activeProjectId === null) return
+    if (isLocalOnly) {
+      pushUndo({
+        target: "project",
+        id: activeProjectId,
+        previous: pickPreviousFields(guestProject, patch),
+      })
+      setGuestProject((prev) => ({ ...prev, ...patch }))
+      return
+    }
     const current = projects.find((p) => p.id === activeProjectId)
     if (current) {
       pushUndo({
@@ -323,6 +406,7 @@ function App() {
       pushUndo({ target: "wire", id, previous: pickPreviousFields(current, patch) })
     }
     setWires((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)))
+    if (isLocalOnly) return
     apiFetchUpdate("wires", id, patch)
       .then(() => setWireError(null))
       .catch((error: unknown) => {
@@ -332,19 +416,26 @@ function App() {
 
   const addSticker = async (stickerId: string, defaultColor: string) => {
     if (activeProjectId === null) return
+    const payload = {
+      project: activeProjectId,
+      card_type: "sticker" as const,
+      sticker_name: stickerId,
+      background_color: defaultColor,
+      text: "",
+      x: 0,
+      y: 0,
+      width: 96,
+      height: 96,
+      index: 15,
+    }
+    if (isLocalOnly) {
+      const localCard: Card = { id: nextLocalId(), ...payload }
+      setCards((prevCards) => [localCard, ...prevCards])
+      setSelected(localCard.id)
+      return
+    }
     try {
-      const savedCard: Card = await apiFetchPost("cards/", {
-        project: activeProjectId,
-        card_type: "sticker",
-        sticker_name: stickerId,
-        background_color: defaultColor,
-        text: "",
-        x: 0,
-        y: 0,
-        width: 96,
-        height: 96,
-        index: 15,
-      })
+      const savedCard: Card = await apiFetchPost("cards/", payload)
       setCards((prevCards) => [savedCard, ...prevCards])
       setSelected(savedCard.id)
       setCardError(null)
@@ -389,6 +480,12 @@ function App() {
       index: 10,
     }
 
+    if (isLocalOnly) {
+      const localCard: Card = { id: nextLocalId(), ...defaultCard }
+      setCards((prevCards) => [localCard, ...prevCards])
+      return
+    }
+
     try {
       const savedCard: Card = await apiFetchPost("cards/", defaultCard)
       setCards((prevCards) => [savedCard, ...prevCards])
@@ -420,38 +517,46 @@ function App() {
             card.id === action.id ? { ...card, ...action.previous } : card,
           ),
         )
-        apiFetchUpdate("cards", action.id, action.previous)
-          .then(() => setCardError(null))
-          .catch((error: unknown) => {
-            setCardError(getErrorMessage(error, "Erreur lors de l'annulation sur la card"))
-          })
+        if (!isLocalOnly) {
+          apiFetchUpdate("cards", action.id, action.previous)
+            .then(() => setCardError(null))
+            .catch((error: unknown) => {
+              setCardError(getErrorMessage(error, "Erreur lors de l'annulation sur la card"))
+            })
+        }
       } else if (action.target === "project") {
-        setProjects((currentProjects) =>
-          currentProjects.map((project) =>
-            project.id === action.id ? { ...project, ...action.previous } : project,
-          ),
-        )
-        apiFetchUpdate("projects", action.id, action.previous)
-          .then(() => setProjectError(null))
-          .catch((error: unknown) => {
-            setProjectError(getErrorMessage(error, "Erreur lors de l'annulation sur le projet"))
-          })
+        if (isLocalOnly) {
+          setGuestProject((current) => ({ ...current, ...action.previous }))
+        } else {
+          setProjects((currentProjects) =>
+            currentProjects.map((project) =>
+              project.id === action.id ? { ...project, ...action.previous } : project,
+            ),
+          )
+          apiFetchUpdate("projects", action.id, action.previous)
+            .then(() => setProjectError(null))
+            .catch((error: unknown) => {
+              setProjectError(getErrorMessage(error, "Erreur lors de l'annulation sur le projet"))
+            })
+        }
       } else if (action.target === "wire") {
         setWires((currentWires) =>
           currentWires.map((wire) =>
             wire.id === action.id ? { ...wire, ...action.previous } : wire,
           ),
         )
-        apiFetchUpdate("wires", action.id, action.previous)
-          .then(() => setWireError(null))
-          .catch((error: unknown) => {
-            setWireError(getErrorMessage(error, "Erreur lors de l'annulation sur le wire"))
-          })
+        if (!isLocalOnly) {
+          apiFetchUpdate("wires", action.id, action.previous)
+            .then(() => setWireError(null))
+            .catch((error: unknown) => {
+              setWireError(getErrorMessage(error, "Erreur lors de l'annulation sur le wire"))
+            })
+        }
       }
 
       return rest
     })
-  }, [])
+  }, [isLocalOnly])
 
   useEffect(() => {
     if (modeMenu !== "canevas") return
@@ -484,6 +589,13 @@ function App() {
   }
 
   const removeCard = async (id: number) => {
+    if (isLocalOnly) {
+      setCards((prevCards) => prevCards.filter((card) => card.id !== id))
+      setSelected((selectedId) => (selectedId === id ? null : selectedId))
+      setSelectedWire(null)
+      setWires((prevWires) => prevWires.filter((wire) => wire.fromId !== id && wire.toId !== id))
+      return
+    }
     try {
       await apiFetchDelete("cards", id)
       setCards((prevCards) => prevCards.filter((card) => card.id !== id))
@@ -513,14 +625,20 @@ function App() {
     )
     if (duplicate) return
 
+    const payload = {
+      project: activeProjectId,
+      fromId,
+      fromSide,
+      toId,
+      toSide,
+    }
+    if (isLocalOnly) {
+      setWires((prevWires) => [...prevWires, { id: nextLocalId(), ...payload }])
+      return
+    }
+
     try {
-      const savedWire: Wire = await apiFetchPost("wires/", {
-        project: activeProjectId,
-        fromId,
-        fromSide,
-        toId,
-        toSide,
-      })
+      const savedWire: Wire = await apiFetchPost("wires/", payload)
       setWires((prevWires) => [...prevWires, savedWire])
       setWireError(null)
     } catch (error) {
@@ -560,15 +678,115 @@ function App() {
     handleLogout()
   }, [handleLogout])
 
-  if (!isAuthenticated) {
-    return <AuthPage onLoginSuccess={() => setIsAuthenticated(true)} />
+  const importGuestCanvas = async (
+    guestSnap: Projet,
+    guestCards: Card[],
+    guestWires: Wire[],
+  ) => {
+    try {
+      const created: Projet = await apiFetchPost("projects/", {
+        title: guestSnap.title.replace(" (non sauvegardé)", "") || "Projet importé",
+        description: guestSnap.description || "",
+        public: false,
+        theme: guestSnap.theme || "default",
+        background_color: guestSnap.background_color || "",
+        wire_color: guestSnap.wire_color || "",
+      })
+
+      const idMap = new globalThis.Map<number, number>()
+      const savedCards: Card[] = []
+      for (const card of guestCards) {
+        const saved: Card = await apiFetchPost("cards/", {
+          project: created.id,
+          card_type: card.card_type || "text",
+          text: card.text || "",
+          image_url: card.image_url || null,
+          sticker_name: card.sticker_name || "",
+          background_color: card.background_color || "",
+          text_color: card.text_color || "",
+          font_family: card.font_family || "sans",
+          font_size: card.font_size ?? 16,
+          font_bold: Boolean(card.font_bold),
+          font_italic: Boolean(card.font_italic),
+          opacity: card.opacity ?? 1,
+          x: card.x,
+          y: card.y,
+          width: card.width,
+          height: card.height,
+          index: card.index,
+        })
+        idMap.set(card.id, saved.id)
+        savedCards.push(saved)
+      }
+
+      const savedWires: Wire[] = []
+      for (const wire of guestWires) {
+        const mappedFrom = idMap.get(wire.fromId)
+        const mappedTo = idMap.get(wire.toId)
+        if (mappedFrom && mappedTo) {
+          const saved: Wire = await apiFetchPost("wires/", {
+            project: created.id,
+            fromId: mappedFrom,
+            fromSide: wire.fromSide,
+            toId: mappedTo,
+            toSide: wire.toSide,
+            color: wire.color || "",
+          })
+          savedWires.push(saved)
+        }
+      }
+
+      setProjects((prev) => [created, ...prev])
+      setGuestProject(createDefaultGuestProject())
+      setCards(savedCards)
+      setWires(savedWires)
+      setActiveProjectId(created.id)
+      setModeMenu("canevas")
+    } catch (error) {
+      setProjectError(getErrorMessage(error, "Erreur lors de l'import du canevas invité"))
+    }
+  }
+
+  const handleLoginSuccess = () => {
+    const hadGuestWork = cards.length > 0 && activeProjectId === GUEST_PROJECT_ID
+    const guestSnap = guestProject
+    const guestCards = cards
+    const guestWires = wires
+
+    setIsAuthenticated(true)
+    setShowAuthView(false)
+
+    if (
+      hadGuestWork &&
+      window.confirm(
+        "Vous avez des éléments dans votre canevas invité. Voulez-vous les importer dans un nouveau projet sauvegardé ?",
+      )
+    ) {
+      void importGuestCanvas(guestSnap, guestCards, guestWires)
+    } else if (activeProjectId === GUEST_PROJECT_ID) {
+      setActiveProjectId(null)
+      setModeMenu("menu")
+      setCards([])
+      setWires([])
+    }
+  }
+
+  if (showAuthView && !isAuthenticated) {
+    return (
+      <AuthPage
+        onLoginSuccess={handleLoginSuccess}
+        onCancel={() => setShowAuthView(false)}
+      />
+    )
   }
 
   if (modeMenu === "menu" || activeProjectId === null) {
+    const displayedProjects = isGuest ? (cards.length > 0 ? [guestProject] : []) : projects
     return (
       <DashboardLayout
+        isGuest={isGuest}
         user={user}
-        projets={projects}
+        projets={displayedProjects}
         error={projectError}
         onOuvrirProjet={openProject}
         onCreerProjet={createProject}
@@ -577,12 +795,16 @@ function App() {
         onUpdateProfile={updateProfile}
         onChangePassword={changePassword}
         onDeleteAccount={deleteAccount}
+        onOpenAuth={() => setShowAuthView(true)}
         onLogout={handleLogout}
       />
     )
   }
 
-  const activeProject = projects.find((p) => p.id === activeProjectId) ?? null
+  const activeProject =
+    activeProjectId === GUEST_PROJECT_ID
+      ? guestProject
+      : (projects.find((p) => p.id === activeProjectId) ?? null)
   const activeSelectedCard = cards.find((c) => c.id === selected) ?? null
   const activeSelectedWire = wires.find((w) => w.id === selectedWire) ?? null
 
@@ -592,10 +814,22 @@ function App() {
   ]
 
   return (
-    <div
-      data-theme={activeProject?.theme || "default"}
-      className="relative w-screen h-screen overflow-hidden"
-    >
+      <div
+        data-theme={activeProject?.theme || "default"}
+        className="relative w-screen h-screen overflow-hidden"
+      >
+        {isGuest && (
+          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-amber-100 border border-amber-300 px-4 py-1.5 text-xs font-medium text-amber-900 shadow-lg">
+            <span>Mode invité (non sauvegardé)</span>
+            <button
+              type="button"
+              onClick={() => setShowAuthView(true)}
+              className="rounded-full bg-indigo-600 px-3 py-1 text-white font-semibold hover:bg-indigo-700 transition-colors"
+            >
+              Se connecter pour sauvegarder
+            </button>
+          </div>
+        )}
       <Map
         cards={cards}
         selected={selected}
@@ -640,7 +874,9 @@ function App() {
         onRetourMenu={() => {
           setModeMenu("menu")
           setStylePanelOpen(false)
-          void loadProjects()
+          if (!isGuest) {
+            void loadProjects()
+          }
         }}
         theme={activeProject?.theme || "default"}
         onChangeTheme={(theme) => updateProjectStyle({ theme })}
