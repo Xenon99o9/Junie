@@ -1,4 +1,6 @@
-export type CardType = "text" | "image" | "image_text"
+export type CardType = "text" | "image" | "image_text" | "sticker"
+
+export type FontFamily = "sans" | "serif" | "mono" | "cursive" | "display"
 
 export type Card = {
   id: number
@@ -7,6 +9,14 @@ export type Card = {
   text: string
   image?: string | null
   image_url?: string | null
+  sticker_name?: string
+  background_color?: string
+  text_color?: string
+  font_family?: FontFamily
+  font_size?: number
+  font_bold?: boolean
+  font_italic?: boolean
+  opacity?: number
   x: number
   y: number
   width: number
@@ -20,6 +30,9 @@ export type Projet = {
   title: string
   description: string | null
   public: boolean
+  theme?: string
+  background_color?: string
+  wire_color?: string
   updated_at?: string
 }
 
@@ -34,6 +47,7 @@ export type Wire = {
   toId: number
   fromSide: Side
   toSide: Side
+  color?: string
 }
 
 export type UserProfile = {

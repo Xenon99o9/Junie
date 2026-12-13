@@ -21,6 +21,8 @@ type Props = {
   addWire: (fromId: number, fromSide: Side, toId: number, toSide: Side) => void
   selectedWire: number | null
   setSelectedWire: (id: number | null) => void
+  backgroundColor?: string
+  defaultWireColor?: string
 }
 
 type DraftWire = {
@@ -61,6 +63,8 @@ const Map = ({
   addWire,
   selectedWire,
   setSelectedWire,
+  backgroundColor,
+  defaultWireColor,
 }: Props) => {
   const [camera, setCamera] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
@@ -207,6 +211,7 @@ const Map = ({
         setSelectedWire(null)
       }}
       onClickCapture={() => setSelectedWire(null)}
+      style={{ backgroundColor: backgroundColor || undefined }}
       className="relative w-screen h-screen overflow-hidden bg-base-100 touch-none"
     >
       <div
@@ -226,6 +231,7 @@ const Map = ({
             const start = getAnchorPosition(fromCard, wire.fromSide)
             const end = getAnchorPosition(toCard, wire.toSide)
             const isSelected = selectedWire === wire.id
+            const resolvedColor = wire.color || defaultWireColor || ""
 
             return (
               <g
@@ -252,9 +258,9 @@ const Map = ({
                   y1={start.y}
                   x2={end.x}
                   y2={end.y}
-                  stroke="currentColor"
+                  stroke={isSelected ? "currentColor" : resolvedColor || "currentColor"}
                   strokeWidth={isSelected ? 5 : 3}
-                  className={isSelected ? "text-accent" : "text-primary"}
+                  className={isSelected ? "text-accent" : resolvedColor ? "" : "text-primary"}
                   pointerEvents="none"
                 />
               </g>

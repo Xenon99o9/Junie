@@ -1,4 +1,5 @@
 import type { CardType, Mode } from "./types"
+import { PROJECT_THEMES } from "./stickers"
 
 type Props = {
   addCard: (cardType?: CardType) => void
@@ -6,17 +7,23 @@ type Props = {
   setMode: (mode: Mode) => void
   setSelected: (id: number | null) => void
   onRetourMenu: () => void
+  theme: string
+  onChangeTheme: (theme: string) => void
+  stylePanelOpen: boolean
+  onToggleStylePanel: () => void
 }
 
-const THEMES = [
-  { label: "Default", value: "default" },
-  { label: "Retro", value: "retro" },
-  { label: "Cyberpunk", value: "cyberpunk" },
-  { label: "Valentine", value: "valentine" },
-  { label: "Aqua", value: "aqua" },
-] as const
-
-const ToolBar = ({ addCard, mode, setMode, setSelected, onRetourMenu }: Props) => {
+const ToolBar = ({
+  addCard,
+  mode,
+  setMode,
+  setSelected,
+  onRetourMenu,
+  theme,
+  onChangeTheme,
+  stylePanelOpen,
+  onToggleStylePanel,
+}: Props) => {
   const changeMode = () => {
     if (mode === "connect") {
       setMode("select")
@@ -52,9 +59,18 @@ const ToolBar = ({ addCard, mode, setMode, setSelected, onRetourMenu }: Props) =
         {mode === "connect" ? "Mode : Lier (actif)" : "Relier des cartes"}
       </button>
 
-      <div className="dropdown mb-72">
-        <div tabIndex={0} role="button" className="btn m-1 rounded-lg">
-          Theme
+      <button
+        className={`btn btn-sm rounded-lg ${
+          stylePanelOpen ? "btn-accent" : "btn-outline btn-secondary"
+        }`}
+        onClick={onToggleStylePanel}
+      >
+        Personnalisation & Stickers
+      </button>
+
+      <div className="dropdown">
+        <div tabIndex={0} role="button" className="btn btn-sm w-full justify-between rounded-lg">
+          <span>Thème : {theme}</span>
           <svg
             width="12px"
             height="12px"
@@ -67,17 +83,19 @@ const ToolBar = ({ addCard, mode, setMode, setSelected, onRetourMenu }: Props) =
         </div>
         <ul
           tabIndex={-1}
-          className="rounded-lg dropdown-content bg-base-300 rounded-box z-1 w-52 p-2 shadow-2xl"
+          className="rounded-lg dropdown-content bg-base-300 rounded-box z-10 w-52 p-2 shadow-2xl mt-1"
         >
-          {THEMES.map(({ label, value }) => (
+          {PROJECT_THEMES.map(({ label, value }) => (
             <li key={value}>
-              <input
-                type="radio"
-                name="theme-dropdown"
-                className="theme-controller w-full btn btn-sm btn-block btn-ghost justify-start"
-                aria-label={label}
-                value={value}
-              />
+              <button
+                type="button"
+                onClick={() => onChangeTheme(value)}
+                className={`w-full btn btn-sm btn-block justify-start ${
+                  theme === value ? "btn-primary" : "btn-ghost"
+                }`}
+              >
+                {label}
+              </button>
             </li>
           ))}
         </ul>
