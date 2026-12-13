@@ -1,52 +1,42 @@
-import type { Card } from "./types"
+import type { Mode } from "./types"
 
 type Props = {
-    cards: Card[]
-    setCards: (cards: Card[])=> void
+    addCard: ()=>void
+    mode: Mode
+    setMode: (mode: Mode) => void
+    setSelected: (id: number | null) => void
+    onRetourMenu: () => void
 }
 
-const ToolBar = ({cards, setCards} : Props) => {
+const ToolBar = ({addCard, mode, setMode, setSelected, onRetourMenu} : Props) => {
 
-  const test0 : Card ={
-    id:0,
-    text:"mid",
-    x:0,
-    y:0,
-    width: 100,
-    height: 100,
-    index: 10,
-  }
-  const test1 : Card ={
-    id:1,
-    text:"100 100",
-    x:100,
-    y:100,
-    width: 60,
-    height: 60,
-    index: 10,
-  }
-  const test2 : Card ={
-    id:2,
-    text:"-100 -100",
-    x:-100,
-    y:-100,
-    width: 200,
-    height: 200,
-    index: 10,
+  function changeMode(){
+    if (mode === "connect"){
+      setMode("select")
+    } else {
+      setMode("connect")
+      setSelected(null)
+    }
   }
 
-
-  function setTest(){
-    console.log(cards)
-    setCards([test0,test1,test2])
-  }
-    
+  
     
   return (
 
-    <div className="list absolute top-0 left-0 w-60 h-screen z-20 overflow-hidden bg-primary p-4">
+    <div className="flex-col absolute top-0 left-0 w-60 h-screen z-20 overflow-hidden bg-primary p-4">
         
-        <button className="btn btn-secondary rounded-lg" onClick={setTest}>Default</button>
+        <button className="btn btn-outline btn-secondary rounded-lg" onClick={onRetourMenu}>Retour au menu</button>
+        <button className="btn btn-secondary rounded-lg" onClick={addCard}>Add Card</button>
+
+        <button
+          className={`btn rounded-lg ${
+            mode === "connect" ? "btn-accent" : "btn-outline btn-secondary"
+          }`}
+          onClick={() => changeMode()}
+        >
+          {mode === "connect" ? "Mode : Lier (actif)" : "Relier des cartes"}
+        </button>
+
         <div className="dropdown mb-72 ">
           <div tabIndex={0} role="button" className="btn m-1 rounded-lg">
             Theme
@@ -102,8 +92,11 @@ const ToolBar = ({cards, setCards} : Props) => {
             </li>
           </ul>
         </div>
+        <div className=" ">
+          To zoom or unZoom hold "crtl"
+        </div>
     </div>
   )
 }
 
-export default ToolBar
+export default ToolBar 
