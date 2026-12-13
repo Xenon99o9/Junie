@@ -2,7 +2,7 @@ from django.contrib.auth.models import Group, User
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-from .models import Project, Card, Wire
+from .models import Project, Card, Wire, Friendship
 
 
 class UserSerializer(serializers.HyperlinkedModelSerializer):
@@ -16,6 +16,16 @@ class SoftUserSerializer(serializers.ModelSerializer):
         model = User
         fields = ("id", "username")
         read_only_fields = ("id", "username")
+
+
+class FriendshipSerializer(serializers.ModelSerializer):
+    from_user = SoftUserSerializer(read_only=True)
+    to_user = SoftUserSerializer(read_only=True)
+
+    class Meta:
+        model = Friendship
+        fields = ("id", "from_user", "to_user", "status", "created_at")
+        read_only_fields = fields
 
 
 class GroupSerializer(serializers.HyperlinkedModelSerializer):

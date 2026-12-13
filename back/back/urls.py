@@ -34,6 +34,28 @@ router.register(r'wires', views.WireViewSet)
 
 urlpatterns = [
     path("api/users/search/", views.UserSearchView.as_view(), name="user_search"),
+    path(
+        "api/users/<int:user_id>/projects/",
+        views.UserPublicProjectsView.as_view(),
+        name="user_public_projects",
+    ),
+    path(
+        "api/projects/<int:project_id>/copy/",
+        views.CopyPublicProjectView.as_view(),
+        name="copy_public_project",
+    ),
+    path("api/friends/", views.FriendListView.as_view(), name="friend_list"),
+    path("api/friends/request/", views.FriendRequestCreateView.as_view(), name="friend_request"),
+    path(
+        "api/friends/<int:pk>/accept/",
+        views.FriendRequestAcceptView.as_view(),
+        name="friend_accept",
+    ),
+    path(
+        "api/friends/<int:pk>/",
+        views.FriendshipDeleteView.as_view(),
+        name="friend_delete",
+    ),
     path("api/", include(router.urls)),
     path("api-auth/", include("rest_framework.urls", namespace="rest_framework")),
     path('api/register/', views.RegisterView.as_view(), name='register'),
