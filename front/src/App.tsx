@@ -21,6 +21,24 @@ import AuthPage from "./AuthPage"
 const getErrorMessage = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback
 
+const MAX_UNDO_HISTORY = 30
+
+type UndoAction =
+  | { target: "card"; id: number; previous: Partial<Card> }
+  | { target: "project"; id: number; previous: Partial<Projet> }
+  | { target: "wire"; id: number; previous: Partial<Wire> }
+
+function pickPreviousFields<T extends Record<string, unknown>>(
+  current: T,
+  patch: Partial<T>,
+): Partial<T> {
+  const previous: Partial<T> = {}
+  for (const key of Object.keys(patch) as (keyof T)[]) {
+    previous[key] = current[key]
+  }
+  return previous
+}
+
 function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(() => hasStoredSession())
   const [user, setUser] = useState<UserProfile | null>(null)
@@ -37,8 +55,13 @@ function App() {
   const [selected, setSelected] = useState<number | null>(null)
   const [selectedWire, setSelectedWire] = useState<number | null>(null)
   const [stylePanelOpen, setStylePanelOpen] = useState(false)
+  const [undoStack, setUndoStack] = useState<UndoAction[]>([])
   const [wireError, setWireError] = useState<string | null>(null)
   const [cardError, setCardError] = useState<string | null>(null)
+
+  const pushUndo = useCallback((action: UndoAction) => {
+    setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), action])
+  }, [])
 
   const handleLogout = useCallback(() => {
     clearAuthTokens()
@@ -51,6 +74,7 @@ function App() {
     setWires([])
     setSelected(null)
     setSelectedWire(null)
+    setUndoStack([])
   }, [])
 
   useEffect(() => {
@@ -142,6 +166,7 @@ function App() {
     setWires([])
     setSelected(null)
     setSelectedWire(null)
+    setUndoStack([])
     setActiveProjectId(projectId)
     setModeMenu("canevas")
   }, [])
@@ -224,14 +249,27 @@ function App() {
   const updateCardPosition = (id: number, x: number, y: number) =>
     patchCardLocal(id, { x, y })
 
-  const saveCardPosition = (id: number, x: number, y: number) =>
+  const saveCardPosition = (
+    id: number,
+    x: number,
+    y: number,
+    previous?: { x: number; y: number },
+  ) => {
+    if (previous) {
+      pushUndo({ target: "card", id, previous })
+    }
     saveCardPatch(id, { x, y })
+  }
 
   const updateCardText = (id: number, text: string) =>
     patchCardLocal(id, { text })
 
-  const saveCardText = (id: number, text: string) =>
+  const saveCardText = (id: number, text: string, previousText?: string) => {
+    if (previousText !== undefined) {
+      pushUndo({ target: "card", id, previous: { text: previousText } })
+    }
     saveCardPatch(id, { text })
+  }
 
   const uploadCardImage = async (id: number, file: File) => {
     const formData = new FormData()
@@ -251,12 +289,24 @@ function App() {
   }
 
   const updateCardStyle = (id: number, patch: Partial<Card>) => {
+    const current = cards.find((c) => c.id === id)
+    if (current) {
+      pushUndo({ target: "card", id, previous: pickPreviousFields(current, patch) })
+    }
     patchCardLocal(id, patch)
     saveCardPatch(id, patch)
   }
 
   const updateProjectStyle = (patch: Partial<Projet>) => {
     if (activeProjectId === null) return
+    const current = projects.find((p) => p.id === activeProjectId)
+    if (current) {
+      pushUndo({
+        target: "project",
+        id: activeProjectId,
+        previous: pickPreviousFields(current, patch),
+      })
+    }
     setProjects((prev) =>
       prev.map((p) => (p.id === activeProjectId ? { ...p, ...patch } : p)),
     )
@@ -268,6 +318,10 @@ function App() {
   }
 
   const updateWireStyle = (id: number, patch: Partial<Wire>) => {
+    const current = wires.find((w) => w.id === id)
+    if (current) {
+      pushUndo({ target: "wire", id, previous: pickPreviousFields(current, patch) })
+    }
     setWires((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)))
     apiFetchUpdate("wires", id, patch)
       .then(() => setWireError(null))
@@ -313,7 +367,13 @@ function App() {
     y: number,
     width: number,
     height: number,
-  ) => saveCardPatch(id, { x, y, width, height })
+    previous?: { x: number; y: number; width: number; height: number },
+  ) => {
+    if (previous) {
+      pushUndo({ target: "card", id, previous })
+    }
+    saveCardPatch(id, { x, y, width, height })
+  }
 
   const addCard = async (cardType: CardType = "text", position?: { x: number; y: number }) => {
     if (activeProjectId === null) return
@@ -342,9 +402,80 @@ function App() {
     const target = cards.find((card) => card.id === id)
     if (!target) return
     const nextIndex = Math.max(1, target.index + delta)
+    if (nextIndex === target.index) return
+    pushUndo({ target: "card", id, previous: { index: target.index } })
     patchCardLocal(id, { index: nextIndex })
     saveCardPatch(id, { index: nextIndex })
   }
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev
+      const action = prev[prev.length - 1]
+      const rest = prev.slice(0, -1)
+
+      if (action.target === "card") {
+        setCards((currentCards) =>
+          currentCards.map((card) =>
+            card.id === action.id ? { ...card, ...action.previous } : card,
+          ),
+        )
+        apiFetchUpdate("cards", action.id, action.previous)
+          .then(() => setCardError(null))
+          .catch((error: unknown) => {
+            setCardError(getErrorMessage(error, "Erreur lors de l'annulation sur la card"))
+          })
+      } else if (action.target === "project") {
+        setProjects((currentProjects) =>
+          currentProjects.map((project) =>
+            project.id === action.id ? { ...project, ...action.previous } : project,
+          ),
+        )
+        apiFetchUpdate("projects", action.id, action.previous)
+          .then(() => setProjectError(null))
+          .catch((error: unknown) => {
+            setProjectError(getErrorMessage(error, "Erreur lors de l'annulation sur le projet"))
+          })
+      } else if (action.target === "wire") {
+        setWires((currentWires) =>
+          currentWires.map((wire) =>
+            wire.id === action.id ? { ...wire, ...action.previous } : wire,
+          ),
+        )
+        apiFetchUpdate("wires", action.id, action.previous)
+          .then(() => setWireError(null))
+          .catch((error: unknown) => {
+            setWireError(getErrorMessage(error, "Erreur lors de l'annulation sur le wire"))
+          })
+      }
+
+      return rest
+    })
+  }, [])
+
+  useEffect(() => {
+    if (modeMenu !== "canevas") return
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z" || event.shiftKey) {
+        return
+      }
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      event.preventDefault()
+      handleUndo()
+    }
+
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [modeMenu, handleUndo])
 
   const openCardCustomization = (id: number) => {
     setSelected(id)
@@ -515,6 +646,8 @@ function App() {
         onChangeTheme={(theme) => updateProjectStyle({ theme })}
         stylePanelOpen={stylePanelOpen}
         onToggleStylePanel={() => setStylePanelOpen((open) => !open)}
+        undoCount={undoStack.length}
+        onUndo={handleUndo}
       />
       {stylePanelOpen && activeProject && (
         <StylePanel

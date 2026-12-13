@@ -10,13 +10,20 @@ type Props = {
   setSelected: (id: number | null) => void
   addCardAt: (cardType: CardType, x: number, y: number) => void
   updateCardPosition: (id: number, x: number, y: number) => void
-  saveCardPosition: (id: number, x: number, y: number) => void
+  saveCardPosition: (id: number, x: number, y: number, previous?: { x: number; y: number }) => void
   updateCardText: (id: number, text: string) => void
-  saveCardText: (id: number, text: string) => void
+  saveCardText: (id: number, text: string, previousText?: string) => void
   uploadCardImage: (id: number, file: File) => void
   saveCardImageUrl: (id: number, imageUrl: string) => void
   updateCardPositionAndSize: (id: number, x: number, y: number, width: number, height: number) => void
-  saveCardPositionAndSize: (id: number, x: number, y: number, width: number, height: number) => void
+  saveCardPositionAndSize: (
+    id: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    previous?: { x: number; y: number; width: number; height: number },
+  ) => void
   changeCardZIndex: (id: number, delta: number) => void
   openCardCustomization: (id: number) => void
   removeCard: (id: number) => void
@@ -151,7 +158,9 @@ const Map = ({
         updateCardPosition(cardId, finalX, finalY)
       },
       () => {
-        if (moved) saveCardPosition(cardId, finalX, finalY)
+        if (moved) {
+          saveCardPosition(cardId, finalX, finalY, { x: startObjetX, y: startObjetY })
+        }
       },
     )
   }

@@ -1,3 +1,5 @@
+import { useState } from "react"
+import { PanelLeftClose, PanelLeftOpen, Undo2 } from "lucide-react"
 import type { CardType, Mode } from "./types"
 import { PROJECT_THEMES } from "./stickers"
 
@@ -11,6 +13,8 @@ type Props = {
   onChangeTheme: (theme: string) => void
   stylePanelOpen: boolean
   onToggleStylePanel: () => void
+  undoCount: number
+  onUndo: () => void
 }
 
 const ToolBar = ({
@@ -23,7 +27,11 @@ const ToolBar = ({
   onChangeTheme,
   stylePanelOpen,
   onToggleStylePanel,
+  undoCount,
+  onUndo,
 }: Props) => {
+  const [collapsed, setCollapsed] = useState(false)
+
   const changeMode = () => {
     if (mode === "connect") {
       setMode("select")
@@ -33,11 +41,49 @@ const ToolBar = ({
     }
   }
 
-  return (
-    <div className="flex flex-col gap-2 absolute top-0 left-0 w-60 h-screen z-20 overflow-y-auto bg-primary p-4">
-      <button className="btn btn-outline btn-secondary rounded-lg" onClick={onRetourMenu}>
-        Retour au menu
+  if (collapsed) {
+    return (
+      <button
+        type="button"
+        onClick={() => setCollapsed(false)}
+        title="Afficher la barre d'outils"
+        aria-label="Afficher la barre d'outils"
+        className="btn btn-primary btn-sm fixed top-4 left-4 z-30 shadow-lg rounded-lg gap-1.5"
+      >
+        <PanelLeftOpen className="w-4 h-4" />
+        Outils
       </button>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-2 absolute top-0 left-0 w-60 h-screen z-20 overflow-y-auto bg-primary p-4 shadow-xl">
+      <div className="flex items-center justify-between gap-2">
+        <button className="btn btn-outline btn-secondary btn-sm rounded-lg flex-1" onClick={onRetourMenu}>
+          Retour au menu
+        </button>
+        <button
+          type="button"
+          onClick={() => setCollapsed(true)}
+          title="Masquer la barre d'outils"
+          aria-label="Masquer la barre d'outils"
+          className="btn btn-ghost btn-sm btn-square text-primary-content"
+        >
+          <PanelLeftClose className="w-4 h-4" />
+        </button>
+      </div>
+
+      <button
+        type="button"
+        disabled={undoCount === 0}
+        onClick={onUndo}
+        title="Annuler la dernière action (Ctrl+Z)"
+        className="btn btn-sm btn-secondary rounded-lg gap-1.5"
+      >
+        <Undo2 className="w-4 h-4" />
+        Annuler {undoCount > 0 ? `(${undoCount})` : ""}
+      </button>
+
       <div className="flex flex-col gap-1.5">
         <button className="btn btn-secondary btn-sm rounded-lg" onClick={() => addCard("text")}>
           + Card Texte
@@ -51,7 +97,7 @@ const ToolBar = ({
       </div>
 
       <button
-        className={`btn rounded-lg ${
+        className={`btn btn-sm rounded-lg ${
           mode === "connect" ? "btn-accent" : "btn-outline btn-secondary"
         }`}
         onClick={changeMode}
@@ -101,7 +147,11 @@ const ToolBar = ({
         </ul>
       </div>
 
-      <div>To zoom or unZoom hold "Ctrl"</div>
+      <div className="mt-auto text-xs text-primary-content/80 space-y-1 pt-4">
+        <div>Zoom : Ctrl + molette</div>
+        <div>Annuler : Ctrl + Z</div>
+        <div>Options : Clic droit</div>
+      </div>
     </div>
   )
 }

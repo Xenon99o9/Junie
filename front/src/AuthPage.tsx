@@ -1,8 +1,18 @@
-import { useState, type FormEvent } from 'react';
+import { useState, useEffect, type FormEvent } from 'react';
 import { API_BASE_URL, setAuthTokens } from './fetch';
 
 interface AuthPageProps {
   onLoginSuccess: () => void;
+}
+
+interface OAuthProviderConfig {
+  enabled: boolean;
+  client_id: string;
+}
+
+interface OAuthProvidersResponse {
+  google: OAuthProviderConfig;
+  github: OAuthProviderConfig;
 }
 
 const INPUT_CLASS =
@@ -22,12 +32,93 @@ function formatErrorResponse(errorData: unknown): string {
     .join(' | ');
 }
 
+function hasOAuthCallback(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  const state = params.get('state');
+  return Boolean(params.get('code') && (state === 'oauth_google' || state === 'oauth_github'));
+}
+
 export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
   const [isLoginView, setIsLoginView] = useState(true);
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
+  const [oauthProviders, setOauthProviders] = useState<OAuthProvidersResponse | null>(null);
+  const [oauthLoading, setOauthLoading] = useState(() => hasOAuthCallback());
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_BASE_URL}oauth/providers/`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: OAuthProvidersResponse | null) => {
+        if (active && data) {
+          setOauthProviders(data);
+        }
+      })
+      .catch(() => {
+        // OAuth providers are optional
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    if (!code || (state !== 'oauth_google' && state !== 'oauth_github')) {
+      return;
+    }
+
+    const provider = state === 'oauth_google' ? 'google' : 'github';
+    const redirectUri = `${window.location.origin}${window.location.pathname}`;
+    window.history.replaceState({}, document.title, window.location.pathname);
+
+    fetch(`${API_BASE_URL}oauth/${provider}/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, redirect_uri: redirectUri }),
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(formatErrorResponse(data));
+        }
+        setAuthTokens(data.access, data.refresh);
+        onLoginSuccess();
+      })
+      .catch((error: unknown) => {
+        setMessage(
+          error instanceof Error ? error.message : 'Erreur lors de la connexion rapide.',
+        );
+      })
+      .finally(() => setOauthLoading(false));
+  }, [onLoginSuccess]);
+
+  const startOAuth = (provider: 'google' | 'github') => {
+    const config = oauthProviders?.[provider];
+    if (!config?.enabled || !config.client_id) return;
+
+    const redirectUri = `${window.location.origin}${window.location.pathname}`;
+    if (provider === 'google') {
+      const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      url.searchParams.set('client_id', config.client_id);
+      url.searchParams.set('redirect_uri', redirectUri);
+      url.searchParams.set('response_type', 'code');
+      url.searchParams.set('scope', 'openid email profile');
+      url.searchParams.set('state', 'oauth_google');
+      window.location.href = url.toString();
+    } else {
+      const url = new URL('https://github.com/login/oauth/authorize');
+      url.searchParams.set('client_id', config.client_id);
+      url.searchParams.set('redirect_uri', redirectUri);
+      url.searchParams.set('scope', 'read:user user:email');
+      url.searchParams.set('state', 'oauth_github');
+      window.location.href = url.toString();
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -146,11 +237,44 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
 
           <button
             type="submit"
-            className="w-full bg-indigo-600 text-white py-3 rounded-lg font-semibold hover:bg-indigo-700 transition-colors mt-4 shadow-sm"
+            disabled={oauthLoading}
+            className="w-full bg-indigo-600 text-white py-3 rounded-lg font-semibold hover:bg-indigo-700 transition-colors mt-4 shadow-sm disabled:opacity-60"
           >
             {isLoginView ? 'Se connecter' : "S'inscrire"}
           </button>
         </form>
+
+        {(oauthProviders?.google.enabled || oauthProviders?.github.enabled) && (
+          <div className="mt-6 space-y-3">
+            <div className="relative flex items-center">
+              <div className="flex-grow border-t border-gray-200" />
+              <span className="mx-3 text-xs text-gray-400 uppercase">ou</span>
+              <div className="flex-grow border-t border-gray-200" />
+            </div>
+
+            {oauthProviders.google.enabled && (
+              <button
+                type="button"
+                disabled={oauthLoading}
+                onClick={() => startOAuth('google')}
+                className="w-full flex items-center justify-center gap-2 border border-gray-300 bg-white text-gray-700 py-2.5 rounded-lg font-medium hover:bg-gray-50 transition-colors"
+              >
+                {isLoginView ? 'Continuer avec Google' : "S'inscrire avec Google"}
+              </button>
+            )}
+
+            {oauthProviders.github.enabled && (
+              <button
+                type="button"
+                disabled={oauthLoading}
+                onClick={() => startOAuth('github')}
+                className="w-full flex items-center justify-center gap-2 border border-gray-800 bg-gray-900 text-white py-2.5 rounded-lg font-medium hover:bg-gray-800 transition-colors"
+              >
+                {isLoginView ? 'Continuer avec GitHub' : "S'inscrire avec GitHub"}
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="mt-8 text-center text-sm text-gray-600">
           {isLoginView ? 'Pas encore de compte ?' : 'Déjà un compte ?'}
