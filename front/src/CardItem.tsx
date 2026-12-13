@@ -1,4 +1,4 @@
-import { useState, useRef } from "react"
+import { useState, useRef, useEffect } from "react"
 import type React from "react"
 import { ImagePlus, Link as LinkIcon } from "lucide-react"
 import type { Card, Direction, Mode, Side } from "./types"
@@ -77,7 +77,19 @@ const CardItem = ({
   const [isEditing, setIsEditing] = useState(false)
   const initialTextRef = useRef(card.text)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const editing = isSelected && isEditing
+
+  useEffect(() => {
+    if (!editing) return
+    const frame = window.requestAnimationFrame(() => {
+      const el = textareaRef.current
+      if (!el) return
+      el.focus()
+      el.select()
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [editing])
   const cardType = card.card_type || "text"
   const isSticker = cardType === "sticker"
   const hasImage = cardType === "image" || cardType === "image_text"
@@ -102,6 +114,7 @@ const CardItem = ({
 
   const handleResize = (dir: Direction, e: React.PointerEvent) => {
     e.stopPropagation()
+    e.preventDefault()
 
     const hasX = dir.includes("w") || dir.includes("e")
     const hasY = dir.includes("n") || dir.includes("s")
@@ -179,9 +192,14 @@ const CardItem = ({
       onDoubleClick={(e) => {
         e.stopPropagation()
         if (!hasText) return
+        if (!isSelected) {
+          onSelect(card.id, false)
+        }
         initialTextRef.current = card.text || ""
         setIsEditing(true)
       }}
+      draggable={false}
+      onDragStart={(e) => e.preventDefault()}
       onPointerDown={(e) => onPointerDown(card.id, e)}
       onContextMenu={(e) => onContextMenu(card.id, e)}
       style={{
@@ -195,7 +213,7 @@ const CardItem = ({
         boxShadow,
         backgroundColor: !isSticker && card.background_color ? card.background_color : undefined,
       }}
-      className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab active:cursor-grabbing ${
+      className={`absolute -translate-x-1/2 -translate-y-1/2 select-none cursor-grab active:cursor-grabbing ${
         isSticker ? "bg-transparent" : card.background_color ? "" : "bg-secondary"
       }`}
     >
@@ -240,6 +258,7 @@ const CardItem = ({
                 src={imgSrc}
                 alt={card.text || "Card image"}
                 draggable={false}
+                onDragStart={(e) => e.preventDefault()}
                 className="w-full h-full object-cover select-none pointer-events-none"
               />
             ) : (
@@ -300,11 +319,13 @@ const CardItem = ({
           <div className={`w-full ${cardType === "image_text" ? "h-2/5" : "h-full"} flex items-center justify-center`}>
             {editing ? (
               <textarea
+                ref={textareaRef}
                 value={card.text || ""}
                 onChange={(e) => updateCardText(card.id, e.target.value)}
                 onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+                  if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault()
                     e.currentTarget.blur()
                   }
@@ -316,7 +337,7 @@ const CardItem = ({
                   setIsEditing(false)
                 }}
                 style={textStyle}
-                className="w-full h-full bg-transparent text-secondary-content text-center outline-none resize-none overflow-hidden cursor-text"
+                className="w-full h-full bg-transparent text-secondary-content text-center outline-none resize-none overflow-hidden cursor-text select-text"
                 autoFocus
               />
             ) : (

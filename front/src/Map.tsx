@@ -270,9 +270,21 @@ const Map = ({
     y: (screenY - window.innerHeight / 2 - cameraRef.current.y) / zoomRef.current,
   })
 
+  const blurActiveTextInput = () => {
+    const active = document.activeElement
+    if (
+      active instanceof HTMLElement &&
+      (active.tagName === "TEXTAREA" || active.tagName === "INPUT")
+    ) {
+      active.blur()
+    }
+  }
+
   const handlePointerDown = (cardId: number, e: React.PointerEvent) => {
     e.stopPropagation()
     if (e.button !== 0 || mode === "connect") return
+    blurActiveTextInput()
+    e.preventDefault()
 
     let dragIds: number[]
     if (e.shiftKey) {
@@ -320,6 +332,8 @@ const Map = ({
 
   const quandPointeurEnfonceSurFond = (e: React.PointerEvent) => {
     if (e.button !== 0) return
+    blurActiveTextInput()
+    e.preventDefault()
 
     setSelectedWire(null)
 
@@ -374,6 +388,7 @@ const Map = ({
   const handleStartConnect = (cardId: number, side: Side, e: React.PointerEvent) => {
     e.stopPropagation()
     if (e.button !== 0) return
+    e.preventDefault()
 
     const worldPos = screenToWorld(e.clientX, e.clientY)
     setDraftWire({
@@ -499,6 +514,7 @@ const Map = ({
 
   return (
     <div
+      onDragStart={(e) => e.preventDefault()}
       onPointerDown={(e) => {
         setContextMenu(null)
         quandPointeurEnfonceSurFond(e)
