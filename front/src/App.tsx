@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Map from "./Map";
 import ToolBar from "./ToolBar";
 import DashboardLayout from "./DashboardLayout";
@@ -62,7 +62,7 @@ function App() {
     }
   }, [])
 
-  const removeWire = async (id: number) => {
+  const removeWire = useCallback(async (id: number) => {
     try {
       await apiFetchDelete("wires", id)
       setWires((prevWires) => prevWires.filter((wire) => wire.id !== id))
@@ -71,7 +71,7 @@ function App() {
     } catch (error) {
       setWireError(error instanceof Error ? error.message : "Erreur lors de la suppression du wire")
     }
-  }
+  }, [])
 
   const updateCardPosition = (id: number, x: number, y: number) => {
     setCards((prevCards) =>
@@ -142,6 +142,7 @@ function App() {
     try {
       await apiFetchDelete("cards", id)
       setCards((prevCards) => prevCards.filter((card) => card.id !== id))
+      setSelected((selectedId) => (selectedId === id ? null : selectedId))
       setSelectedWire(null)
       wires
         .filter((wire) => wire.fromId === id || wire.toId === id)
@@ -203,7 +204,7 @@ function App() {
 
     window.addEventListener("keydown", handleKeyDown, true)
     return () => window.removeEventListener("keydown", handleKeyDown, true)
-  }, [selectedWire])
+  }, [selectedWire, removeWire])
 
 
   // 2. RENDU

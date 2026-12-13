@@ -20,7 +20,7 @@ type Props = {
     setSelectedWire: (id: number | null) => void
 }
 
-export const getAnchorPosition = (card: Card, side: Side) => {
+const getAnchorPosition = (card: Card, side: Side) => {
   switch (side) {
     case "n": // Haut : même X, Y décalé vers le haut
       return { x: card.x, y: card.y - card.height / 2 }
@@ -51,7 +51,6 @@ const Map = ({ cards, selected, setSelected, updateCardPosition, saveCardPositio
       e.stopPropagation() // Empêche le clic de traverser vers le fond
 
       if (e.button !== 0) return // Bloque le clic droit sur la carte
-      e.stopPropagation()
 
       if (mode === "connect") return
 
@@ -77,8 +76,8 @@ const Map = ({ cards, selected, setSelected, updateCardPosition, saveCardPositio
       // B. Fonction appelée à chaque micro-déplacement
       const handlePointerMove = (moveEvent: PointerEvent) => {
         // Calcul du décalage (delta)
-        const deltaX = (moveEvent.clientX - startSourisX) / zoom
-        const deltaY = (moveEvent.clientY - startSourisY) / zoom
+        const deltaX = (moveEvent.clientX - startSourisX) / zoomRef.current
+        const deltaY = (moveEvent.clientY - startSourisY) / zoomRef.current
 
         // Nouvelle position = point de départ de l'objet + décalage
         finalX = startObjetX + deltaX
@@ -111,19 +110,21 @@ const Map = ({ cards, selected, setSelected, updateCardPosition, saveCardPositio
   // État du zoom (1 = 100 %)
   const [zoom, setZoom] = useState(1)
 
-  // Référence vers le conteneur plein écran pour écouter la molette
-  const mapRef = useRef<HTMLDivElement>(null)
-
   // Références miroir pour accéder aux valeurs à jour sans recréer l'écouteur
   const cameraRef = useRef(camera)
-  cameraRef.current = camera
   const zoomRef = useRef(zoom)
-  zoomRef.current = zoom
 
-  // Gestion du zoomcd 
+  useEffect(() => {
+    cameraRef.current = camera
+  }, [camera])
+
+  useEffect(() => {
+    zoomRef.current = zoom
+  }, [zoom])
+
+  // Gestion du zoom
   useEffect(() => {
     const surMolette = (e: WheelEvent) => {
-      console.log("OK")
       // Filtrer : on n'agit QUE si c'est un pincement pad ou un Ctrl+molette
       if (!e.ctrlKey) return
 
@@ -256,7 +257,6 @@ const Map = ({ cards, selected, setSelected, updateCardPosition, saveCardPositio
     return (
 
     <div
-    ref={mapRef}
     onPointerDown={quandPointeurEnfonceSurFond}
     onClick={() => {
       setSelected(null)

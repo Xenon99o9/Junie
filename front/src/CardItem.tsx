@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { useState, useRef } from "react"
 import type React from "react"
 import type { Card , Mode, Side } from "./types"
 
@@ -32,14 +32,9 @@ const CardItem = ({
   onStartConnect,
 }: Props) => {
   const [isEditing, setIsEditing] = useState(false)
+  const initialTextRef = useRef(card.text)
   const isSelected = selected === card.id
-
-  // Désactive automatiquement l'édition si la carte perd la sélection globale
-  useEffect(() => {
-    if (!isSelected) {
-      setIsEditing(false)
-    }
-  }, [isSelected])
+  const editing = isSelected && isEditing
 
   type Direction = "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se"
 
@@ -121,6 +116,7 @@ function selectCard(id: number){
       }}
       onDoubleClick={(e) => {
         e.stopPropagation()
+        initialTextRef.current = card.text
         setIsEditing(true)
       }}
       onPointerDown={(e) => onPointerDown(card.id, e)}
@@ -136,7 +132,7 @@ function selectCard(id: number){
       <div
         tabIndex={0}
         onKeyDown={(e) => {
-              if (e.key === "Delete" && isSelected && !isEditing) {
+              if (e.key === "Delete" && isSelected && !editing) {
                 e.preventDefault()
                 removeCard(card.id) // Supprime la carte
               }
@@ -148,7 +144,7 @@ function selectCard(id: number){
         }`}
 
       >
-        {isSelected && isEditing ? (
+        {editing ? (
           <textarea
             value={card.text}
             onChange={(e) => updateCardText(card.id, e.target.value)}
@@ -156,11 +152,11 @@ function selectCard(id: number){
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault()
-                setIsEditing(false) // Quitte l'édition sans toucher à la sélection
+                e.currentTarget.blur() // Déclenche onBlur pour sauvegarder et quitter l'édition
               }
             }}
             onBlur={(e) => {
-              if (e.currentTarget.value !== card.text) {
+              if (e.currentTarget.value !== initialTextRef.current) {
                 saveCardText(card.id, e.currentTarget.value)
               }
               setIsEditing(false)

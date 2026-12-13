@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Home, Folder, Search, LogOut } from 'lucide-react'; // Ajout de LogOut
+import { useState } from 'react';
+import { Home, Folder, LogOut } from 'lucide-react';
 import PageAccueil from './PageAccueil';
 import PageMesProjets from './PageMesProjets';
 import type { Projet } from './types';
