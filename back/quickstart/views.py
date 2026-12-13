@@ -408,6 +408,10 @@ def clone_project_for_user(
                         toId=to_id,
                         toSide=item.get("toSide") or Wire.Side.NORTH,
                         color=item.get("color") or "",
+                        style=item.get("style") or "",
+                        stroke_width=int(item.get("stroke_width") or 3),
+                        label=item.get("label") or "",
+                        arrow_mode=item.get("arrow_mode") or "end",
                     )
                 )
     else:
@@ -423,6 +427,10 @@ def clone_project_for_user(
                         toId=to_id,
                         toSide=wire.toSide,
                         color=wire.color,
+                        style=wire.style,
+                        stroke_width=wire.stroke_width,
+                        label=wire.label,
+                        arrow_mode=wire.arrow_mode,
                     )
                 )
 

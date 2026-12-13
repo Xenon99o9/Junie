@@ -94,6 +94,8 @@ class Wire(models.Model):
     color = models.CharField(max_length=32, blank=True, default='')
     style = models.CharField(max_length=16, blank=True, default='')
     stroke_width = models.IntegerField(default=3)
+    label = models.CharField(max_length=120, blank=True, default='')
+    arrow_mode = models.CharField(max_length=16, default='end')
 
 
 class Friendship(models.Model):
