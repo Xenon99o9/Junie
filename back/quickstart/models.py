@@ -34,7 +34,7 @@ class Card(models.Model):
     index = models.IntegerField()
 
     def __str__(self):
-        return self.text
+        return self.text or ""
     
 class Wire(models.Model):
     
