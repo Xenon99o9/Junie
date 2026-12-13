@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib.auth.models import Group, User
+from django.shortcuts import get_object_or_404
 from rest_framework import generics, parsers, permissions, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -205,3 +206,163 @@ class GoogleOAuthLoginView(OAuthLoginView):
 
 class GitHubOAuthLoginView(OAuthLoginView):
     provider = "github"
+
+
+def clone_project_for_user(
+    source_project: Project,
+    target_user: User,
+    override_data: dict | None = None,
+) -> tuple[Project, list[Card], list[Wire]]:
+    override = override_data or {}
+    project_override = override.get("project") if isinstance(override.get("project"), dict) else {}
+
+    title = (
+        override.get("title")
+        or project_override.get("title")
+        or f"{source_project.title} (copie)"
+    )
+    cloned_project = Project.objects.create(
+        owner=target_user,
+        title=title,
+        description=project_override.get("description", source_project.description),
+        public=False,
+        theme=project_override.get("theme", source_project.theme),
+        background_color=project_override.get(
+            "background_color", source_project.background_color
+        ),
+        wire_color=project_override.get("wire_color", source_project.wire_color),
+    )
+
+    cards_payload = override.get("cards")
+    wires_payload = override.get("wires")
+
+    id_map: dict[int, int] = {}
+    cloned_cards: list[Card] = []
+
+    if isinstance(cards_payload, list):
+        for item in cards_payload:
+            if not isinstance(item, dict):
+                continue
+            new_card = Card.objects.create(
+                project=cloned_project,
+                card_type=item.get("card_type") or Card.CardType.TEXT,
+                text=item.get("text") or "",
+                image_url=item.get("image_url") or None,
+                sticker_name=item.get("sticker_name") or "",
+                background_color=item.get("background_color") or "",
+                text_color=item.get("text_color") or "",
+                font_family=item.get("font_family") or "sans",
+                font_size=int(item.get("font_size") or 16),
+                font_bold=bool(item.get("font_bold", False)),
+                font_italic=bool(item.get("font_italic", False)),
+                opacity=float(item.get("opacity", 1.0)),
+                x=float(item.get("x", 0)),
+                y=float(item.get("y", 0)),
+                width=float(item.get("width", 120)),
+                height=float(item.get("height", 100)),
+                index=int(item.get("index", 10)),
+            )
+            if item.get("id") is not None:
+                id_map[int(item["id"])] = new_card.id
+            cloned_cards.append(new_card)
+    else:
+        for card in source_project.cards.all():
+            new_card = Card.objects.create(
+                project=cloned_project,
+                card_type=card.card_type,
+                text=card.text,
+                image=card.image,
+                image_url=card.image_url,
+                sticker_name=card.sticker_name,
+                background_color=card.background_color,
+                text_color=card.text_color,
+                font_family=card.font_family,
+                font_size=card.font_size,
+                font_bold=card.font_bold,
+                font_italic=card.font_italic,
+                opacity=card.opacity,
+                x=card.x,
+                y=card.y,
+                width=card.width,
+                height=card.height,
+                index=card.index,
+            )
+            id_map[card.id] = new_card.id
+            cloned_cards.append(new_card)
+
+    cloned_wires: list[Wire] = []
+    if isinstance(wires_payload, list):
+        for item in wires_payload:
+            if not isinstance(item, dict):
+                continue
+            from_id = id_map.get(int(item["fromId"])) if item.get("fromId") is not None else None
+            to_id = id_map.get(int(item["toId"])) if item.get("toId") is not None else None
+            if from_id and to_id:
+                cloned_wires.append(
+                    Wire.objects.create(
+                        project=cloned_project,
+                        fromId=from_id,
+                        fromSide=item.get("fromSide") or Wire.Side.NORTH,
+                        toId=to_id,
+                        toSide=item.get("toSide") or Wire.Side.NORTH,
+                        color=item.get("color") or "",
+                    )
+                )
+    else:
+        for wire in source_project.wires.all():
+            from_id = id_map.get(wire.fromId) if wire.fromId is not None else None
+            to_id = id_map.get(wire.toId) if wire.toId is not None else None
+            if from_id and to_id:
+                cloned_wires.append(
+                    Wire.objects.create(
+                        project=cloned_project,
+                        fromId=from_id,
+                        fromSide=wire.fromSide,
+                        toId=to_id,
+                        toSide=wire.toSide,
+                        color=wire.color,
+                    )
+                )
+
+    return cloned_project, cloned_cards, cloned_wires
+
+
+class SharedProjectDetailView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def get(self, request, share_token):
+        project = get_object_or_404(Project, share_token=share_token)
+        return Response(
+            {
+                "project": ProjectSerializer(project, context={"request": request}).data,
+                "cards": CardSerializer(
+                    project.cards.all(), many=True, context={"request": request}
+                ).data,
+                "wires": WireSerializer(
+                    project.wires.all(), many=True, context={"request": request}
+                ).data,
+            }
+        )
+
+
+class SharedProjectCloneView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, share_token):
+        source = get_object_or_404(Project, share_token=share_token)
+        cloned_project, cloned_cards, cloned_wires = clone_project_for_user(
+            source, request.user, request.data if isinstance(request.data, dict) else None
+        )
+        return Response(
+            {
+                "project": ProjectSerializer(cloned_project, context={"request": request}).data,
+                "cards": CardSerializer(
+                    cloned_cards, many=True, context={"request": request}
+                ).data,
+                "wires": WireSerializer(
+                    cloned_wires, many=True, context={"request": request}
+                ).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )

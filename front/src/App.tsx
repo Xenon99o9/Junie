@@ -5,6 +5,7 @@ import StylePanel from "./StylePanel"
 import DashboardLayout from "./DashboardLayout"
 import type { Card, CardType, Wire, Mode, Side, Projet, UserProfile } from "./types"
 import {
+  API_BASE_URL,
   apiFetchGet,
   apiFetchPost,
   apiFetchDelete,
@@ -40,6 +41,10 @@ function hasOAuthRedirectParams(): boolean {
   return Boolean(params.get("code") && (state === "oauth_google" || state === "oauth_github"))
 }
 
+function getShareTokenFromUrl(): string | null {
+  return new URLSearchParams(window.location.search).get("share")
+}
+
 type UndoAction =
   | { target: "card"; id: number; previous: Partial<Card> }
   | { target: "project"; id: number; previous: Partial<Projet> }
@@ -66,6 +71,9 @@ function App() {
 
   const [projects, setProjects] = useState<Projet[]>([])
   const [guestProject, setGuestProject] = useState<Projet>(() => createDefaultGuestProject())
+  const [sharedToken, setSharedToken] = useState<string | null>(() => getShareTokenFromUrl())
+  const [sharedProject, setSharedProject] = useState<Projet | null>(null)
+  const [pendingCloneAfterLogin, setPendingCloneAfterLogin] = useState(false)
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null)
   const [projectError, setProjectError] = useState<string | null>(null)
 
@@ -88,7 +96,8 @@ function App() {
   }
 
   const isGuest = !isAuthenticated
-  const isLocalOnly = isGuest || activeProjectId === GUEST_PROJECT_ID
+  const isSharedView = Boolean(sharedToken && sharedProject)
+  const isLocalOnly = isGuest || activeProjectId === GUEST_PROJECT_ID || isSharedView
 
   const pushUndo = useCallback((action: UndoAction) => {
     setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), action])
@@ -156,7 +165,39 @@ function App() {
   }, [isAuthenticated])
 
   useEffect(() => {
-    if (!isAuthenticated || activeProjectId === null || activeProjectId < 0) {
+    if (!sharedToken) return
+    let active = true
+
+    fetch(`${API_BASE_URL}shared/${sharedToken}/`)
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error("Lien de partage invalide ou projet introuvable.")
+        }
+        return (await res.json()) as { project: Projet; cards: Card[]; wires: Wire[] }
+      })
+      .then((data) => {
+        if (!active) return
+        setSharedProject(data.project)
+        setCards(data.cards)
+        setWires(data.wires)
+        setActiveProjectId(data.project.id)
+        setModeMenu("canevas")
+        setProjectError(null)
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setProjectError(getErrorMessage(error, "Impossible de charger le projet partagé"))
+          setSharedToken(null)
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [sharedToken])
+
+  useEffect(() => {
+    if (!isAuthenticated || activeProjectId === null || activeProjectId < 0 || isSharedView) {
       return
     }
     let active = true
@@ -190,7 +231,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [isAuthenticated, activeProjectId])
+  }, [isAuthenticated, activeProjectId, isSharedView])
 
   const openProject = useCallback(
     (projectId: number) => {
@@ -373,6 +414,15 @@ function App() {
 
   const updateProjectStyle = (patch: Partial<Projet>) => {
     if (activeProjectId === null) return
+    if (isSharedView && sharedProject) {
+      pushUndo({
+        target: "project",
+        id: sharedProject.id,
+        previous: pickPreviousFields(sharedProject, patch),
+      })
+      setSharedProject((prev) => (prev ? { ...prev, ...patch } : prev))
+      return
+    }
     if (isLocalOnly) {
       pushUndo({
         target: "project",
@@ -525,7 +575,9 @@ function App() {
             })
         }
       } else if (action.target === "project") {
-        if (isLocalOnly) {
+        if (isSharedView) {
+          setSharedProject((current) => (current ? { ...current, ...action.previous } : current))
+        } else if (isLocalOnly) {
           setGuestProject((current) => ({ ...current, ...action.previous }))
         } else {
           setProjects((currentProjects) =>
@@ -556,7 +608,7 @@ function App() {
 
       return rest
     })
-  }, [isLocalOnly])
+  }, [isLocalOnly, isSharedView])
 
   useEffect(() => {
     if (modeMenu !== "canevas") return
@@ -747,14 +799,65 @@ function App() {
     }
   }
 
+  const cloneSharedProject = async (
+    token: string,
+    projectSnap: Projet,
+    cardsSnap: Card[],
+    wiresSnap: Wire[],
+  ) => {
+    try {
+      const cloned = (await apiFetchPost(`shared/${token}/clone/`, {
+        title: `${projectSnap.title} (copie)`,
+        project: {
+          title: `${projectSnap.title} (copie)`,
+          description: projectSnap.description || "",
+          theme: projectSnap.theme || "default",
+          background_color: projectSnap.background_color || "",
+          wire_color: projectSnap.wire_color || "",
+        },
+        cards: cardsSnap,
+        wires: wiresSnap,
+      })) as { project: Projet; cards: Card[]; wires: Wire[] }
+
+      window.history.replaceState({}, document.title, window.location.pathname)
+      setSharedToken(null)
+      setSharedProject(null)
+      setPendingCloneAfterLogin(false)
+      setProjects((prev) => [cloned.project, ...prev])
+      setCards(cloned.cards)
+      setWires(cloned.wires)
+      setActiveProjectId(cloned.project.id)
+      setModeMenu("canevas")
+      setProjectError(null)
+    } catch (error) {
+      setProjectError(getErrorMessage(error, "Erreur lors du clonage du projet partagé"))
+    }
+  }
+
+  const handleRequestCloneShared = () => {
+    if (!sharedToken || !sharedProject) return
+    if (!isAuthenticated) {
+      setPendingCloneAfterLogin(true)
+      setShowAuthView(true)
+      return
+    }
+    void cloneSharedProject(sharedToken, sharedProject, cards, wires)
+  }
+
   const handleLoginSuccess = () => {
     const hadGuestWork = cards.length > 0 && activeProjectId === GUEST_PROJECT_ID
     const guestSnap = guestProject
     const guestCards = cards
     const guestWires = wires
+    const shouldCloneShared = pendingCloneAfterLogin && sharedToken && sharedProject
 
     setIsAuthenticated(true)
     setShowAuthView(false)
+
+    if (shouldCloneShared) {
+      void cloneSharedProject(sharedToken, sharedProject, cards, wires)
+      return
+    }
 
     if (
       hadGuestWork &&
@@ -801,8 +904,9 @@ function App() {
     )
   }
 
-  const activeProject =
-    activeProjectId === GUEST_PROJECT_ID
+  const activeProject = isSharedView
+    ? sharedProject
+    : activeProjectId === GUEST_PROJECT_ID
       ? guestProject
       : (projects.find((p) => p.id === activeProjectId) ?? null)
   const activeSelectedCard = cards.find((c) => c.id === selected) ?? null
@@ -814,11 +918,23 @@ function App() {
   ]
 
   return (
-      <div
-        data-theme={activeProject?.theme || "default"}
-        className="relative w-screen h-screen overflow-hidden"
-      >
-        {isGuest && (
+    <div
+      data-theme={activeProject?.theme || "default"}
+      className="relative w-screen h-screen overflow-hidden"
+    >
+      {isSharedView ? (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-indigo-100 border border-indigo-300 px-4 py-1.5 text-xs font-medium text-indigo-900 shadow-lg">
+          <span>Projet partagé — modifications locales non sauvegardées sur l'original</span>
+          <button
+            type="button"
+            onClick={handleRequestCloneShared}
+            className="rounded-full bg-indigo-600 px-3 py-1 text-white font-semibold hover:bg-indigo-700 transition-colors"
+          >
+            Cloner dans mes projets
+          </button>
+        </div>
+      ) : (
+        isGuest && (
           <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-amber-100 border border-amber-300 px-4 py-1.5 text-xs font-medium text-amber-900 shadow-lg">
             <span>Mode invité (non sauvegardé)</span>
             <button
@@ -829,7 +945,8 @@ function App() {
               Se connecter pour sauvegarder
             </button>
           </div>
-        )}
+        )
+      )}
       <Map
         cards={cards}
         selected={selected}
@@ -872,6 +989,14 @@ function App() {
         setMode={setMode}
         setSelected={setSelected}
         onRetourMenu={() => {
+          if (isSharedView) {
+            window.history.replaceState({}, document.title, window.location.pathname)
+            setSharedToken(null)
+            setSharedProject(null)
+            setActiveProjectId(null)
+            setCards([])
+            setWires([])
+          }
           setModeMenu("menu")
           setStylePanelOpen(false)
           if (!isGuest) {
@@ -884,6 +1009,7 @@ function App() {
         onToggleStylePanel={() => setStylePanelOpen((open) => !open)}
         undoCount={undoStack.length}
         onUndo={handleUndo}
+        shareToken={!isLocalOnly ? activeProject?.share_token : undefined}
       />
       {stylePanelOpen && activeProject && (
         <StylePanel

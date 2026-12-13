@@ -36,9 +36,10 @@ class ProjectSerializer(serializers.ModelSerializer):
             'theme',
             'background_color',
             'wire_color',
+            'share_token',
             'updated_at',
         ]
-        read_only_fields = ['owner', 'updated_at']
+        read_only_fields = ['owner', 'share_token', 'updated_at']
 
 
 MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024

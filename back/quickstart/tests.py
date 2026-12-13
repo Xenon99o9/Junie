@@ -507,3 +507,91 @@ class OAuthQuickLoginTests(APITestCase):
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertTrue(res.data["created"])
         self.assertEqual(res.data["user"]["username"], "octocat_1")
+
+
+class SharedProjectTests(APITestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="owner", email="owner@example.com", password="StrongPassword!2026"
+        )
+        self.visitor = User.objects.create_user(
+            username="visitor", email="visitor@example.com", password="StrongPassword!2026"
+        )
+        self.project = Project.objects.create(
+            owner=self.owner, title="Shared Board", theme="retro"
+        )
+        self.card1 = Card.objects.create(
+            project=self.project, text="Original 1", x=0, y=0, width=100, height=100, index=10
+        )
+        self.card2 = Card.objects.create(
+            project=self.project, text="Original 2", x=200, y=0, width=100, height=100, index=10
+        )
+        self.wire = Wire.objects.create(
+            project=self.project,
+            fromId=self.card1.id,
+            fromSide="e",
+            toId=self.card2.id,
+            toSide="w",
+        )
+
+    def test_shared_project_readable_without_account(self):
+        res = self.client.get(f"/api/shared/{self.project.share_token}/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["project"]["title"], "Shared Board")
+        self.assertEqual(len(res.data["cards"]), 2)
+        self.assertEqual(len(res.data["wires"]), 1)
+
+    def test_shared_project_clone_preserves_original_and_applies_local_edits(self):
+        res_anon = self.client.post(f"/api/shared/{self.project.share_token}/clone/")
+        self.assertEqual(res_anon.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        self.client.force_authenticate(user=self.visitor)
+        res_clone = self.client.post(
+            f"/api/shared/{self.project.share_token}/clone/",
+            {
+                "title": "My Modified Copy",
+                "cards": [
+                    {
+                        "id": -10,
+                        "card_type": "text",
+                        "text": "Modified locally",
+                        "x": 50,
+                        "y": 50,
+                        "width": 120,
+                        "height": 100,
+                        "index": 10,
+                    },
+                    {
+                        "id": -11,
+                        "card_type": "text",
+                        "text": "Second card",
+                        "x": 250,
+                        "y": 50,
+                        "width": 120,
+                        "height": 100,
+                        "index": 10,
+                    },
+                ],
+                "wires": [
+                    {
+                        "fromId": -10,
+                        "fromSide": "e",
+                        "toId": -11,
+                        "toSide": "w",
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(res_clone.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_clone.data["project"]["owner"], self.visitor.id)
+        self.assertEqual(res_clone.data["project"]["title"], "My Modified Copy")
+        self.assertEqual(len(res_clone.data["cards"]), 2)
+        self.assertEqual(len(res_clone.data["wires"]), 1)
+        new_ids = {c["id"] for c in res_clone.data["cards"]}
+        self.assertIn(res_clone.data["wires"][0]["fromId"], new_ids)
+        self.assertIn(res_clone.data["wires"][0]["toId"], new_ids)
+
+        # Original project untouched
+        self.card1.refresh_from_db()
+        self.assertEqual(self.card1.text, "Original 1")
