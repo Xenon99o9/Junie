@@ -47,8 +47,8 @@ class CustomSHA256Hasher(BasePasswordHasher):
         # On recalcule le hash avec le mot de passe que l'utilisateur vient de taper
         encoded_2 = self.encode(password, salt)
         
-        # Si les deux chaînes correspondent, le mot de passe est bon !
-        return encoded == encoded_2
+        # Comparaison en temps constant pour éviter les attaques par canal auxiliaire
+        return secrets.compare_digest(encoded, encoded_2)
 
     # Fonction utilitaire demandée par Django (pour l'affichage dans l'interface admin)
     def safe_summary(self, encoded):

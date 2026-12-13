@@ -1,184 +1,335 @@
-import React, { useState } from 'react';
+import { useState, useEffect, type FormEvent } from 'react';
+import { API_BASE_URL, setAuthTokens } from './fetch';
+import { LanguageToggle } from './i18n';
+import { useI18n } from './i18nContext';
 
 interface AuthPageProps {
+  initialMode?: 'login' | 'register';
+  onModeChange?: (mode: 'login' | 'register') => void;
   onLoginSuccess: () => void;
+  onCancel?: () => void;
 }
 
-export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
-  const [isLoginView, setIsLoginView] = useState(true);
-  
-  // États pour stocker ce que l'utilisateur tape
+interface OAuthProviderConfig {
+  enabled: boolean;
+  client_id: string;
+}
+
+interface OAuthProvidersResponse {
+  google: OAuthProviderConfig;
+  github: OAuthProviderConfig;
+}
+
+const INPUT_CLASS =
+  'w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors outline-none';
+
+function formatErrorResponse(errorData: unknown): string {
+  if (!errorData || typeof errorData !== 'object') {
+    return 'Une erreur est survenue.';
+  }
+  const entries = Object.entries(errorData as Record<string, unknown>);
+  if (entries.length === 0) return 'Une erreur est survenue.';
+  return entries
+    .map(([field, value]) => {
+      const text = Array.isArray(value) ? value.join(', ') : String(value);
+      return field === 'detail' || field === 'non_field_errors' ? text : `${field}: ${text}`;
+    })
+    .join(' | ');
+}
+
+function hasOAuthCallback(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  const state = params.get('state');
+  return Boolean(params.get('code') && (state === 'oauth_google' || state === 'oauth_github'));
+}
+
+export default function AuthPage({
+  initialMode = 'login',
+  onModeChange,
+  onLoginSuccess,
+  onCancel,
+}: AuthPageProps) {
+  const { t } = useI18n();
+  const [isLoginView, setIsLoginView] = useState(initialMode === 'login');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  
-  // État pour afficher des messages d'erreur ou de succès
   const [message, setMessage] = useState('');
+  const [oauthProviders, setOauthProviders] = useState<OAuthProvidersResponse | null>(null);
+  const [oauthLoading, setOauthLoading] = useState(() => hasOAuthCallback());
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_BASE_URL}oauth/providers/`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: OAuthProvidersResponse | null) => {
+        if (active && data) {
+          setOauthProviders(data);
+        }
+      })
+      .catch(() => {
+        // OAuth providers are optional
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    if (!code || (state !== 'oauth_google' && state !== 'oauth_github')) {
+      return;
+    }
+
+    const provider = state === 'oauth_google' ? 'google' : 'github';
+    const redirectUri = `${window.location.origin}${window.location.pathname}`;
+    window.history.replaceState({}, document.title, window.location.pathname);
+
+    fetch(`${API_BASE_URL}oauth/${provider}/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, redirect_uri: redirectUri }),
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(formatErrorResponse(data));
+        }
+        setAuthTokens(data.access, data.refresh);
+        onLoginSuccess();
+      })
+      .catch((error: unknown) => {
+        setMessage(
+          error instanceof Error ? error.message : 'Erreur lors de la connexion rapide.',
+        );
+      })
+      .finally(() => setOauthLoading(false));
+  }, [onLoginSuccess]);
+
+  const startOAuth = (provider: 'google' | 'github') => {
+    const config = oauthProviders?.[provider];
+    if (!config?.enabled || !config.client_id) return;
+
+    const redirectUri = `${window.location.origin}${window.location.pathname}`;
+    if (provider === 'google') {
+      const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      url.searchParams.set('client_id', config.client_id);
+      url.searchParams.set('redirect_uri', redirectUri);
+      url.searchParams.set('response_type', 'code');
+      url.searchParams.set('scope', 'openid email profile');
+      url.searchParams.set('state', 'oauth_google');
+      window.location.href = url.toString();
+    } else {
+      const url = new URL('https://github.com/login/oauth/authorize');
+      url.searchParams.set('client_id', config.client_id);
+      url.searchParams.set('redirect_uri', redirectUri);
+      url.searchParams.set('scope', 'read:user user:email');
+      url.searchParams.set('state', 'oauth_github');
+      window.location.href = url.toString();
+    }
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setMessage(''); // On réinitialise le message à chaque tentative
+    setMessage('');
 
-    if (isLoginView) {
-      // --- LOGIQUE DE CONNEXION ---
-      try {
-        const response = await fetch('http://localhost:8000/api/login/', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: username,
-            password: password
-          })
-        });
+    const endpoint = isLoginView ? 'login/' : 'register/';
+    const payload = isLoginView
+      ? { username, password }
+      : { username, email, password };
 
-        if (response.ok) {
+    try {
+      const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      if (response.ok) {
+        if (isLoginView) {
           const data = await response.json();
-          // On sauvegarde le token VIP dans le navigateur
-          localStorage.setItem('access_token', data.access);
-          localStorage.setItem('refresh_token', data.refresh);
-          
-          // On prévient App.tsx que c'est bon !
+          setAuthTokens(data.access, data.refresh);
           onLoginSuccess();
         } else {
-          setMessage('Identifiant ou mot de passe incorrect.');
-        }
-      } catch (error) {
-        console.error(error);
-        setMessage('Erreur de connexion au serveur.');
-      }
-
-    } else {
-      // --- LOGIQUE D'INSCRIPTION ---
-      try {
-        const response = await fetch('http://localhost:8000/api/register/', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: username,
-            email: email,
-            password: password
-          })
-        });
-
-        if (response.ok) {
           setMessage('Compte créé avec succès ! Vous pouvez vous connecter.');
-          // On bascule automatiquement sur la vue de connexion
           setIsLoginView(true);
-          // On vide le mot de passe pour qu'il le retape par sécurité
-          setPassword(''); 
-        } else {
-          const errorData = await response.json();
-          // Affiche l'erreur spécifique renvoyée par Django (ex: "Ce nom d'utilisateur existe déjà")
-          setMessage(JSON.stringify(errorData)); 
+          setPassword('');
         }
-      } catch (error) {
-        console.error(error);
-        setMessage('Erreur lors de la création du compte.');
+      } else if (response.status >= 500) {
+        setMessage(
+          `Erreur serveur (HTTP ${response.status}). Vérifiez que le backend Django est démarré et migré.`,
+        );
+      } else {
+        const rawText = await response.text();
+        try {
+          const errorData = JSON.parse(rawText);
+          setMessage(
+            isLoginView && response.status === 401
+              ? 'Identifiant ou mot de passe incorrect.'
+              : formatErrorResponse(errorData),
+          );
+        } catch {
+          setMessage(
+            isLoginView
+              ? 'Identifiant ou mot de passe incorrect.'
+              : 'Erreur lors de la création du compte.',
+          );
+        }
       }
+    } catch (error) {
+      console.error(error);
+      setMessage(
+        isLoginView
+          ? 'Erreur de connexion au serveur.'
+          : 'Erreur lors de la création du compte.',
+      );
     }
   };
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4 font-sans text-gray-800">
-      <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-md">
-        
+      <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-md relative">
+        <div className="flex justify-end mb-2">
+          <LanguageToggle compact />
+        </div>
         <div className="text-center mb-8">
           <h2 className="text-3xl font-bold text-gray-900 tracking-tight">
-            {isLoginView ? 'Bon retour !' : 'Créer un compte'}
+            {isLoginView ? t('auth.welcomeBack') : t('auth.createAccount')}
           </h2>
           <p className="text-gray-500 mt-2 text-sm">
-            {isLoginView ? 'Connectez-vous pour accéder à vos projets' : 'Rejoignez-nous pour commencer à créer'}
+            {isLoginView ? t('auth.loginSubtitle') : t('auth.registerSubtitle')}
           </p>
         </div>
 
-        {/* Affichage des messages d'erreur/succès */}
         {message && (
-          <div className={`p-3 mb-4 text-sm rounded-lg ${message.includes('succès') ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+          <div
+            className={`p-3 mb-4 text-sm rounded-lg ${
+              message.includes('succès')
+                ? 'bg-green-100 text-green-700'
+                : 'bg-red-100 text-red-700'
+            }`}
+          >
             {message}
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-5">
-          
-          {/* Champs exclusifs à l'inscription */}
-          {!isLoginView && (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Nom d'utilisateur</label>
-              <input 
-                type="text" 
-                placeholder="ex: designer_pro" 
-                required
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors outline-none"
-              />
-            </div>
-          )}
-
-          {/* Champ Email pour Inscription / Champ Mixte (Username) pour Connexion */}
-          {!isLoginView ? (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Adresse email</label>
-              <input 
-                type="email" 
-                placeholder="vous@exemple.fr" 
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors outline-none"
-              />
-            </div>
-          ) : (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Nom d'utilisateur</label>
-              <input 
-                type="text" 
-                placeholder="Votre nom d'utilisateur" 
-                required
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors outline-none"
-              />
-            </div>
-          )}
-
-          {/* Mot de passe (commun aux deux) */}
           <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="block text-sm font-medium text-gray-700">Mot de passe</label>
-            </div>
-            <input 
-              type="password" 
-              placeholder="••••••••" 
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              {isLoginView ? t('auth.usernameOrEmail') : t('auth.username')}
+            </label>
+            <input
+              type="text"
+              placeholder={isLoginView ? 'username / you@example.com' : 'designer_pro'}
               required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors outline-none"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              className={INPUT_CLASS}
             />
           </div>
 
-          <button 
-            type="submit" 
-            className="w-full bg-indigo-600 text-white py-3 rounded-lg font-semibold hover:bg-indigo-700 transition-colors mt-4 shadow-sm"
+          {!isLoginView && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                {t('auth.email')}
+              </label>
+              <input
+                type="email"
+                placeholder="you@example.com"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className={INPUT_CLASS}
+              />
+            </div>
+          )}
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-sm font-medium text-gray-700">
+                {t('auth.password')}
+              </label>
+            </div>
+            <input
+              type="password"
+              placeholder="••••••••"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className={INPUT_CLASS}
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={oauthLoading}
+            className="w-full bg-indigo-600 text-white py-3 rounded-lg font-semibold hover:bg-indigo-700 transition-colors mt-4 shadow-sm disabled:opacity-60"
           >
-            {isLoginView ? 'Se connecter' : "S'inscrire"}
+            {isLoginView ? t('auth.signIn') : t('auth.signUp')}
           </button>
         </form>
 
+        {(oauthProviders?.google.enabled || oauthProviders?.github.enabled) && (
+          <div className="mt-6 space-y-3">
+            <div className="relative flex items-center">
+              <div className="flex-grow border-t border-gray-200" />
+              <span className="mx-3 text-xs text-gray-400 uppercase">{t('auth.or')}</span>
+              <div className="flex-grow border-t border-gray-200" />
+            </div>
+
+            {oauthProviders.google.enabled && (
+              <button
+                type="button"
+                disabled={oauthLoading}
+                onClick={() => startOAuth('google')}
+                className="w-full flex items-center justify-center gap-2 border border-gray-300 bg-white text-gray-700 py-2.5 rounded-lg font-medium hover:bg-gray-50 transition-colors"
+              >
+                {isLoginView ? t('auth.googleLogin') : t('auth.googleSignup')}
+              </button>
+            )}
+
+            {oauthProviders.github.enabled && (
+              <button
+                type="button"
+                disabled={oauthLoading}
+                onClick={() => startOAuth('github')}
+                className="w-full flex items-center justify-center gap-2 border border-gray-800 bg-gray-900 text-white py-2.5 rounded-lg font-medium hover:bg-gray-800 transition-colors"
+              >
+                {isLoginView ? t('auth.githubLogin') : t('auth.githubSignup')}
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="mt-8 text-center text-sm text-gray-600">
-          {isLoginView ? "Pas encore de compte ?" : "Déjà un compte ?"}
-          <button 
+          {isLoginView ? t('auth.noAccount') : t('auth.hasAccount')}
+          <button
             type="button"
             onClick={() => {
-              setIsLoginView(!isLoginView);
+              const nextIsLogin = !isLoginView;
+              setIsLoginView(nextIsLogin);
+              onModeChange?.(nextIsLogin ? 'login' : 'register');
               setMessage('');
             }}
             className="text-indigo-600 font-semibold ml-1.5 hover:underline focus:outline-none"
           >
-            {isLoginView ? "S'inscrire" : "Se connecter"}
+            {isLoginView ? t('auth.signUp') : t('auth.signIn')}
           </button>
         </div>
 
+        {onCancel && (
+          <div className="mt-4 text-center">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="text-xs text-gray-500 hover:text-gray-700 underline"
+            >
+              {t('auth.continueGuest')}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

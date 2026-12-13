@@ -1,272 +1,378 @@
-import { useState, useEffect } from "react"
+import { useState, useRef, useEffect } from "react"
 import type React from "react"
-import type { Card , Mode, Side } from "./types"
+import { ImagePlus, Link as LinkIcon } from "lucide-react"
+import type { Card, Direction, Mode, Side } from "./types"
+import { CARD_SHADOW_CSS, getFontCss, getStickerById } from "./stickers"
+import { attachWindowPointerDrag } from "./utils/pointerDrag"
 
 type Props = {
   card: Card
-  selected: number | null
+  isSelected: boolean
   zoom: number
-  setSelected: (id: number | null) => void
+  snapToGrid: boolean
+  onSelect: (id: number, shiftKey: boolean) => void
   onPointerDown: (id: number, e: React.PointerEvent) => void
   updateCardText: (id: number, text: string) => void
-  saveCardText: (id: number, text: string) => void
-  updateCardPositionAndSize: (id:number, x:number, y:number, width:number,height:number) => void
-  saveCardPositionAndSize: (id:number, x:number, y:number, width:number,height:number) => void
-  removeCard: (id:number)=> void
+  saveCardText: (id: number, text: string, previousText?: string) => void
+  uploadCardImage: (id: number, file: File) => void
+  saveCardImageUrl: (id: number, imageUrl: string) => void
+  onRequestImageUrl?: (id: number, currentUrl: string) => void
+  updateCardPositionAndSize: (id: number, x: number, y: number, width: number, height: number) => void
+  saveCardPositionAndSize: (
+    id: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    previous?: { x: number; y: number; width: number; height: number },
+  ) => void
+  removeCard: (id: number) => void
   mode: Mode
   onStartConnect: (cardId: number, side: Side, e: React.PointerEvent) => void
+  onContextMenu: (cardId: number, e: React.MouseEvent) => void
 }
+
+const RESIZE_HANDLES: { dir: Direction; positionClass: string }[] = [
+  { dir: "n", positionClass: "-top-1 left-1/2 -translate-x-1/2 cursor-ns-resize" },
+  { dir: "s", positionClass: "-bottom-1 left-1/2 -translate-x-1/2 cursor-ns-resize" },
+  { dir: "w", positionClass: "top-1/2 -translate-y-1/2 -left-1 cursor-ew-resize" },
+  { dir: "e", positionClass: "top-1/2 -translate-y-1/2 -right-1 cursor-ew-resize" },
+  { dir: "nw", positionClass: "-top-1 -left-1 cursor-nwse-resize" },
+  { dir: "ne", positionClass: "-top-1 -right-1 cursor-nesw-resize" },
+  { dir: "sw", positionClass: "-bottom-1 -left-1 cursor-nesw-resize" },
+  { dir: "se", positionClass: "-bottom-1 -right-1 cursor-nwse-resize" },
+]
+
+const CONNECT_ANCHORS: { side: Side; positionClass: string }[] = [
+  { side: "n", positionClass: "-top-2 left-1/2 -translate-x-1/2" },
+  { side: "s", positionClass: "-bottom-2 left-1/2 -translate-x-1/2" },
+  { side: "w", positionClass: "top-1/2 -translate-y-1/2 -left-2" },
+  { side: "e", positionClass: "top-1/2 -translate-y-1/2 -right-2" },
+]
+
+const MIN_CARD_SIZE = 50
+const GRID_STEP = 20
+const snapValue = (value: number, enabled: boolean) =>
+  enabled ? Math.round(value / GRID_STEP) * GRID_STEP : value
 
 const CardItem = ({
   card,
-  selected,
+  isSelected,
   zoom,
-  setSelected,
+  snapToGrid,
+  onSelect,
   onPointerDown,
   updateCardText,
   saveCardText,
+  uploadCardImage,
+  saveCardImageUrl,
+  onRequestImageUrl,
   updateCardPositionAndSize,
   saveCardPositionAndSize,
   removeCard,
   mode,
   onStartConnect,
+  onContextMenu,
 }: Props) => {
   const [isEditing, setIsEditing] = useState(false)
-  const isSelected = selected === card.id
+  const initialTextRef = useRef(card.text)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const editing = isSelected && isEditing
 
-  // Désactive automatiquement l'édition si la carte perd la sélection globale
   useEffect(() => {
-    if (!isSelected) {
-      setIsEditing(false)
-    }
-  }, [isSelected])
+    if (!editing) return
+    const frame = window.requestAnimationFrame(() => {
+      const el = textareaRef.current
+      if (!el) return
+      el.focus()
+      el.select()
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [editing])
+  const cardType = card.card_type || "text"
+  const isSticker = cardType === "sticker"
+  const hasImage = cardType === "image" || cardType === "image_text"
+  const hasText = cardType === "text" || cardType === "image_text"
+  const imgSrc = card.image || card.image_url || ""
+  const sticker = isSticker ? getStickerById(card.sticker_name) : null
+  const StickerIcon = sticker?.icon
 
-  type Direction = "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se"
-
-const handleResize = (dir: Direction, e: React.PointerEvent) => {
-  e.stopPropagation()
-
-  const hasX = dir.includes("w") || dir.includes("e")
-  const hasY = dir.includes("n") || dir.includes("s")
-  const isWest = dir.includes("w")
-  const isNorth = dir.includes("n")
-
-  const startX = card.x
-  const startY = card.y
-  const startW = card.width
-  const startH = card.height
-  const startMouseX = e.clientX
-  const startMouseY = e.clientY
-
-  // Ancrages opposés uniquement si l'axe est actif
-  const anchorX = isWest ? startX + startW / 2 : startX - startW / 2
-  const anchorY = isNorth ? startY + startH / 2 : startY - startH / 2
-  let finalX = startX
-  let finalY = startY
-  let finalWidth = startW
-  let finalHeight = startH
-  let resized = false
-
-  const onPointerMove = (moveEv: PointerEvent) => {
-    const dx = (moveEv.clientX - startMouseX) / zoom
-    const dy = (moveEv.clientY - startMouseY) / zoom
-
-    // 1. Largeur et position X (inchangées si on tire 'n' ou 's')
-    let newWidth = startW
-    let newX = startX
-    if (hasX) {
-      newWidth = Math.max(50, startW + (isWest ? -dx : dx))
-      newX = isWest ? anchorX - newWidth / 2 : anchorX + newWidth / 2
-    }
-
-    // 2. Hauteur et position Y (inchangées si on tire 'e' ou 'w')
-    let newHeight = startH
-    let newY = startY
-    if (hasY) {
-      newHeight = Math.max(50, startH + (isNorth ? -dy : dy))
-      newY = isNorth ? anchorY - newHeight / 2 : anchorY + newHeight / 2
-    }
-
-    finalX = newX
-    finalY = newY
-    finalWidth = newWidth
-    finalHeight = newHeight
-    resized = true
-    updateCardPositionAndSize(card.id, newX, newY, newWidth, newHeight)
+  const textStyle: React.CSSProperties = {
+    fontFamily: getFontCss(card.font_family),
+    fontSize: `${card.font_size ?? 16}px`,
+    fontWeight: card.font_bold ? 700 : 400,
+    fontStyle: card.font_italic ? "italic" : "normal",
+    textDecoration: card.font_underline ? "underline" : "none",
+    textAlign: card.text_align || "center",
+    color: card.text_color || undefined,
   }
 
-  const onPointerUp = () => {
-    window.removeEventListener("pointermove", onPointerMove)
-    window.removeEventListener("pointerup", onPointerUp)
-    if (resized) saveCardPositionAndSize(card.id, finalX, finalY, finalWidth, finalHeight)
+  const borderRadius = isSticker ? 12 : (card.border_radius ?? 12)
+  const borderWidth = isSticker ? 1 : (card.border_width ?? 2)
+  const boxShadow = isSticker ? "none" : CARD_SHADOW_CSS[card.shadow || "md"]
+
+  const handleResize = (dir: Direction, e: React.PointerEvent) => {
+    e.stopPropagation()
+    e.preventDefault()
+
+    const hasX = dir.includes("w") || dir.includes("e")
+    const hasY = dir.includes("n") || dir.includes("s")
+    const isWest = dir.includes("w")
+    const isNorth = dir.includes("n")
+
+    const startX = card.x
+    const startY = card.y
+    const startW = card.width
+    const startH = card.height
+    const startMouseX = e.clientX
+    const startMouseY = e.clientY
+
+    const anchorX = isWest ? startX + startW / 2 : startX - startW / 2
+    const anchorY = isNorth ? startY + startH / 2 : startY - startH / 2
+    let finalX = startX
+    let finalY = startY
+    let finalWidth = startW
+    let finalHeight = startH
+    let resized = false
+
+    attachWindowPointerDrag(
+      (moveEv) => {
+        const dx = (moveEv.clientX - startMouseX) / zoom
+        const dy = (moveEv.clientY - startMouseY) / zoom
+
+        let newWidth = startW
+        let newX = startX
+        if (hasX) {
+          newWidth = Math.max(
+            MIN_CARD_SIZE,
+            snapValue(startW + (isWest ? -dx : dx), snapToGrid),
+          )
+          newX = isWest ? anchorX - newWidth / 2 : anchorX + newWidth / 2
+        }
+
+        let newHeight = startH
+        let newY = startY
+        if (hasY) {
+          newHeight = Math.max(
+            MIN_CARD_SIZE,
+            snapValue(startH + (isNorth ? -dy : dy), snapToGrid),
+          )
+          newY = isNorth ? anchorY - newHeight / 2 : anchorY + newHeight / 2
+        }
+
+        finalX = newX
+        finalY = newY
+        finalWidth = newWidth
+        finalHeight = newHeight
+        resized = true
+        updateCardPositionAndSize(card.id, newX, newY, newWidth, newHeight)
+      },
+      () => {
+        if (resized) {
+          saveCardPositionAndSize(card.id, finalX, finalY, finalWidth, finalHeight, {
+            x: startX,
+            y: startY,
+            width: startW,
+            height: startH,
+          })
+        }
+      },
+    )
   }
-
-  window.addEventListener("pointermove", onPointerMove)
-  window.addEventListener("pointerup", onPointerUp)
-}
-
-function selectCard(id: number){
-  if (mode === "select"){
-    setSelected(id)
-  }
-}
-
-
 
   return (
     <div
       onClick={(e) => {
         e.stopPropagation()
-        selectCard(card.id)
+        if (mode === "select") {
+          onSelect(card.id, e.shiftKey)
+        }
       }}
       onDoubleClick={(e) => {
         e.stopPropagation()
+        if (!hasText) return
+        if (!isSelected) {
+          onSelect(card.id, false)
+        }
+        initialTextRef.current = card.text || ""
         setIsEditing(true)
       }}
+      draggable={false}
+      onDragStart={(e) => e.preventDefault()}
       onPointerDown={(e) => onPointerDown(card.id, e)}
+      onContextMenu={(e) => onContextMenu(card.id, e)}
       style={{
         left: `${card.x}px`,
         top: `${card.y}px`,
         width: `${card.width}px`,
         height: `${card.height}px`,
         zIndex: isSelected ? 1000 : card.index,
+        opacity: card.opacity ?? 1,
+        borderRadius: `${borderRadius}px`,
+        boxShadow,
+        backgroundColor: !isSticker && card.background_color ? card.background_color : undefined,
       }}
-      className="absolute -translate-x-1/2 -translate-y-1/2 bg-secondary rounded-lg cursor-grab active:cursor-grabbing"
+      className={`absolute -translate-x-1/2 -translate-y-1/2 select-none cursor-grab active:cursor-grabbing ${
+        isSticker ? "bg-transparent" : card.background_color ? "" : "bg-secondary"
+      }`}
     >
       <div
         tabIndex={0}
         onKeyDown={(e) => {
-              if (e.key === "Delete" && isSelected && !isEditing) {
-                e.preventDefault()
-                removeCard(card.id) // Supprime la carte
-              }
-            }}
-        className={`h-full w-full flex items-center justify-center p-2 ${
+          if (e.key === "Delete" && isSelected && !editing) {
+            e.preventDefault()
+            removeCard(card.id)
+          }
+        }}
+        style={{
+          borderRadius: `${borderRadius}px`,
+          borderWidth: isSelected ? "3px" : `${borderWidth}px`,
+          borderColor: !isSelected && !isSticker && card.border_color ? card.border_color : undefined,
+          borderStyle: "solid",
+        }}
+        className={`h-full w-full flex flex-col items-center justify-center p-2 overflow-hidden ${
           isSelected
-            ? "border-4 border-primary rounded-lg"
-            : "border-3 border-neutral rounded-lg"
+            ? "border-primary"
+            : isSticker
+              ? "border-transparent"
+              : card.border_color
+                ? ""
+                : "border-neutral/40"
         }`}
-
       >
-        {isSelected && isEditing ? (
-          <textarea
-            value={card.text}
-            onChange={(e) => updateCardText(card.id, e.target.value)}
-            onPointerDown={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault()
-                setIsEditing(false) // Quitte l'édition sans toucher à la sélection
-              }
-            }}
-            onBlur={(e) => {
-              if (e.currentTarget.value !== card.text) {
-                saveCardText(card.id, e.currentTarget.value)
-              }
-              setIsEditing(false)
-            }}
-            className="w-full h-full bg-transparent text-secondary-content text-center outline-none resize-none overflow-hidden cursor-text"
-            autoFocus
+        {isSticker && StickerIcon && (
+          <StickerIcon
+            className="w-4/5 h-4/5 select-none pointer-events-none"
+            style={{ color: card.background_color || sticker.defaultColor }}
           />
-        ) : (
-          <p
-            className={`text-secondary-content text-center w-full break-words select-none`}
-          >
-            {card.text}
-          </p>
         )}
-        {isSelected && (
-        <>
-          {/* Milieu Haut */}
+        {hasImage && (
           <div
-            onPointerDown={(e) => handleResize("n", e)}
-            className="absolute -top-1 left-1/2 -translate-x-1/2 w-3 h-3 bg-base-100 border-2 border-primary rounded-full cursor-ns-resize"
-          />
+            className={`relative w-full ${
+              cardType === "image" ? "h-full" : "h-3/5 mb-1.5"
+            } flex items-center justify-center rounded overflow-hidden bg-base-200/60`}
+          >
+            {imgSrc ? (
+              <img
+                src={imgSrc}
+                alt={card.text || "Card image"}
+                draggable={false}
+                onDragStart={(e) => e.preventDefault()}
+                className="w-full h-full object-cover select-none pointer-events-none"
+              />
+            ) : (
+              <span className="text-xs text-base-content/60 select-none text-center px-2">
+                Aucune image
+              </span>
+            )}
+            {isSelected && (
+              <div
+                className="absolute bottom-1.5 right-1.5 flex gap-1 z-20"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (file) {
+                      uploadCardImage(card.id, file)
+                    }
+                    e.target.value = ""
+                  }}
+                />
+                <button
+                  type="button"
+                  title="Importer une image"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-1.5 rounded bg-base-100/90 text-base-content hover:bg-base-100 shadow"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  title="Définir une URL d'image"
+                  onClick={() => {
+                    if (onRequestImageUrl) {
+                      onRequestImageUrl(card.id, card.image_url || "")
+                    } else {
+                      const url = window.prompt("URL de l'image :", card.image_url || "")
+                      if (url !== null) {
+                        saveCardImageUrl(card.id, url.trim())
+                      }
+                    }
+                  }}
+                  className="p-1.5 rounded bg-base-100/90 text-base-content hover:bg-base-100 shadow"
+                >
+                  <LinkIcon className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
-          {/* Milieu Bas */}
-          <div
-            onPointerDown={(e) => handleResize("s", e)}
-            className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-3 h-3 bg-base-100 border-2 border-primary rounded-full cursor-ns-resize"
-          />
+        {hasText && (
+          <div className={`w-full ${cardType === "image_text" ? "h-2/5" : "h-full"} flex items-center justify-center`}>
+            {editing ? (
+              <textarea
+                ref={textareaRef}
+                value={card.text || ""}
+                onChange={(e) => updateCardText(card.id, e.target.value)}
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault()
+                    e.currentTarget.blur()
+                  }
+                }}
+                onBlur={(e) => {
+                  if (e.currentTarget.value !== initialTextRef.current) {
+                    saveCardText(card.id, e.currentTarget.value, initialTextRef.current)
+                  }
+                  setIsEditing(false)
+                }}
+                style={textStyle}
+                className="w-full h-full bg-transparent text-secondary-content text-center outline-none resize-none overflow-hidden cursor-text select-text"
+                autoFocus
+              />
+            ) : (
+              <p
+                style={textStyle}
+                className="text-secondary-content text-center w-full break-words select-none"
+              >
+                {card.text}
+              </p>
+            )}
+          </div>
+        )}
 
-          {/* Milieu Gauche */}
-          <div
-            onPointerDown={(e) => handleResize("w", e)}
-            className="absolute top-1/2 -translate-y-1/2 -left-1 w-3 h-3 bg-base-100 border-2 border-primary rounded-full cursor-ew-resize"
-          />
-
-          {/* Milieu Droite */}
-          <div
-            onPointerDown={(e) => handleResize("e", e)}
-            className="absolute top-1/2 -translate-y-1/2 -right-1 w-3 h-3 bg-base-100 border-2 border-primary rounded-full cursor-ew-resize"
-          />
-
-          {/* Haut-Gauche */}
-          <div
-            onPointerDown={(e) => handleResize("nw", e)}
-            className="absolute -top-1 -left-1 w-3 h-3 bg-base-100 border-2 border-primary rounded-full cursor-nwse-resize"
-          />
-
-          {/* Haut-Droite */}
-          <div
-            onPointerDown={(e) => handleResize("ne", e)}
-            className="absolute -top-1 -right-1 w-3 h-3 bg-base-100 border-2 border-primary rounded-full cursor-nesw-resize"
-          />
-
-          {/* Bas-Gauche */}
-          <div
-            onPointerDown={(e) => handleResize("sw", e)}
-            className="absolute -bottom-1 -left-1 w-3 h-3 bg-base-100 border-2 border-primary rounded-full cursor-nesw-resize"
-          />
-
-          {/* Bas-Droite */}
-          <div
-            onPointerDown={(e) => handleResize("se", e)}
-            className="absolute -bottom-1 -right-1 w-3 h-3 bg-base-100 border-2 border-primary rounded-full cursor-nwse-resize"
-          />
-        </>
-      )}
+        {isSelected &&
+          RESIZE_HANDLES.map(({ dir, positionClass }) => (
+            <div
+              key={dir}
+              onPointerDown={(e) => handleResize(dir, e)}
+              className={`absolute w-3 h-3 bg-base-100 border-2 border-primary rounded-full ${positionClass}`}
+            />
+          ))}
       </div>
+
       {/* Pastilles de connexion (visibles uniquement en mode "connect") */}
-      {mode === "connect" && (
-        <>
-          {/* Haut (Nord) */}
+      {mode === "connect" &&
+        CONNECT_ANCHORS.map(({ side, positionClass }) => (
           <div
-            data-side="n"
+            key={side}
+            data-side={side}
             data-cardid={card.id}
-            data-isanchor="true" 
-            onPointerDown={(e) => onStartConnect(card.id, "n", e)}
-            className="absolute -top-2 left-1/2 -translate-x-1/2 w-4 h-4 bg-accent border-2 border-base-100 rounded-full cursor-crosshair z-30 hover:scale-125 transition-transform"
+            data-isanchor="true"
+            onPointerDown={(e) => onStartConnect(card.id, side, e)}
+            className={`absolute w-4 h-4 bg-accent border-2 border-base-100 rounded-full cursor-crosshair z-30 hover:scale-125 transition-transform ${positionClass}`}
           />
-
-          {/* Bas (Sud) */}
-          <div
-            data-side="s"
-            data-cardid={card.id}
-            data-isanchor="true" 
-            onPointerDown={(e) => onStartConnect(card.id, "s", e)}
-            className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-4 h-4 bg-accent border-2 border-base-100 rounded-full cursor-crosshair z-30 hover:scale-125 transition-transform"
-          />
-
-          {/* Gauche (Ouest) */}
-          <div
-            data-side="w"
-            data-cardid={card.id}
-            data-isanchor="true" 
-            onPointerDown={(e) => onStartConnect(card.id, "w", e)}
-            className="absolute top-1/2 -translate-y-1/2 -left-2 w-4 h-4 bg-accent border-2 border-base-100 rounded-full cursor-crosshair z-30 hover:scale-125 transition-transform"
-          />
-
-          {/* Droite (Est) */}
-          <div
-            data-side="e"
-            data-cardid={card.id}
-            data-isanchor="true" 
-            onPointerDown={(e) => onStartConnect(card.id, "e", e)}
-            className="absolute top-1/2 -translate-y-1/2 -right-2 w-4 h-4 bg-accent border-2 border-base-100 rounded-full cursor-crosshair z-30 hover:scale-125 transition-transform"
-          />
-        </>
-      )}
+        ))}
     </div>
   )
 }

@@ -15,12 +15,14 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+from django.conf import settings
+from django.conf.urls.static import static
+from django.contrib import admin
 from django.urls import include, path
 from rest_framework import routers
-from django.contrib import admin
+from rest_framework_simplejwt.views import TokenRefreshView, TokenVerifyView
+
 from quickstart import views
-from rest_framework_simplejwt.views import TokenObtainPairView
-from quickstart.views import RegisterView
 
 router = routers.DefaultRouter()
 router.register(r"users", views.UserViewSet)
@@ -30,12 +32,46 @@ router.register(r'projects', views.ProjectViewSet)
 router.register(r'cards', views.CardViewSet)
 router.register(r'wires', views.WireViewSet)
 
-# Wire up our API using automatic URL routing.
-# Additionally, we include login URLs for the browsable API.
 urlpatterns = [
+    path("api/users/search/", views.UserSearchView.as_view(), name="user_search"),
+    path(
+        "api/users/<int:user_id>/projects/",
+        views.UserPublicProjectsView.as_view(),
+        name="user_public_projects",
+    ),
+    path(
+        "api/projects/<int:project_id>/copy/",
+        views.CopyPublicProjectView.as_view(),
+        name="copy_public_project",
+    ),
+    path("api/friends/", views.FriendListView.as_view(), name="friend_list"),
+    path("api/friends/request/", views.FriendRequestCreateView.as_view(), name="friend_request"),
+    path(
+        "api/friends/<int:pk>/accept/",
+        views.FriendRequestAcceptView.as_view(),
+        name="friend_accept",
+    ),
+    path(
+        "api/friends/<int:pk>/",
+        views.FriendshipDeleteView.as_view(),
+        name="friend_delete",
+    ),
     path("api/", include(router.urls)),
     path("api-auth/", include("rest_framework.urls", namespace="rest_framework")),
-    path('api/register/', RegisterView.as_view(), name='register'),
-    path('api/login/', TokenObtainPairView.as_view(), name='login'),
+    path('api/register/', views.RegisterView.as_view(), name='register'),
+    path('api/login/', views.LoginView.as_view(), name='login'),
+    path('api/oauth/providers/', views.OAuthProvidersView.as_view(), name='oauth_providers'),
+    path('api/oauth/google/', views.GoogleOAuthLoginView.as_view(), name='oauth_google'),
+    path('api/oauth/github/', views.GitHubOAuthLoginView.as_view(), name='oauth_github'),
+    path('api/me/', views.MeView.as_view(), name='me'),
+    path('api/me/password/', views.ChangePasswordView.as_view(), name='change_password'),
+    path('api/shared/<uuid:share_token>/', views.SharedProjectDetailView.as_view(), name='shared_project_detail'),
+    path('api/shared/<uuid:share_token>/clone/', views.SharedProjectCloneView.as_view(), name='shared_project_clone'),
+    path('api/collab/<uuid:collab_token>/', views.CollabProjectDetailView.as_view(), name='collab_project_detail'),
+    path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path('api/token/verify/', TokenVerifyView.as_view(), name='token_verify'),
     path('admin/', admin.site.urls),
 ]
+
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

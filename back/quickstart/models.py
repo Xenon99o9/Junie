@@ -1,3 +1,4 @@
+import uuid
 from django.db import models
 from django.contrib.auth.models import User
 # Create your models here.
@@ -10,23 +11,63 @@ class Project(models.Model):
         related_name='projects',
         null=True 
     )
+    collaborators = models.ManyToManyField(
+        User,
+        related_name='collaborating_projects',
+        blank=True,
+    )
 
     title = models.TextField()
-    description = models.TextField(null=True)
+    description = models.TextField(null=True, blank=True)
     public = models.BooleanField(default=False)
+    theme = models.CharField(max_length=40, default='junie')
+    background_color = models.CharField(max_length=32, blank=True, default='')
+    background_pattern = models.CharField(max_length=16, default='dots')
+    wire_color = models.CharField(max_length=32, blank=True, default='')
+    wire_style = models.CharField(max_length=16, default='curved')
+    share_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    collab_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return self.title
 
+
 class Card(models.Model):
-    
+    class CardType(models.TextChoices):
+        TEXT = 'text', 'Text'
+        IMAGE = 'image', 'Image'
+        IMAGE_TEXT = 'image_text', 'Image + Text'
+        STICKER = 'sticker', 'Sticker'
+
     project = models.ForeignKey(
-        Project, 
-        on_delete=models.CASCADE, 
-        related_name='cards'
+        Project,
+        on_delete=models.CASCADE,
+        related_name='cards',
     )
-    
-    text = models.TextField(null=True)
+
+    card_type = models.CharField(
+        max_length=20,
+        choices=CardType.choices,
+        default=CardType.TEXT,
+    )
+    text = models.TextField(null=True, blank=True)
+    image = models.ImageField(upload_to='cards/', null=True, blank=True)
+    image_url = models.URLField(max_length=1000, null=True, blank=True)
+    sticker_name = models.CharField(max_length=40, blank=True, default='')
+    background_color = models.CharField(max_length=32, blank=True, default='')
+    text_color = models.CharField(max_length=32, blank=True, default='')
+    border_color = models.CharField(max_length=32, blank=True, default='')
+    border_width = models.IntegerField(default=2)
+    border_radius = models.IntegerField(default=12)
+    shadow = models.CharField(max_length=16, default='md')
+    text_align = models.CharField(max_length=16, default='center')
+    font_family = models.CharField(max_length=60, default='sans')
+    font_size = models.IntegerField(default=16)
+    font_bold = models.BooleanField(default=False)
+    font_italic = models.BooleanField(default=False)
+    font_underline = models.BooleanField(default=False)
+    opacity = models.FloatField(default=1.0)
     x = models.FloatField()
     y = models.FloatField()
     width = models.FloatField()
@@ -34,24 +75,58 @@ class Card(models.Model):
     index = models.IntegerField()
 
     def __str__(self):
-        return self.text
-    
+        return self.text or f"Card #{self.pk} ({self.card_type})"
+
+
 class Wire(models.Model):
-    
     class Side(models.TextChoices):
         NORTH = 'n', 'North'
         SOUTH = 's', 'South'
         EAST = 'e', 'East'
         WEST = 'w', 'West'
-    
+
     project = models.ForeignKey(
-        Project, 
-        on_delete=models.CASCADE, 
-        related_name='wires'
+        Project,
+        on_delete=models.CASCADE,
+        related_name='wires',
     )
-    
+
     fromId = models.IntegerField(null=True)
     toId = models.IntegerField(null=True)
-    
+
     fromSide = models.CharField(max_length=1, choices=Side.choices, default=Side.NORTH)
     toSide = models.CharField(max_length=1, choices=Side.choices, default=Side.NORTH)
+    color = models.CharField(max_length=32, blank=True, default='')
+    style = models.CharField(max_length=16, blank=True, default='')
+    stroke_width = models.IntegerField(default=3)
+    label = models.CharField(max_length=120, blank=True, default='')
+    arrow_mode = models.CharField(max_length=16, default='end')
+
+
+class Friendship(models.Model):
+    class Status(models.TextChoices):
+        PENDING = 'pending', 'Pending'
+        ACCEPTED = 'accepted', 'Accepted'
+
+    from_user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='friend_requests_sent',
+    )
+    to_user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='friend_requests_received',
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('from_user', 'to_user')
+
+    def __str__(self):
+        return f"{self.from_user.username} -> {self.to_user.username} ({self.status})"
