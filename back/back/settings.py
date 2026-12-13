@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import os
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -20,7 +21,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-t55(0_*)fi*_o^_ios%!&(!w34n*g4a%ptw)nhn@iwic64-ll)'
+SECRET_KEY = os.environ.get(
+    'DJANGO_SECRET_KEY',
+    'django-insecure-t55(0_*)fi*_o^_ios%!&(!w34n*g4a%ptw)nhn@iwic64-ll)',
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
@@ -145,8 +149,8 @@ CORS_ALLOWED_ORIGINS = [
     "http://127.0.0.1:5173",
 ]
 
-# Idéalement, en production, on ne met jamais ça dans le code source mais dans une variable d'environnement (.env)
-CUSTOM_PASSWORD_PEPPER = "UnPoivreTresSecret123!"
+# Idéalement, en production, définir cette valeur dans les variables d'environnement (.env)
+CUSTOM_PASSWORD_PEPPER = os.environ.get('CUSTOM_PASSWORD_PEPPER', 'UnPoivreTresSecret123!')
 
 # On dit à Django d'utiliser votre classe en premier. 
 # Le reste (les hashers natifs) sert de "fallback" (plan de secours).
