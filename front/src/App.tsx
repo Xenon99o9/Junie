@@ -3,7 +3,15 @@ import Map from "./Map"
 import ToolBar from "./ToolBar"
 import DashboardLayout from "./DashboardLayout"
 import type { Card, Wire, Mode, Side } from "./types"
-import { apiFetchGet, apiFetchPost, apiFetchDelete, apiFetchUpdate } from "./fetch"
+import {
+  apiFetchGet,
+  apiFetchPost,
+  apiFetchDelete,
+  apiFetchUpdate,
+  clearAuthTokens,
+  hasStoredSession,
+  setAuthExpiredListener,
+} from "./fetch"
 import AuthPage from "./AuthPage"
 
 const DEFAULT_PROJECT_ID = 1
@@ -12,7 +20,7 @@ const getErrorMessage = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback
 
 function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false)
+  const [isAuthenticated, setIsAuthenticated] = useState(() => hasStoredSession())
   const [modeMenu, setModeMenu] = useState<"menu" | "canevas">("menu")
 
   const [cards, setCards] = useState<Card[]>([])
@@ -24,7 +32,23 @@ function App() {
   const [wireError, setWireError] = useState<string | null>(null)
   const [cardError, setCardError] = useState<string | null>(null)
 
+  const handleLogout = useCallback(() => {
+    clearAuthTokens()
+    setIsAuthenticated(false)
+    setModeMenu("menu")
+    setCards([])
+    setWires([])
+    setSelected(null)
+    setSelectedWire(null)
+  }, [])
+
   useEffect(() => {
+    setAuthExpiredListener(handleLogout)
+    return () => setAuthExpiredListener(null)
+  }, [handleLogout])
+
+  useEffect(() => {
+    if (!isAuthenticated) return
     let active = true
 
     apiFetchGet("wires/")
@@ -54,7 +78,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [])
+  }, [isAuthenticated])
 
   const removeWire = useCallback(async (id: number) => {
     try {
@@ -171,13 +195,6 @@ function App() {
     } catch (error) {
       setWireError(getErrorMessage(error, "Erreur lors de l'enregistrement du wire"))
     }
-  }
-
-  const handleLogout = () => {
-    localStorage.removeItem("access_token")
-    localStorage.removeItem("refresh_token")
-    setIsAuthenticated(false)
-    setModeMenu("menu")
   }
 
   useEffect(() => {

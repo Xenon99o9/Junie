@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { API_BASE_URL } from './fetch';
+import { API_BASE_URL, setAuthTokens } from './fetch';
 
 interface AuthPageProps {
   onLoginSuccess: () => void;
@@ -7,6 +7,20 @@ interface AuthPageProps {
 
 const INPUT_CLASS =
   'w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors outline-none';
+
+function formatErrorResponse(errorData: unknown): string {
+  if (!errorData || typeof errorData !== 'object') {
+    return 'Une erreur est survenue.';
+  }
+  const entries = Object.entries(errorData as Record<string, unknown>);
+  if (entries.length === 0) return 'Une erreur est survenue.';
+  return entries
+    .map(([field, value]) => {
+      const text = Array.isArray(value) ? value.join(', ') : String(value);
+      return field === 'detail' || field === 'non_field_errors' ? text : `${field}: ${text}`;
+    })
+    .join(' | ');
+}
 
 export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
   const [isLoginView, setIsLoginView] = useState(true);
@@ -34,8 +48,7 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
       if (response.ok) {
         if (isLoginView) {
           const data = await response.json();
-          localStorage.setItem('access_token', data.access);
-          localStorage.setItem('refresh_token', data.refresh);
+          setAuthTokens(data.access, data.refresh);
           onLoginSuccess();
         } else {
           setMessage('Compte créé avec succès ! Vous pouvez vous connecter.');
@@ -46,7 +59,7 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
         setMessage('Identifiant ou mot de passe incorrect.');
       } else {
         const errorData = await response.json();
-        setMessage(JSON.stringify(errorData));
+        setMessage(formatErrorResponse(errorData));
       }
     } catch (error) {
       console.error(error);
@@ -87,11 +100,11 @@ export default function AuthPage({ onLoginSuccess }: AuthPageProps) {
         <form onSubmit={handleSubmit} className="space-y-5">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
-              Nom d'utilisateur
+              {isLoginView ? "Nom d'utilisateur ou email" : "Nom d'utilisateur"}
             </label>
             <input
               type="text"
-              placeholder={isLoginView ? "Votre nom d'utilisateur" : 'ex: designer_pro'}
+              placeholder={isLoginView ? "Pseudo ou vous@exemple.fr" : 'ex: designer_pro'}
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
