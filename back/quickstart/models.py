@@ -15,7 +15,7 @@ class Project(models.Model):
     title = models.TextField()
     description = models.TextField(null=True, blank=True)
     public = models.BooleanField(default=False)
-    theme = models.CharField(max_length=40, default='nord')
+    theme = models.CharField(max_length=40, default='junie')
     background_color = models.CharField(max_length=32, blank=True, default='')
     background_pattern = models.CharField(max_length=16, default='dots')
     wire_color = models.CharField(max_length=32, blank=True, default='')

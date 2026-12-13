@@ -123,9 +123,9 @@ const ToolBar = ({
   }
 
   return (
-    <div className="flex flex-col gap-2 absolute top-0 left-0 w-60 h-screen z-20 overflow-y-auto bg-primary p-4 shadow-xl">
+    <div className="flex flex-col gap-2 absolute top-0 left-0 w-60 h-screen z-20 overflow-y-auto bg-base-100/95 backdrop-blur border-r border-base-300 text-base-content p-4 shadow-sm">
       <div className="flex items-center justify-between gap-2">
-        <button className="btn btn-outline btn-secondary btn-sm rounded-lg flex-1" onClick={onRetourMenu}>
+        <button className="btn btn-outline btn-primary btn-sm rounded-lg flex-1" onClick={onRetourMenu}>
           Retour au menu
         </button>
         <button
@@ -133,7 +133,7 @@ const ToolBar = ({
           onClick={() => setCollapsed(true)}
           title="Masquer la barre d'outils"
           aria-label="Masquer la barre d'outils"
-          className="btn btn-ghost btn-sm btn-square text-primary-content"
+          className="btn btn-ghost btn-sm btn-square"
         >
           <PanelLeftClose className="w-4 h-4" />
         </button>
@@ -145,7 +145,7 @@ const ToolBar = ({
           disabled={undoCount === 0}
           onClick={onUndo}
           title="Annuler (Ctrl+Z)"
-          className="btn btn-sm btn-secondary rounded-lg gap-1"
+          className="btn btn-sm btn-ghost border border-base-300 rounded-lg gap-1"
         >
           <Undo2 className="w-3.5 h-3.5" />
           {undoCount > 0 ? `(${undoCount})` : "Undo"}
@@ -155,7 +155,7 @@ const ToolBar = ({
           disabled={redoCount === 0}
           onClick={onRedo}
           title="Rétablir (Ctrl+Y)"
-          className="btn btn-sm btn-secondary rounded-lg gap-1"
+          className="btn btn-sm btn-ghost border border-base-300 rounded-lg gap-1"
         >
           <Redo2 className="w-3.5 h-3.5" />
           {redoCount > 0 ? `(${redoCount})` : "Redo"}
@@ -167,7 +167,7 @@ const ToolBar = ({
           type="button"
           onClick={onDuplicateSelected}
           title="Dupliquer la sélection (Ctrl+D)"
-          className="btn btn-sm btn-accent rounded-lg gap-1.5"
+          className="btn btn-sm btn-primary rounded-lg gap-1.5"
         >
           <Copy className="w-3.5 h-3.5" />
           Dupliquer ({selectedCount})
@@ -178,7 +178,7 @@ const ToolBar = ({
         type="button"
         onClick={onToggleSnapToGrid}
         className={`btn btn-sm rounded-lg gap-1.5 ${
-          snapToGrid ? "btn-accent" : "btn-outline btn-secondary"
+          snapToGrid ? "btn-primary" : "btn-ghost border border-base-300"
         }`}
       >
         <Magnet className="w-3.5 h-3.5" />
@@ -186,20 +186,20 @@ const ToolBar = ({
       </button>
 
       <div className="flex flex-col gap-1.5">
-        <button className="btn btn-secondary btn-sm rounded-lg" onClick={() => addCard("text")}>
+        <button className="btn btn-primary btn-sm rounded-lg" onClick={() => addCard("text")}>
           + Card Texte
         </button>
-        <button className="btn btn-secondary btn-sm rounded-lg" onClick={() => addCard("image")}>
+        <button className="btn btn-outline btn-primary btn-sm rounded-lg" onClick={() => addCard("image")}>
           + Card Image
         </button>
-        <button className="btn btn-secondary btn-sm rounded-lg" onClick={() => addCard("image_text")}>
+        <button className="btn btn-outline btn-primary btn-sm rounded-lg" onClick={() => addCard("image_text")}>
           + Card Image & Texte
         </button>
       </div>
 
       <button
         className={`btn btn-sm rounded-lg ${
-          mode === "connect" ? "btn-accent" : "btn-outline btn-secondary"
+          mode === "connect" ? "btn-accent" : "btn-ghost border border-base-300"
         }`}
         onClick={changeMode}
       >
@@ -208,7 +208,7 @@ const ToolBar = ({
 
       <button
         className={`btn btn-sm rounded-lg ${
-          stylePanelOpen ? "btn-accent" : "btn-outline btn-secondary"
+          stylePanelOpen ? "btn-accent" : "btn-ghost border border-base-300"
         }`}
         onClick={onToggleStylePanel}
       >
@@ -219,9 +219,9 @@ const ToolBar = ({
         <button
           type="button"
           onClick={() => void handleCopyShare()}
-          className="btn btn-sm btn-outline btn-secondary rounded-lg gap-1.5"
+          className="btn btn-sm btn-ghost border border-base-300 rounded-lg gap-1.5"
         >
-          {shareCopied ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
+          {shareCopied ? <Check className="w-4 h-4 text-success" /> : <Share2 className="w-4 h-4" />}
           {shareCopied ? "Lien copié !" : "Partager le projet"}
         </button>
       )}
@@ -230,15 +230,15 @@ const ToolBar = ({
         <button
           type="button"
           onClick={() => void handleCopyCollab()}
-          className="btn btn-sm btn-outline btn-accent rounded-lg gap-1.5"
+          className="btn btn-sm btn-ghost border border-base-300 rounded-lg gap-1.5"
         >
-          {collabCopied ? <Check className="w-4 h-4" /> : <Users className="w-4 h-4" />}
+          {collabCopied ? <Check className="w-4 h-4 text-success" /> : <Users className="w-4 h-4" />}
           {collabCopied ? "Lien collab copié !" : "Inviter à collaborer"}
         </button>
       )}
 
       <div className="dropdown">
-        <div tabIndex={0} role="button" className="btn btn-sm w-full justify-between rounded-lg">
+        <div tabIndex={0} role="button" className="btn btn-sm btn-ghost border border-base-300 w-full justify-between rounded-lg">
           <span>Thème : {theme}</span>
           <svg
             width="12px"
@@ -252,7 +252,7 @@ const ToolBar = ({
         </div>
         <ul
           tabIndex={-1}
-          className="rounded-lg dropdown-content bg-base-300 rounded-box z-10 w-52 max-h-64 overflow-y-auto p-2 shadow-2xl mt-1"
+          className="rounded-lg dropdown-content bg-base-100 border border-base-300 rounded-box z-10 w-52 max-h-64 overflow-y-auto p-2 shadow-2xl mt-1"
         >
           {PROJECT_THEMES.map(({ label, value }) => (
             <li key={value}>
@@ -273,20 +273,20 @@ const ToolBar = ({
       <button
         type="button"
         onClick={onOpenSearch}
-        className="btn btn-sm btn-outline btn-secondary rounded-lg gap-1.5"
+        className="btn btn-sm btn-ghost border border-base-300 rounded-lg gap-1.5"
       >
         <Search className="w-3.5 h-3.5" />
         Rechercher (Ctrl+F)
       </button>
 
       <div className="dropdown">
-        <div tabIndex={0} role="button" className="btn btn-sm btn-outline btn-secondary w-full rounded-lg gap-1.5">
+        <div tabIndex={0} role="button" className="btn btn-sm btn-ghost border border-base-300 w-full rounded-lg gap-1.5">
           <Download className="w-3.5 h-3.5" />
           Export / Import
         </div>
         <ul
           tabIndex={-1}
-          className="rounded-lg dropdown-content bg-base-300 rounded-box z-20 w-52 p-2 shadow-2xl mt-1 space-y-1"
+          className="rounded-lg dropdown-content bg-base-100 border border-base-300 rounded-box z-20 w-52 p-2 shadow-2xl mt-1 space-y-1"
         >
           <li>
             <button type="button" onClick={onExportPng} className="btn btn-ghost btn-xs w-full justify-start">
@@ -303,7 +303,7 @@ const ToolBar = ({
               Exporter en JSON
             </button>
           </li>
-          <li className="border-t border-base-content/10 pt-1">
+          <li className="border-t border-base-300 pt-1">
             <button
               type="button"
               onClick={() => importInputRef.current?.click()}
@@ -329,7 +329,7 @@ const ToolBar = ({
         }}
       />
 
-      <div className="mt-auto text-xs text-primary-content/80 space-y-1 pt-4">
+      <div className="mt-auto text-xs opacity-60 space-y-1 pt-4">
         <div>Zoom : Ctrl + molette</div>
         <div>Lasso : Shift + glisser</div>
         <div>Rechercher : Ctrl + F</div>

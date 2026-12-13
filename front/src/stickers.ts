@@ -23,7 +23,7 @@ import {
 } from "lucide-react"
 import type { CardShadow, FontFamily } from "./types"
 
-export const DEFAULT_THEME = "nord"
+export const DEFAULT_THEME = "junie"
 
 export const STICKERS: { id: string; label: string; icon: LucideIcon; defaultColor: string }[] = [
   { id: "star", label: "Étoile", icon: Star, defaultColor: "#eab308" },
@@ -95,7 +95,8 @@ export const COLOR_SWATCHES = [
 ] as const
 
 export const PROJECT_THEMES: { label: string; value: string; group: "Clair" | "Sombre" }[] = [
-  { label: "Nord (Défaut)", value: "nord", group: "Clair" },
+  { label: "Junie Blanc (Défaut)", value: "junie", group: "Clair" },
+  { label: "Nord", value: "nord", group: "Clair" },
   { label: "Light", value: "light", group: "Clair" },
   { label: "Cupcake", value: "cupcake", group: "Clair" },
   { label: "Pastel", value: "pastel", group: "Clair" },
