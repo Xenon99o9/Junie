@@ -2,6 +2,7 @@ import { useState, useRef } from "react"
 import type React from "react"
 import { ImagePlus, Link as LinkIcon } from "lucide-react"
 import type { Card, Direction, Mode, Side } from "./types"
+import { getFontCss, getStickerById } from "./stickers"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
 
 type Props = {
@@ -19,6 +20,7 @@ type Props = {
   removeCard: (id: number) => void
   mode: Mode
   onStartConnect: (cardId: number, side: Side, e: React.PointerEvent) => void
+  onContextMenu: (cardId: number, e: React.MouseEvent) => void
 }
 
 const RESIZE_HANDLES: { dir: Direction; positionClass: string }[] = [
@@ -56,6 +58,7 @@ const CardItem = ({
   removeCard,
   mode,
   onStartConnect,
+  onContextMenu,
 }: Props) => {
   const [isEditing, setIsEditing] = useState(false)
   const initialTextRef = useRef(card.text)
@@ -63,9 +66,20 @@ const CardItem = ({
   const isSelected = selected === card.id
   const editing = isSelected && isEditing
   const cardType = card.card_type || "text"
+  const isSticker = cardType === "sticker"
   const hasImage = cardType === "image" || cardType === "image_text"
   const hasText = cardType === "text" || cardType === "image_text"
   const imgSrc = card.image || card.image_url || ""
+  const sticker = isSticker ? getStickerById(card.sticker_name) : null
+  const StickerIcon = sticker?.icon
+
+  const textStyle: React.CSSProperties = {
+    fontFamily: getFontCss(card.font_family),
+    fontSize: `${card.font_size ?? 16}px`,
+    fontWeight: card.font_bold ? 700 : 400,
+    fontStyle: card.font_italic ? "italic" : "normal",
+    color: card.text_color || undefined,
+  }
 
   const handleResize = (dir: Direction, e: React.PointerEvent) => {
     e.stopPropagation()
@@ -143,14 +157,19 @@ const CardItem = ({
         setIsEditing(true)
       }}
       onPointerDown={(e) => onPointerDown(card.id, e)}
+      onContextMenu={(e) => onContextMenu(card.id, e)}
       style={{
         left: `${card.x}px`,
         top: `${card.y}px`,
         width: `${card.width}px`,
         height: `${card.height}px`,
         zIndex: isSelected ? 1000 : card.index,
+        opacity: card.opacity ?? 1,
+        backgroundColor: !isSticker && card.background_color ? card.background_color : undefined,
       }}
-      className="absolute -translate-x-1/2 -translate-y-1/2 bg-secondary rounded-lg cursor-grab active:cursor-grabbing"
+      className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-lg cursor-grab active:cursor-grabbing ${
+        isSticker ? "bg-transparent" : card.background_color ? "" : "bg-secondary"
+      }`}
     >
       <div
         tabIndex={0}
@@ -161,9 +180,19 @@ const CardItem = ({
           }
         }}
         className={`h-full w-full flex flex-col items-center justify-center p-2 rounded-lg overflow-hidden ${
-          isSelected ? "border-4 border-primary" : "border-3 border-neutral"
+          isSelected
+            ? "border-4 border-primary"
+            : isSticker
+              ? "border border-transparent"
+              : "border-3 border-neutral"
         }`}
       >
+        {isSticker && StickerIcon && (
+          <StickerIcon
+            className="w-4/5 h-4/5 select-none pointer-events-none"
+            style={{ color: card.background_color || sticker.defaultColor }}
+          />
+        )}
         {hasImage && (
           <div
             className={`relative w-full ${
@@ -246,11 +275,15 @@ const CardItem = ({
                   }
                   setIsEditing(false)
                 }}
+                style={textStyle}
                 className="w-full h-full bg-transparent text-secondary-content text-center outline-none resize-none overflow-hidden cursor-text"
                 autoFocus
               />
             ) : (
-              <p className="text-secondary-content text-center w-full break-words select-none">
+              <p
+                style={textStyle}
+                className="text-secondary-content text-center w-full break-words select-none"
+              >
                 {card.text}
               </p>
             )}

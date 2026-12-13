@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react"
 import Map from "./Map"
 import ToolBar from "./ToolBar"
+import StylePanel from "./StylePanel"
 import DashboardLayout from "./DashboardLayout"
 import type { Card, CardType, Wire, Mode, Side, Projet, UserProfile } from "./types"
 import {
@@ -35,6 +36,7 @@ function App() {
 
   const [selected, setSelected] = useState<number | null>(null)
   const [selectedWire, setSelectedWire] = useState<number | null>(null)
+  const [stylePanelOpen, setStylePanelOpen] = useState(false)
   const [wireError, setWireError] = useState<string | null>(null)
   const [cardError, setCardError] = useState<string | null>(null)
 
@@ -248,6 +250,55 @@ function App() {
     saveCardPatch(id, { image_url: imageUrl || null, image: null })
   }
 
+  const updateCardStyle = (id: number, patch: Partial<Card>) => {
+    patchCardLocal(id, patch)
+    saveCardPatch(id, patch)
+  }
+
+  const updateProjectStyle = (patch: Partial<Projet>) => {
+    if (activeProjectId === null) return
+    setProjects((prev) =>
+      prev.map((p) => (p.id === activeProjectId ? { ...p, ...patch } : p)),
+    )
+    apiFetchUpdate("projects", activeProjectId, patch)
+      .then(() => setProjectError(null))
+      .catch((error: unknown) => {
+        setProjectError(getErrorMessage(error, "Erreur lors de la mise à jour du style du projet"))
+      })
+  }
+
+  const updateWireStyle = (id: number, patch: Partial<Wire>) => {
+    setWires((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)))
+    apiFetchUpdate("wires", id, patch)
+      .then(() => setWireError(null))
+      .catch((error: unknown) => {
+        setWireError(getErrorMessage(error, "Erreur lors de la mise à jour du wire"))
+      })
+  }
+
+  const addSticker = async (stickerId: string, defaultColor: string) => {
+    if (activeProjectId === null) return
+    try {
+      const savedCard: Card = await apiFetchPost("cards/", {
+        project: activeProjectId,
+        card_type: "sticker",
+        sticker_name: stickerId,
+        background_color: defaultColor,
+        text: "",
+        x: 0,
+        y: 0,
+        width: 96,
+        height: 96,
+        index: 15,
+      })
+      setCards((prevCards) => [savedCard, ...prevCards])
+      setSelected(savedCard.id)
+      setCardError(null)
+    } catch (error) {
+      setCardError(getErrorMessage(error, "Erreur lors de l'ajout du sticker"))
+    }
+  }
+
   const updateCardPositionAndSize = (
     id: number,
     x: number,
@@ -264,15 +315,15 @@ function App() {
     height: number,
   ) => saveCardPatch(id, { x, y, width, height })
 
-  const addCard = async (cardType: CardType = "text") => {
+  const addCard = async (cardType: CardType = "text", position?: { x: number; y: number }) => {
     if (activeProjectId === null) return
     const isImageCard = cardType === "image" || cardType === "image_text"
     const defaultCard = {
       project: activeProjectId,
       card_type: cardType,
       text: cardType === "image" ? "" : "Text",
-      x: 0,
-      y: 0,
+      x: position?.x ?? 0,
+      y: position?.y ?? 0,
       width: isImageCard ? 220 : 120,
       height: cardType === "image_text" ? 220 : isImageCard ? 160 : 100,
       index: 10,
@@ -285,6 +336,20 @@ function App() {
     } catch (error) {
       setCardError(getErrorMessage(error, "Erreur lors de l'enregistrement de la card"))
     }
+  }
+
+  const changeCardZIndex = (id: number, delta: number) => {
+    const target = cards.find((card) => card.id === id)
+    if (!target) return
+    const nextIndex = Math.max(1, target.index + delta)
+    patchCardLocal(id, { index: nextIndex })
+    saveCardPatch(id, { index: nextIndex })
+  }
+
+  const openCardCustomization = (id: number) => {
+    setSelected(id)
+    setSelectedWire(null)
+    setStylePanelOpen(true)
   }
 
   const removeCard = async (id: number) => {
@@ -386,17 +451,25 @@ function App() {
     )
   }
 
+  const activeProject = projects.find((p) => p.id === activeProjectId) ?? null
+  const activeSelectedCard = cards.find((c) => c.id === selected) ?? null
+  const activeSelectedWire = wires.find((w) => w.id === selectedWire) ?? null
+
   const errorAlerts = [
     { key: "wire", message: wireError, topClass: "top-4" },
     { key: "card", message: cardError, topClass: "top-16" },
   ]
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden">
+    <div
+      data-theme={activeProject?.theme || "default"}
+      className="relative w-screen h-screen overflow-hidden"
+    >
       <Map
         cards={cards}
         selected={selected}
         setSelected={setSelected}
+        addCardAt={(cardType, x, y) => void addCard(cardType, { x, y })}
         updateCardPosition={updateCardPosition}
         saveCardPosition={saveCardPosition}
         updateCardText={updateCardText}
@@ -405,12 +478,16 @@ function App() {
         saveCardImageUrl={saveCardImageUrl}
         updateCardPositionAndSize={updateCardPositionAndSize}
         saveCardPositionAndSize={saveCardPositionAndSize}
+        changeCardZIndex={changeCardZIndex}
+        openCardCustomization={openCardCustomization}
         removeCard={removeCard}
         mode={mode}
         wires={wires}
         addWire={addWire}
         selectedWire={selectedWire}
         setSelectedWire={setSelectedWire}
+        backgroundColor={activeProject?.background_color}
+        defaultWireColor={activeProject?.wire_color}
       />
       {errorAlerts.map(
         ({ key, message, topClass }) =>
@@ -431,9 +508,26 @@ function App() {
         setSelected={setSelected}
         onRetourMenu={() => {
           setModeMenu("menu")
+          setStylePanelOpen(false)
           void loadProjects()
         }}
+        theme={activeProject?.theme || "default"}
+        onChangeTheme={(theme) => updateProjectStyle({ theme })}
+        stylePanelOpen={stylePanelOpen}
+        onToggleStylePanel={() => setStylePanelOpen((open) => !open)}
       />
+      {stylePanelOpen && activeProject && (
+        <StylePanel
+          project={activeProject}
+          selectedCard={activeSelectedCard}
+          selectedWire={activeSelectedWire}
+          onClose={() => setStylePanelOpen(false)}
+          onUpdateProject={updateProjectStyle}
+          onUpdateCard={updateCardStyle}
+          onUpdateWire={updateWireStyle}
+          onAddSticker={(stickerId, defaultColor) => void addSticker(stickerId, defaultColor)}
+        />
+      )}
     </div>
   )
 }

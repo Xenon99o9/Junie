@@ -367,3 +367,76 @@ class CardImageTypesTests(APITestCase):
                     format="multipart",
                 )
                 self.assertEqual(res_big.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class CustomizationTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="alice", email="alice@example.com", password="StrongPassword!2026"
+        )
+        self.project = Project.objects.create(owner=self.user, title="Styled Board")
+        self.client.force_authenticate(user=self.user)
+
+    def test_project_card_wire_customization_persisted(self):
+        res_proj = self.client.patch(
+            f"/api/projects/{self.project.id}/",
+            {
+                "theme": "retro",
+                "background_color": "#1e293b",
+                "wire_color": "#f43f5e",
+            },
+            format="json",
+        )
+        self.assertEqual(res_proj.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_proj.data["theme"], "retro")
+        self.assertEqual(res_proj.data["background_color"], "#1e293b")
+        self.assertEqual(res_proj.data["wire_color"], "#f43f5e")
+
+        res_card = self.client.post(
+            "/api/cards/",
+            {
+                "project": self.project.id,
+                "card_type": "sticker",
+                "sticker_name": "rocket",
+                "background_color": "#fde047",
+                "text_color": "#0f172a",
+                "font_family": "serif",
+                "font_size": 24,
+                "font_bold": True,
+                "font_italic": True,
+                "opacity": 0.8,
+                "x": 10,
+                "y": 20,
+                "width": 100,
+                "height": 100,
+                "index": 10,
+            },
+            format="json",
+        )
+        self.assertEqual(res_card.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_card.data["card_type"], "sticker")
+        self.assertEqual(res_card.data["sticker_name"], "rocket")
+        self.assertEqual(res_card.data["font_size"], 24)
+        self.assertTrue(res_card.data["font_bold"])
+
+        res_bad_opacity = self.client.patch(
+            f"/api/cards/{res_card.data['id']}/",
+            {"opacity": 2.0},
+            format="json",
+        )
+        self.assertEqual(res_bad_opacity.status_code, status.HTTP_400_BAD_REQUEST)
+
+        res_wire = self.client.post(
+            "/api/wires/",
+            {
+                "project": self.project.id,
+                "fromId": 1,
+                "fromSide": "n",
+                "toId": 2,
+                "toSide": "s",
+                "color": "#22c55e",
+            },
+            format="json",
+        )
+        self.assertEqual(res_wire.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_wire.data["color"], "#22c55e")

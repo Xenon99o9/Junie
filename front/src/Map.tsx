@@ -1,12 +1,14 @@
 import { useState, useRef, useEffect } from "react"
 import CardItem from "./CardItem"
-import type { Card, Side, Mode, Wire } from "./types"
+import ContextMenu, { type ContextMenuState } from "./ContextMenu"
+import type { Card, CardType, Side, Mode, Wire } from "./types"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
 
 type Props = {
   cards: Card[]
   selected: number | null
   setSelected: (id: number | null) => void
+  addCardAt: (cardType: CardType, x: number, y: number) => void
   updateCardPosition: (id: number, x: number, y: number) => void
   saveCardPosition: (id: number, x: number, y: number) => void
   updateCardText: (id: number, text: string) => void
@@ -15,12 +17,16 @@ type Props = {
   saveCardImageUrl: (id: number, imageUrl: string) => void
   updateCardPositionAndSize: (id: number, x: number, y: number, width: number, height: number) => void
   saveCardPositionAndSize: (id: number, x: number, y: number, width: number, height: number) => void
+  changeCardZIndex: (id: number, delta: number) => void
+  openCardCustomization: (id: number) => void
   removeCard: (id: number) => void
   mode: Mode
   wires: Wire[]
   addWire: (fromId: number, fromSide: Side, toId: number, toSide: Side) => void
   selectedWire: number | null
   setSelectedWire: (id: number | null) => void
+  backgroundColor?: string
+  defaultWireColor?: string
 }
 
 type DraftWire = {
@@ -47,6 +53,7 @@ const Map = ({
   cards,
   selected,
   setSelected,
+  addCardAt,
   updateCardPosition,
   saveCardPosition,
   updateCardText,
@@ -55,16 +62,21 @@ const Map = ({
   saveCardImageUrl,
   updateCardPositionAndSize,
   saveCardPositionAndSize,
+  changeCardZIndex,
+  openCardCustomization,
   removeCard,
   mode,
   wires,
   addWire,
   selectedWire,
   setSelectedWire,
+  backgroundColor,
+  defaultWireColor,
 }: Props) => {
   const [camera, setCamera] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
   const [draftWire, setDraftWire] = useState<DraftWire>(null)
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
 
   // Références miroir pour accéder aux valeurs à jour dans les écouteurs fenêtre
   const cameraRef = useRef(camera)
@@ -197,16 +209,58 @@ const Map = ({
     )
   }
 
+  const handleMapContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault()
+    const worldPos = screenToWorld(e.clientX, e.clientY)
+    setContextMenu({
+      kind: "map",
+      clientX: e.clientX,
+      clientY: e.clientY,
+      worldX: worldPos.x,
+      worldY: worldPos.y,
+    })
+  }
+
+  const handleCardContextMenu = (cardId: number, e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setSelected(cardId)
+    setSelectedWire(null)
+    setContextMenu({
+      kind: "card",
+      clientX: e.clientX,
+      clientY: e.clientY,
+      cardId,
+    })
+  }
+
+  const adjustZoom = (factor: number) => {
+    const nextZoom = Math.min(Math.max(zoomRef.current * factor, 0.1), 5)
+    zoomRef.current = nextZoom
+    setZoom(nextZoom)
+  }
+
+  const resetZoom = () => {
+    zoomRef.current = 1
+    setZoom(1)
+  }
+
   const cardsById = new globalThis.Map(cards.map((card) => [card.id, card]))
 
   return (
     <div
-      onPointerDown={quandPointeurEnfonceSurFond}
+      onPointerDown={(e) => {
+        setContextMenu(null)
+        quandPointeurEnfonceSurFond(e)
+      }}
+      onContextMenu={handleMapContextMenu}
       onClick={() => {
+        setContextMenu(null)
         setSelected(null)
         setSelectedWire(null)
       }}
       onClickCapture={() => setSelectedWire(null)}
+      style={{ backgroundColor: backgroundColor || undefined }}
       className="relative w-screen h-screen overflow-hidden bg-base-100 touch-none"
     >
       <div
@@ -226,6 +280,7 @@ const Map = ({
             const start = getAnchorPosition(fromCard, wire.fromSide)
             const end = getAnchorPosition(toCard, wire.toSide)
             const isSelected = selectedWire === wire.id
+            const resolvedColor = wire.color || defaultWireColor || ""
 
             return (
               <g
@@ -252,9 +307,9 @@ const Map = ({
                   y1={start.y}
                   x2={end.x}
                   y2={end.y}
-                  stroke="currentColor"
+                  stroke={isSelected ? "currentColor" : resolvedColor || "currentColor"}
                   strokeWidth={isSelected ? 5 : 3}
-                  className={isSelected ? "text-accent" : "text-primary"}
+                  className={isSelected ? "text-accent" : resolvedColor ? "" : "text-primary"}
                   pointerEvents="none"
                 />
               </g>
@@ -299,9 +354,25 @@ const Map = ({
             removeCard={removeCard}
             mode={mode}
             onStartConnect={handleStartConnect}
+            onContextMenu={handleCardContextMenu}
           />
         ))}
       </div>
+
+      {contextMenu && (
+        <ContextMenu
+          menu={contextMenu}
+          zoom={zoom}
+          onClose={() => setContextMenu(null)}
+          onAddCardAt={addCardAt}
+          onZoomIn={() => adjustZoom(1.2)}
+          onZoomOut={() => adjustZoom(1 / 1.2)}
+          onZoomReset={resetZoom}
+          onDeleteCard={removeCard}
+          onChangeZIndex={changeCardZIndex}
+          onCustomizeCard={openCardCustomization}
+        />
+      )}
     </div>
   )
 }
