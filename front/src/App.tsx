@@ -296,6 +296,42 @@ function App() {
     [isGuest],
   )
 
+  const toggleProjectPublic = useCallback(
+    async (projectId: number, nextPublic: boolean) => {
+      if (isGuest || projectId === GUEST_PROJECT_ID) return
+      try {
+        const updated: Projet = await apiFetchUpdate("projects", projectId, {
+          public: nextPublic,
+        })
+        setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)))
+        setProjectError(null)
+      } catch (error) {
+        setProjectError(
+          getErrorMessage(error, "Erreur lors du changement de visibilité du projet"),
+        )
+      }
+    },
+    [isGuest],
+  )
+
+  const copyPublicProject = useCallback(async (projectId: number) => {
+    try {
+      const copied = (await apiFetchPost(`projects/${projectId}/copy/`, {})) as {
+        project: Projet
+        cards: Card[]
+        wires: Wire[]
+      }
+      setProjects((prev) => [copied.project, ...prev])
+      setCards(copied.cards)
+      setWires(copied.wires)
+      setActiveProjectId(copied.project.id)
+      setModeMenu("canevas")
+      setProjectError(null)
+    } catch (error) {
+      setProjectError(getErrorMessage(error, "Erreur lors de la copie du projet public"))
+    }
+  }, [])
+
   const deleteProject = useCallback(
     async (projectId: number) => {
       if (isGuest || projectId === GUEST_PROJECT_ID) {
@@ -894,6 +930,8 @@ function App() {
         onOuvrirProjet={openProject}
         onCreerProjet={createProject}
         onRenommerProjet={renameProject}
+        onTogglePublic={toggleProjectPublic}
+        onCopyPublicProject={copyPublicProject}
         onSupprimerProjet={deleteProject}
         onUpdateProfile={updateProfile}
         onChangePassword={changePassword}

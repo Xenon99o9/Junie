@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Home, Folder, LogOut, LogIn } from 'lucide-react';
+import { Home, Folder, Users, LogOut, LogIn } from 'lucide-react';
 import PageAccueil from './PageAccueil';
 import PageMesProjets from './PageMesProjets';
+import PageCommunaute from './PageCommunaute';
 import AccountModal from './AccountModal';
 import type { Projet, UserProfile } from './types';
 
@@ -13,6 +14,8 @@ interface DashboardLayoutProps {
   onOuvrirProjet: (projectId: number) => void;
   onCreerProjet: (title?: string) => Promise<void>;
   onRenommerProjet: (projectId: number, title: string) => Promise<void>;
+  onTogglePublic: (projectId: number, nextPublic: boolean) => Promise<void>;
+  onCopyPublicProject: (projectId: number) => Promise<void>;
   onSupprimerProjet: (projectId: number) => Promise<void>;
   onUpdateProfile: (data: { username: string; email: string }) => Promise<void>;
   onChangePassword: (oldPassword: string, newPassword: string) => Promise<void>;
@@ -21,11 +24,12 @@ interface DashboardLayoutProps {
   onLogout: () => void;
 }
 
-type ActivePage = 'accueil' | 'projets';
+type ActivePage = 'accueil' | 'projets' | 'communaute';
 
 const NAV_ITEMS: { id: ActivePage; label: string; icon: typeof Home }[] = [
   { id: 'accueil', label: 'Accueil', icon: Home },
   { id: 'projets', label: 'Mes projets', icon: Folder },
+  { id: 'communaute', label: 'Communauté & Amis', icon: Users },
 ];
 
 function getInitials(username: string): string {
@@ -46,6 +50,8 @@ export default function DashboardLayout({
   onOuvrirProjet,
   onCreerProjet,
   onRenommerProjet,
+  onTogglePublic,
+  onCopyPublicProject,
   onSupprimerProjet,
   onUpdateProfile,
   onChangePassword,
@@ -101,7 +107,11 @@ export default function DashboardLayout({
       <main className="flex-1 flex flex-col overflow-hidden">
         <header className="h-16 flex items-center justify-between px-8 bg-white border-b border-gray-200 shrink-0">
           <span className="font-medium text-gray-600">
-            {pageActive === 'accueil' ? 'Tableau de bord' : 'Gestion des projets'}
+            {pageActive === 'accueil'
+              ? 'Tableau de bord'
+              : pageActive === 'projets'
+                ? 'Gestion des projets'
+                : 'Communauté & Amis'}
           </span>
 
           {isGuest ? (
@@ -159,13 +169,21 @@ export default function DashboardLayout({
               onCreerProjet={onCreerProjet}
               onOuvrirProjet={onOuvrirProjet}
             />
-          ) : (
+          ) : pageActive === 'projets' ? (
             <PageMesProjets
               projets={projets}
               onOuvrirProjet={onOuvrirProjet}
               onCreerProjet={onCreerProjet}
               onRenommerProjet={onRenommerProjet}
+              onTogglePublic={onTogglePublic}
               onSupprimerProjet={onSupprimerProjet}
+            />
+          ) : (
+            <PageCommunaute
+              isGuest={isGuest}
+              currentUser={user}
+              onOpenAuth={onOpenAuth}
+              onCopyPublicProject={onCopyPublicProject}
             />
           )}
         </div>
