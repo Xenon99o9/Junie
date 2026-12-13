@@ -35,11 +35,28 @@ class GroupSerializer(serializers.HyperlinkedModelSerializer):
 
 
 class ProjectSerializer(serializers.ModelSerializer):
+    owner_info = SoftUserSerializer(source='owner', read_only=True)
+    collaborators = SoftUserSerializer(many=True, read_only=True)
+    collaborator_ids = serializers.PrimaryKeyRelatedField(
+        source='collaborators',
+        queryset=User.objects.all(),
+        many=True,
+        write_only=True,
+        required=False,
+    )
+    preview_cards = serializers.SerializerMethodField()
+    preview_wires = serializers.SerializerMethodField()
+    cards_count = serializers.SerializerMethodField()
+    wires_count = serializers.SerializerMethodField()
+
     class Meta:
         model = Project
         fields = [
             'id',
             'owner',
+            'owner_info',
+            'collaborators',
+            'collaborator_ids',
             'title',
             'description',
             'public',
@@ -51,8 +68,66 @@ class ProjectSerializer(serializers.ModelSerializer):
             'share_token',
             'collab_token',
             'updated_at',
+            'cards_count',
+            'wires_count',
+            'preview_cards',
+            'preview_wires',
         ]
-        read_only_fields = ['owner', 'share_token', 'collab_token', 'updated_at']
+        read_only_fields = [
+            'owner',
+            'owner_info',
+            'collaborators',
+            'share_token',
+            'collab_token',
+            'updated_at',
+            'cards_count',
+            'wires_count',
+            'preview_cards',
+            'preview_wires',
+        ]
+
+    def get_cards_count(self, obj):
+        return len(obj.cards.all())
+
+    def get_wires_count(self, obj):
+        return len(obj.wires.all())
+
+    def get_preview_cards(self, obj):
+        cards = sorted(obj.cards.all(), key=lambda c: c.index)[:60]
+        return [
+            {
+                'id': c.id,
+                'card_type': c.card_type,
+                'text': (c.text or '')[:80],
+                'sticker_name': c.sticker_name,
+                'background_color': c.background_color,
+                'border_color': c.border_color,
+                'border_radius': c.border_radius,
+                'text_color': c.text_color,
+                'x': c.x,
+                'y': c.y,
+                'width': c.width,
+                'height': c.height,
+                'index': c.index,
+            }
+            for c in cards
+        ]
+
+    def get_preview_wires(self, obj):
+        wires = list(obj.wires.all())[:80]
+        return [
+            {
+                'id': w.id,
+                'fromId': w.fromId,
+                'fromSide': w.fromSide,
+                'toId': w.toId,
+                'toSide': w.toSide,
+                'color': w.color,
+                'style': w.style,
+                'arrow_mode': w.arrow_mode,
+            }
+            for w in wires
+        ]
 
 
 MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024
@@ -96,7 +171,13 @@ class CardSerializer(serializers.ModelSerializer):
             collab_token = request.headers.get("X-Collab-Token")
             if collab_token and str(project.collab_token) == collab_token.strip():
                 return project
-            if not request.user.is_authenticated or project.owner != request.user:
+            if (
+                not request.user.is_authenticated
+                or (
+                    project.owner != request.user
+                    and not project.collaborators.filter(pk=request.user.pk).exists()
+                )
+            ):
                 raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
         return project
 
@@ -166,7 +247,13 @@ class WireSerializer(serializers.ModelSerializer):
             collab_token = request.headers.get("X-Collab-Token")
             if collab_token and str(project.collab_token) == collab_token.strip():
                 return project
-            if not request.user.is_authenticated or project.owner != request.user:
+            if (
+                not request.user.is_authenticated
+                or (
+                    project.owner != request.user
+                    and not project.collaborators.filter(pk=request.user.pk).exists()
+                )
+            ):
                 raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
         return project
 

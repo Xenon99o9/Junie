@@ -2,6 +2,7 @@ import { Plus, Play, LayoutTemplate } from 'lucide-react';
 import type { Projet } from './types';
 import { PROJECT_TEMPLATES, type TemplateId } from './templates';
 import { useI18n } from './i18nContext';
+import ProjectPreview from './ProjectPreview';
 
 interface PageAccueilProps {
   projets: Projet[];
@@ -69,19 +70,26 @@ export default function PageAccueil({
               <button
                 key={projet.id}
                 onClick={() => onOuvrirProjet(projet.id)}
-                className="text-left bg-white rounded-xl border border-gray-200 p-4 hover:shadow-md transition-all flex items-center justify-between"
+                className="group text-left bg-white rounded-xl border border-gray-200 overflow-hidden hover:shadow-md hover:border-indigo-200 transition-all flex flex-col"
               >
-                <div className="min-w-0">
-                  <p className="font-medium text-gray-900 truncate">{projet.title}</p>
-                  {projet.updated_at && (
-                    <p className="text-xs text-gray-500 mt-1">
-                      {new Date(projet.updated_at).toLocaleDateString(
-                        locale === 'fr' ? 'fr-FR' : 'en-US',
-                      )}
-                    </p>
-                  )}
+                <div className="h-28 w-full border-b border-gray-100 overflow-hidden">
+                  <ProjectPreview project={projet} className="w-full h-full" />
                 </div>
-                <Play className="w-4 h-4 text-indigo-600 shrink-0 ml-2" />
+                <div className="p-3.5 flex items-center justify-between gap-2 w-full">
+                  <div className="min-w-0">
+                    <p className="font-medium text-sm text-gray-900 truncate">{projet.title}</p>
+                    {projet.description ? (
+                      <p className="text-xs text-gray-500 truncate mt-0.5">{projet.description}</p>
+                    ) : projet.updated_at ? (
+                      <p className="text-xs text-gray-400 mt-0.5">
+                        {new Date(projet.updated_at).toLocaleDateString(
+                          locale === 'fr' ? 'fr-FR' : 'en-US',
+                        )}
+                      </p>
+                    ) : null}
+                  </div>
+                  <Play className="w-4 h-4 text-indigo-600 shrink-0 ml-2 group-hover:translate-x-0.5 transition-transform" />
+                </div>
               </button>
             ))}
           </div>

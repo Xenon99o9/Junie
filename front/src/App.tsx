@@ -8,6 +8,7 @@ import ShortcutsModal from "./ShortcutsModal"
 import NotFoundPage from "./NotFoundPage"
 import ProjectPreloader from "./ProjectPreloader"
 import DashboardLayout from "./DashboardLayout"
+import type { ProjectDetailsPatch } from "./ProjectSettingsModal"
 import {
   DialogModal,
   ToastStack,
@@ -695,6 +696,31 @@ function App() {
         setProjectError(null)
       } catch (error) {
         setProjectError(getErrorMessage(error, "Erreur lors du renommage du projet"))
+      }
+    },
+    [isGuest],
+  )
+
+  const updateProjectDetails = useCallback(
+    async (projectId: number, patch: ProjectDetailsPatch) => {
+      if (isGuest || projectId === GUEST_PROJECT_ID) {
+        setGuestProject((prev) => ({
+          ...prev,
+          title: patch.title ?? prev.title,
+          description: patch.description !== undefined ? patch.description : prev.description,
+          theme: patch.theme ?? prev.theme,
+          background_pattern: patch.background_pattern ?? prev.background_pattern,
+          background_color:
+            patch.background_color !== undefined ? patch.background_color : prev.background_color,
+        }))
+        return
+      }
+      try {
+        const updated: Projet = await apiFetchUpdate("projects", projectId, patch)
+        setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)))
+        setProjectError(null)
+      } catch (error) {
+        setProjectError(getErrorMessage(error, "Erreur lors de la mise à jour du projet"))
       }
     },
     [isGuest],
@@ -1712,7 +1738,37 @@ function App() {
     if (isLoadingProject) {
       return <ProjectPreloader />
     }
-    const displayedProjects = isGuest ? (cards.length > 0 ? [guestProject] : []) : projects
+    const guestWithPreview: Projet = {
+      ...guestProject,
+      cards_count: cards.length,
+      wires_count: wires.length,
+      preview_cards: cards.map((c) => ({
+        id: c.id,
+        card_type: c.card_type,
+        text: c.text,
+        sticker_name: c.sticker_name,
+        background_color: c.background_color,
+        border_color: c.border_color,
+        border_radius: c.border_radius,
+        text_color: c.text_color,
+        x: c.x,
+        y: c.y,
+        width: c.width,
+        height: c.height,
+        index: c.index,
+      })),
+      preview_wires: wires.map((w) => ({
+        id: w.id,
+        fromId: w.fromId,
+        fromSide: w.fromSide,
+        toId: w.toId,
+        toSide: w.toSide,
+        color: w.color,
+        style: w.style,
+        arrow_mode: w.arrow_mode,
+      })),
+    }
+    const displayedProjects = isGuest ? (cards.length > 0 ? [guestWithPreview] : []) : projects
     return (
       <>
         <DashboardLayout
@@ -1725,6 +1781,7 @@ function App() {
           onOuvrirProjet={openProject}
           onCreerProjet={createProject}
           onRenommerProjet={renameProject}
+          onUpdateProjectDetails={updateProjectDetails}
           onTogglePublic={toggleProjectPublic}
           onCopyPublicProject={copyPublicProject}
           onSupprimerProjet={deleteProject}

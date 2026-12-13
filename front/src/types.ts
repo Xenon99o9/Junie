@@ -48,9 +48,38 @@ export type Card = {
   index: number
 }
 
+export type PreviewCard = {
+  id: number
+  card_type: CardType
+  text?: string
+  sticker_name?: string
+  background_color?: string
+  border_color?: string
+  border_radius?: number
+  text_color?: string
+  x: number
+  y: number
+  width: number
+  height: number
+  index: number
+}
+
+export type PreviewWire = {
+  id: number
+  fromId: number
+  fromSide: Side
+  toId: number
+  toSide: Side
+  color?: string
+  style?: WireStyle | ""
+  arrow_mode?: ArrowMode
+}
+
 export type Projet = {
   id: number
   owner?: number
+  owner_info?: SoftUser | null
+  collaborators?: SoftUser[]
   title: string
   description: string | null
   public: boolean
@@ -62,6 +91,10 @@ export type Projet = {
   share_token?: string
   collab_token?: string
   updated_at?: string
+  cards_count?: number
+  wires_count?: number
+  preview_cards?: PreviewCard[]
+  preview_wires?: PreviewWire[]
 }
 
 export type Side = "n" | "s" | "e" | "w"

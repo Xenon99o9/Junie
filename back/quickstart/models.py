@@ -11,6 +11,11 @@ class Project(models.Model):
         related_name='projects',
         null=True 
     )
+    collaborators = models.ManyToManyField(
+        User,
+        related_name='collaborating_projects',
+        blank=True,
+    )
 
     title = models.TextField()
     description = models.TextField(null=True, blank=True)

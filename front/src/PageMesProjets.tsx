@@ -1,39 +1,60 @@
 import { useState } from 'react';
-import { Plus, Edit2, Play, Trash2, Check, X, Share2, Globe, Lock } from 'lucide-react';
-import type { Projet } from './types';
+import {
+  Plus,
+  Edit2,
+  Play,
+  Trash2,
+  Check,
+  X,
+  Share2,
+  Globe,
+  Lock,
+  SlidersHorizontal,
+  Layers,
+} from 'lucide-react';
+import type { Projet, UserProfile } from './types';
 import { useI18n } from './i18nContext';
+import ProjectPreview from './ProjectPreview';
+import ProjectSettingsModal, { type ProjectDetailsPatch } from './ProjectSettingsModal';
 
 interface PageMesProjetsProps {
   projets: Projet[];
+  currentUser: UserProfile | null;
+  isGuest: boolean;
   onOuvrirProjet: (projectId: number) => void;
   onCreerProjet: (title?: string) => Promise<void>;
   onRenommerProjet: (projectId: number, title: string) => Promise<void>;
+  onUpdateProjectDetails: (projectId: number, patch: ProjectDetailsPatch) => Promise<void>;
   onTogglePublic: (projectId: number, nextPublic: boolean) => Promise<void>;
   onSupprimerProjet: (projectId: number) => Promise<void>;
 }
 
-const CARD_COLORS = [
-  'bg-indigo-100',
-  'bg-purple-100',
-  'bg-pink-100',
-  'bg-sky-100',
-  'bg-emerald-100',
-  'bg-amber-100',
-];
+function getInitials(name: string): string {
+  const cleaned = name.trim();
+  if (!cleaned) return '?';
+  const parts = cleaned.split(/[\s._-]+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return cleaned.slice(0, 2).toUpperCase();
+}
 
 export default function PageMesProjets({
   projets,
+  currentUser,
+  isGuest,
   onOuvrirProjet,
   onCreerProjet,
   onRenommerProjet,
+  onUpdateProjectDetails,
   onTogglePublic,
   onSupprimerProjet,
 }: PageMesProjetsProps) {
   const { t, locale } = useI18n();
+  const isEn = locale === 'en';
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [confirmDeleteProject, setConfirmDeleteProject] = useState<Projet | null>(null);
+  const [settingsProject, setSettingsProject] = useState<Projet | null>(null);
 
   const handleShare = async (projet: Projet) => {
     if (!projet.share_token) return;
@@ -61,14 +82,10 @@ export default function PageMesProjets({
     setEditingId(null);
   };
 
-  const handleDelete = (projet: Projet) => {
-    setConfirmDeleteProject(projet);
-  };
-
   return (
-    <div className="p-8">
+    <div className="p-6 md:p-8">
       <div className="flex items-center justify-between mb-8">
-        <h2 className="text-3xl font-bold text-gray-900">{t('projects.title')}</h2>
+        <h2 className="text-2xl md:text-3xl font-bold text-gray-900">{t('projects.title')}</h2>
         <button
           onClick={() => void onCreerProjet()}
           className="flex items-center bg-indigo-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-indigo-700 transition-colors shadow-sm"
@@ -83,29 +100,90 @@ export default function PageMesProjets({
           {t('projects.empty')}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {projets.map((projet, idx) => {
-            const bgColor = CARD_COLORS[idx % CARD_COLORS.length];
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+          {projets.map((projet) => {
             const isEditing = editingId === projet.id;
+            const cardsCount = projet.cards_count ?? projet.preview_cards?.length ?? 0;
+            const people: { id: string; username: string; isOwner?: boolean }[] = [];
+            const ownerName =
+              projet.owner_info?.username ||
+              currentUser?.username ||
+              (isEn ? 'Guest' : 'Invité');
+            people.push({ id: `owner-${projet.id}`, username: ownerName, isOwner: true });
+            for (const c of projet.collaborators ?? []) {
+              people.push({ id: `collab-${c.id}`, username: c.username });
+            }
 
             return (
               <div
                 key={projet.id}
-                className="group bg-white rounded-xl border border-gray-200 overflow-hidden hover:shadow-xl transition-all flex flex-col"
+                className="group bg-white rounded-xl border border-gray-200 overflow-hidden hover:shadow-xl hover:border-indigo-200 transition-all flex flex-col"
               >
-                <div className={`h-40 ${bgColor} relative flex items-center justify-center`}>
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-3">
+                {/* Live SVG Preview thumbnail */}
+                <div
+                  onClick={() => onOuvrirProjet(projet.id)}
+                  className="h-44 relative overflow-hidden border-b border-gray-100 cursor-pointer"
+                >
+                  <ProjectPreview project={projet} className="w-full h-full" />
+
+                  {/* Top badges */}
+                  <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between pointer-events-none">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/90 backdrop-blur-xs text-[11px] font-medium text-gray-700 shadow-xs border border-gray-200/70">
+                      <Layers className="w-3 h-3 text-indigo-500" />
+                      {cardsCount}
+                    </span>
+                    {projet.id >= 0 && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full backdrop-blur-xs text-[11px] font-medium shadow-xs ${
+                          projet.public
+                            ? 'bg-emerald-50/90 text-emerald-700 border border-emerald-200/70'
+                            : 'bg-white/90 text-gray-600 border border-gray-200/70'
+                        }`}
+                      >
+                        {projet.public ? (
+                          <>
+                            <Globe className="w-3 h-3" /> {isEn ? 'Public' : 'Public'}
+                          </>
+                        ) : (
+                          <>
+                            <Lock className="w-3 h-3" /> {isEn ? 'Private' : 'Privé'}
+                          </>
+                        )}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Hover open overlay */}
+                  <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2.5">
                     <button
-                      onClick={() => onOuvrirProjet(projet.id)}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOuvrirProjet(projet.id);
+                      }}
                       aria-label={`Ouvrir ${projet.title}`}
-                      className="p-2 bg-white rounded-full hover:bg-gray-100 shadow-lg text-gray-800"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white rounded-full hover:bg-gray-50 shadow-lg text-xs font-semibold text-gray-900"
                     >
-                      <Play className="w-5 h-5 ml-0.5" />
+                      <Play className="w-3.5 h-3.5 fill-current text-indigo-600" />
+                      {isEn ? 'Open' : 'Ouvrir'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSettingsProject(projet);
+                      }}
+                      aria-label={isEn ? 'Project settings' : 'Paramètres du projet'}
+                      className="p-2 bg-white/95 rounded-full hover:bg-white shadow-lg text-gray-700 hover:text-indigo-600"
+                    >
+                      <SlidersHorizontal className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
-                <div className="p-4 flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
+
+                {/* Card body */}
+                <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                  <div className="space-y-1.5">
                     {isEditing ? (
                       <div className="flex items-center gap-1">
                         <input
@@ -135,81 +213,150 @@ export default function PageMesProjets({
                         </button>
                       </div>
                     ) : (
-                      <h4 className="font-medium text-gray-900 truncate">{projet.title}</h4>
+                      <h4 className="font-semibold text-gray-900 truncate">{projet.title}</h4>
                     )}
-                    {projet.updated_at && (
-                      <p className="text-xs text-gray-500 mt-1">
-                        {t('projects.modified')}{' '}
-                        {new Date(projet.updated_at).toLocaleDateString(
-                          locale === 'fr' ? 'fr-FR' : 'en-US',
-                        )}
+
+                    {projet.description ? (
+                      <p className="text-xs text-gray-600 line-clamp-2 leading-relaxed">
+                        {projet.description}
                       </p>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSettingsProject(projet)}
+                        className="text-xs text-gray-400 hover:text-indigo-600 italic text-left"
+                      >
+                        {isEn ? '+ Add a description...' : '+ Ajouter une description...'}
+                      </button>
                     )}
                   </div>
 
-                  {!isEditing && (
-                    <div className="flex gap-1 shrink-0">
-                      {projet.id >= 0 && (
-                        <button
-                          onClick={() => void onTogglePublic(projet.id, !projet.public)}
-                          title={
-                            projet.public
-                              ? 'Projet public (cliquer pour rendre privé)'
-                              : 'Projet privé (cliquer pour rendre public)'
-                          }
-                          aria-label={`Visibilité de ${projet.title}`}
-                          className={`p-1 ${
-                            projet.public
-                              ? 'text-emerald-600 hover:text-emerald-700'
-                              : 'text-gray-400 hover:text-indigo-600'
-                          }`}
-                        >
-                          {projet.public ? (
-                            <Globe className="w-4 h-4" />
-                          ) : (
-                            <Lock className="w-4 h-4" />
-                          )}
-                        </button>
-                      )}
-                      {projet.share_token && (
-                        <button
-                          onClick={() => void handleShare(projet)}
-                          title={copiedId === projet.id ? 'Lien copié !' : 'Copier le lien de partage'}
-                          aria-label={`Partager ${projet.title}`}
-                          className={`p-1 ${
-                            copiedId === projet.id
-                              ? 'text-emerald-600'
-                              : 'text-gray-400 hover:text-indigo-600'
-                          }`}
-                        >
-                          {copiedId === projet.id ? (
-                            <Check className="w-4 h-4" />
-                          ) : (
-                            <Share2 className="w-4 h-4" />
-                          )}
-                        </button>
-                      )}
+                  {/* Footer: People avatars + date + actions */}
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-100">
+                    <div className="flex items-center gap-2 min-w-0">
                       <button
-                        onClick={() => startRename(projet)}
-                        aria-label={`Renommer ${projet.title}`}
-                        className="text-gray-400 hover:text-indigo-600 p-1"
+                        type="button"
+                        onClick={() => setSettingsProject(projet)}
+                        title={people.map((p) => p.username).join(', ')}
+                        className="flex items-center -space-x-1.5 shrink-0"
                       >
-                        <Edit2 className="w-4 h-4" />
+                        {people.slice(0, 3).map((person) => (
+                          <span
+                            key={person.id}
+                            className={`w-6 h-6 rounded-full text-[10px] font-semibold flex items-center justify-center ring-2 ring-white ${
+                              person.isOwner
+                                ? 'bg-indigo-600 text-white'
+                                : 'bg-purple-500 text-white'
+                            }`}
+                          >
+                            {getInitials(person.username)}
+                          </span>
+                        ))}
+                        {people.length > 3 && (
+                          <span className="w-6 h-6 rounded-full bg-gray-200 text-gray-700 text-[10px] font-semibold flex items-center justify-center ring-2 ring-white">
+                            +{people.length - 3}
+                          </span>
+                        )}
                       </button>
-                      <button
-                        onClick={() => handleDelete(projet)}
-                        aria-label={`Supprimer ${projet.title}`}
-                        className="text-gray-400 hover:text-red-600 p-1"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {projet.updated_at && (
+                        <span className="text-[11px] text-gray-400 truncate">
+                          {new Date(projet.updated_at).toLocaleDateString(
+                            locale === 'fr' ? 'fr-FR' : 'en-US',
+                          )}
+                        </span>
+                      )}
                     </div>
-                  )}
+
+                    {!isEditing && (
+                      <div className="flex gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setSettingsProject(projet)}
+                          title={isEn ? 'Project settings & people' : 'Paramètres et participants'}
+                          className="text-gray-400 hover:text-indigo-600 p-1 rounded"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                        </button>
+                        {projet.id >= 0 && (
+                          <button
+                            onClick={() => void onTogglePublic(projet.id, !projet.public)}
+                            title={
+                              projet.public
+                                ? isEn
+                                  ? 'Public (click to make private)'
+                                  : 'Public (cliquer pour rendre privé)'
+                                : isEn
+                                  ? 'Private (click to make public)'
+                                  : 'Privé (cliquer pour rendre public)'
+                            }
+                            aria-label={`Visibilité de ${projet.title}`}
+                            className={`p-1 rounded ${
+                              projet.public
+                                ? 'text-emerald-600 hover:text-emerald-700'
+                                : 'text-gray-400 hover:text-indigo-600'
+                            }`}
+                          >
+                            {projet.public ? (
+                              <Globe className="w-3.5 h-3.5" />
+                            ) : (
+                              <Lock className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
+                        {projet.share_token && (
+                          <button
+                            onClick={() => void handleShare(projet)}
+                            title={
+                              copiedId === projet.id
+                                ? t('toolbar.shareCopied')
+                                : t('toolbar.share')
+                            }
+                            aria-label={`Partager ${projet.title}`}
+                            className={`p-1 rounded ${
+                              copiedId === projet.id
+                                ? 'text-emerald-600'
+                                : 'text-gray-400 hover:text-indigo-600'
+                            }`}
+                          >
+                            {copiedId === projet.id ? (
+                              <Check className="w-3.5 h-3.5" />
+                            ) : (
+                              <Share2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
+                        <button
+                          onClick={() => startRename(projet)}
+                          aria-label={`Renommer ${projet.title}`}
+                          className="text-gray-400 hover:text-indigo-600 p-1 rounded"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => setConfirmDeleteProject(projet)}
+                          aria-label={`Supprimer ${projet.title}`}
+                          className="text-gray-400 hover:text-red-600 p-1 rounded"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             );
           })}
         </div>
+      )}
+
+      {settingsProject && (
+        <ProjectSettingsModal
+          project={settingsProject}
+          currentUser={currentUser}
+          isGuest={isGuest}
+          onClose={() => setSettingsProject(null)}
+          onSave={onUpdateProjectDetails}
+        />
       )}
 
       {confirmDeleteProject && (
@@ -221,9 +368,9 @@ export default function PageMesProjets({
             className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-lg font-bold text-gray-900">Supprimer le projet</h3>
+            <h3 className="text-lg font-bold text-gray-900">{t('projects.deleteTitle')}</h3>
             <p className="text-sm text-gray-600">
-              Voulez-vous supprimer définitivement "{confirmDeleteProject.title}" ?
+              {t('projects.deleteConfirm')} "{confirmDeleteProject.title}" ?
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -231,7 +378,7 @@ export default function PageMesProjets({
                 onClick={() => setConfirmDeleteProject(null)}
                 className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg"
               >
-                Annuler
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -242,7 +389,7 @@ export default function PageMesProjets({
                 }}
                 className="px-4 py-2 text-sm font-semibold bg-red-600 text-white hover:bg-red-700 rounded-lg"
               >
-                Supprimer
+                {t('common.delete')}
               </button>
             </div>
           </div>
