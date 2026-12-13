@@ -91,6 +91,46 @@ function pickPreviousFields<T extends Record<string, unknown>>(
   return previous
 }
 
+const GUEST_CANVAS_STORAGE_KEY = "junie_guest_canvas_v1"
+
+interface SavedGuestCanvas {
+  project: Projet
+  cards: Card[]
+  wires: Wire[]
+}
+
+function loadGuestCanvas(): SavedGuestCanvas | null {
+  try {
+    const raw = localStorage.getItem(GUEST_CANVAS_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<SavedGuestCanvas>
+    if (
+      !parsed ||
+      typeof parsed.project !== "object" ||
+      parsed.project === null ||
+      !Array.isArray(parsed.cards) ||
+      !Array.isArray(parsed.wires)
+    ) {
+      return null
+    }
+    return {
+      project: { ...createDefaultGuestProject(), ...parsed.project, id: GUEST_PROJECT_ID },
+      cards: parsed.cards,
+      wires: parsed.wires,
+    }
+  } catch {
+    return null
+  }
+}
+
+function clearGuestCanvasStorage() {
+  try {
+    localStorage.removeItem(GUEST_CANVAS_STORAGE_KEY)
+  } catch {
+    // Ignore storage errors (private browsing / quota)
+  }
+}
+
 function App() {
   const { t, locale } = useI18n()
   const route = useAppRoute(locale)
@@ -98,7 +138,13 @@ function App() {
   const [user, setUser] = useState<UserProfile | null>(null)
 
   const [projects, setProjects] = useState<Projet[]>([])
-  const [guestProject, setGuestProject] = useState<Projet>(() => createDefaultGuestProject())
+  const [guestProject, setGuestProject] = useState<Projet>(() => {
+    if (!hasStoredSession()) {
+      const saved = loadGuestCanvas()
+      if (saved) return saved.project
+    }
+    return createDefaultGuestProject()
+  })
   const [sharedProject, setSharedProject] = useState<Projet | null>(null)
   const [collabProject, setCollabProject] = useState<Projet | null>(null)
   const [pendingCloneAfterLogin, setPendingCloneAfterLogin] = useState<{
@@ -139,15 +185,27 @@ function App() {
 
   const isLoadingProject = Boolean(currentLoadKey && loadedRouteKey !== currentLoadKey)
 
-  const [cards, setCards] = useState<Card[]>([])
-  const [wires, setWires] = useState<Wire[]>([])
+  const [cards, setCards] = useState<Card[]>(() => {
+    if (!hasStoredSession()) {
+      return loadGuestCanvas()?.cards ?? []
+    }
+    return []
+  })
+  const [wires, setWires] = useState<Wire[]>(() => {
+    if (!hasStoredSession()) {
+      return loadGuestCanvas()?.wires ?? []
+    }
+    return []
+  })
   const [mode, setMode] = useState<Mode>("select")
 
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [selectedWire, setSelectedWire] = useState<number | null>(null)
   const [snapToGrid, setSnapToGrid] = useState(false)
   const [stylePanelOpen, setStylePanelOpen] = useState(false)
-  const [toolbarCollapsed, setToolbarCollapsed] = useState(false)
+  const [toolbarCollapsed, setToolbarCollapsed] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 768,
+  )
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [focusTarget, setFocusTarget] = useState<{ x: number; y: number; seq: number } | null>(
@@ -200,7 +258,16 @@ function App() {
     }
   }, [])
 
-  const localIdCounterRef = useRef(-1)
+  const localIdCounterRef = useRef(
+    (() => {
+      if (hasStoredSession()) return -1
+      const saved = loadGuestCanvas()
+      if (!saved) return -1
+      const allIds = [...saved.cards.map((c) => c.id), ...saved.wires.map((w) => w.id)]
+      const minId = allIds.reduce((acc, id) => Math.min(acc, id), 0)
+      return minId - 1
+    })(),
+  )
   const nextLocalId = () => {
     const id = localIdCounterRef.current
     localIdCounterRef.current -= 1
@@ -211,6 +278,55 @@ function App() {
   const isSharedView = Boolean(sharedToken && sharedProject)
   const isCollabView = Boolean(collabToken && collabProject)
   const isLocalOnly = !isCollabView && (isGuest || activeProjectId === GUEST_PROJECT_ID || isSharedView)
+
+  // Auto-save guest canvas to localStorage so F5 never loses local work
+  useEffect(() => {
+    if (!isGuest || isSharedView || isCollabView) return
+    if (cards.length === 0 && wires.length === 0) {
+      clearGuestCanvasStorage()
+      return
+    }
+    try {
+      const payload: SavedGuestCanvas = { project: guestProject, cards, wires }
+      localStorage.setItem(GUEST_CANVAS_STORAGE_KEY, JSON.stringify(payload))
+    } catch {
+      // Ignore quota / storage errors
+    }
+  }, [isGuest, isSharedView, isCollabView, guestProject, cards, wires])
+
+  // Warn before unloading a shared project that has unsaved local edits
+  useEffect(() => {
+    if (!isSharedView || undoStack.length === 0) return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ""
+    }
+    window.addEventListener("beforeunload", onBeforeUnload)
+    return () => window.removeEventListener("beforeunload", onBeforeUnload)
+  }, [isSharedView, undoStack.length])
+
+  // Cross-tab authentication synchronization via storage events
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== "access_token") return
+      if (!e.newValue) {
+        setIsAuthenticated(false)
+        setUser(null)
+        setProjects([])
+        setCards([])
+        setWires([])
+        setSelectedIds([])
+        setSelectedWire(null)
+        setUndoStack([])
+        setRedoStack([])
+        navigateRoute({ kind: "dashboard", tab: "accueil" }, locale, true)
+      } else {
+        setIsAuthenticated(true)
+      }
+    }
+    window.addEventListener("storage", onStorage)
+    return () => window.removeEventListener("storage", onStorage)
+  }, [locale])
 
   const pushHistory = useCallback((action: HistoryAction) => {
     setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), action])
@@ -622,6 +738,7 @@ function App() {
   const deleteProject = useCallback(
     async (projectId: number) => {
       if (isGuest || projectId === GUEST_PROJECT_ID) {
+        clearGuestCanvasStorage()
         setGuestProject(createDefaultGuestProject())
         setCards([])
         setWires([])
@@ -1347,6 +1464,7 @@ function App() {
       }
 
       setProjects((prev) => [created, ...prev])
+      clearGuestCanvasStorage()
       setGuestProject(createDefaultGuestProject())
       setCards(savedCards)
       setWires(savedWires)

@@ -25,8 +25,22 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         setLocaleState(urlLocale)
       }
     }
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== LOCALE_STORAGE_KEY) return
+      if ((e.newValue === "fr" || e.newValue === "en") && e.newValue !== locale) {
+        setLocaleState(e.newValue)
+        const { route } = parseLocation(window.location.pathname, window.location.search)
+        if (route.kind !== "not_found") {
+          navigateTo(buildRoutePath(route, e.newValue), true)
+        }
+      }
+    }
     window.addEventListener("popstate", onPopState)
-    return () => window.removeEventListener("popstate", onPopState)
+    window.addEventListener("storage", onStorage)
+    return () => {
+      window.removeEventListener("popstate", onPopState)
+      window.removeEventListener("storage", onStorage)
+    }
   }, [locale])
 
   const setLocale = (next: Locale) => {
