@@ -12,8 +12,9 @@ class Project(models.Model):
     )
 
     title = models.TextField()
-    description = models.TextField(null=True)
+    description = models.TextField(null=True, blank=True)
     public = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return self.title

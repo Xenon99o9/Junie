@@ -20,7 +20,8 @@ class GroupSerializer(serializers.HyperlinkedModelSerializer):
 class ProjectSerializer(serializers.ModelSerializer):
     class Meta:
         model = Project
-        fields = ['id', 'title', 'description', 'public']
+        fields = ['id', 'owner', 'title', 'description', 'public', 'updated_at']
+        read_only_fields = ['owner', 'updated_at']
 
 
 class CardSerializer(serializers.ModelSerializer):
@@ -28,11 +29,23 @@ class CardSerializer(serializers.ModelSerializer):
         model = Card
         fields = ['id', 'project', 'text', 'x', 'y', 'width', 'height', 'index']
 
+    def validate_project(self, project):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated and project.owner != request.user:
+            raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
+        return project
+
 
 class WireSerializer(serializers.ModelSerializer):
     class Meta:
         model = Wire
         fields = ['id', 'project', 'fromId', 'fromSide', 'toId', 'toSide']
+
+    def validate_project(self, project):
+        request = self.context.get("request")
+        if request and request.user.is_authenticated and project.owner != request.user:
+            raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
+        return project
 
 
 class RegisterSerializer(serializers.ModelSerializer):

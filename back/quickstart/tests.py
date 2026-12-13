@@ -4,6 +4,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from .hashers import CustomSHA256Hasher
+from .models import Card, Project, Wire
 
 
 class AuthTests(APITestCase):
@@ -111,3 +112,84 @@ class AuthTests(APITestCase):
             format="json",
         )
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class ProjectAndCanvasTests(APITestCase):
+    def setUp(self):
+        self.user_a = User.objects.create_user(
+            username="alice", email="alice@example.com", password="StrongPassword!2026"
+        )
+        self.user_b = User.objects.create_user(
+            username="bob", email="bob@example.com", password="StrongPassword!2026"
+        )
+        self.project_a = Project.objects.create(owner=self.user_a, title="Projet A")
+        self.project_b = Project.objects.create(owner=self.user_b, title="Projet B")
+
+    def test_projects_require_authentication(self):
+        response = self.client.get("/api/projects/")
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_user_only_sees_and_manages_own_projects(self):
+        self.client.force_authenticate(user=self.user_a)
+
+        res_list = self.client.get("/api/projects/")
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_list.data), 1)
+        self.assertEqual(res_list.data[0]["title"], "Projet A")
+
+        res_create = self.client.post(
+            "/api/projects/", {"title": "Nouveau Projet"}, format="json"
+        )
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_create.data["owner"], self.user_a.id)
+
+        res_other_delete = self.client.delete(f"/api/projects/{self.project_b.id}/")
+        self.assertEqual(res_other_delete.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_cards_and_wires_filtered_by_project_without_truncation(self):
+        self.client.force_authenticate(user=self.user_a)
+        for idx in range(12):
+            Card.objects.create(
+                project=self.project_a,
+                text=f"Card {idx}",
+                x=idx * 10,
+                y=0,
+                width=100,
+                height=100,
+                index=idx,
+            )
+        Card.objects.create(
+            project=self.project_b,
+            text="Other user card",
+            x=0,
+            y=0,
+            width=100,
+            height=100,
+            index=1,
+        )
+
+        res_cards = self.client.get(f"/api/cards/?project={self.project_a.id}")
+        self.assertEqual(res_cards.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_cards.data), 12)
+
+        res_forbidden_create = self.client.post(
+            "/api/cards/",
+            {
+                "project": self.project_b.id,
+                "text": "Hack",
+                "x": 0,
+                "y": 0,
+                "width": 100,
+                "height": 100,
+                "index": 1,
+            },
+            format="json",
+        )
+        self.assertEqual(res_forbidden_create.status_code, status.HTTP_400_BAD_REQUEST)
+
+        wire = Wire.objects.create(
+            project=self.project_a, fromId=1, fromSide="n", toId=2, toSide="s"
+        )
+        res_wires = self.client.get(f"/api/wires/?project={self.project_a.id}")
+        self.assertEqual(res_wires.status_code, status.HTTP_200_OK)
+        self.assertEqual([w["id"] for w in res_wires.data], [wire.id])

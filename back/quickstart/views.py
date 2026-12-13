@@ -36,16 +36,38 @@ class GroupViewSet(viewsets.ModelViewSet):
 
 
 class ProjectViewSet(viewsets.ModelViewSet):
-    queryset = Project.objects.all() # Quelles données on manipule ?
-    serializer_class = ProjectSerializer # Comment on les traduit ?
-    
-class CardViewSet(viewsets.ModelViewSet):
-    queryset = Card.objects.all() 
-    serializer_class = CardSerializer 
-    
-class WireViewSet(viewsets.ModelViewSet):
-    queryset = Wire.objects.all() 
-    serializer_class = WireSerializer 
+    queryset = Project.objects.all()
+    serializer_class = ProjectSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    pagination_class = None
+
+    def get_queryset(self):
+        return Project.objects.filter(owner=self.request.user).order_by("-updated_at", "-id")
+
+    def perform_create(self, serializer):
+        serializer.save(owner=self.request.user)
+
+
+class ProjectScopedMixin:
+    permission_classes = [permissions.IsAuthenticated]
+    pagination_class = None
+
+    def get_queryset(self):
+        qs = super().get_queryset().filter(project__owner=self.request.user)
+        project_id = self.request.query_params.get("project")
+        if project_id is not None:
+            qs = qs.filter(project_id=project_id)
+        return qs
+
+
+class CardViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
+    queryset = Card.objects.all()
+    serializer_class = CardSerializer
+
+
+class WireViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
+    queryset = Wire.objects.all()
+    serializer_class = WireSerializer
 
 class RegisterView(generics.CreateAPIView):
     queryset = User.objects.all()
