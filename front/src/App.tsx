@@ -1911,7 +1911,7 @@ function App() {
         }}
         onExportSvg={() => {
           if (activeProject) {
-            exportBoardAsSvg(activeProject, cards, wires)
+            void exportBoardAsSvg(activeProject, cards, wires)
             pushToast("Export SVG téléchargé.", "success")
           }
         }}
