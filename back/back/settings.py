@@ -154,6 +154,13 @@ CORS_ALLOWED_ORIGINS = [
 # Idéalement, en production, définir cette valeur dans les variables d'environnement (.env)
 CUSTOM_PASSWORD_PEPPER = os.environ.get('CUSTOM_PASSWORD_PEPPER', 'UnPoivreTresSecret123!')
 
+# OAuth2 providers (optional; enabled automatically when both ID and SECRET are set)
+GOOGLE_OAUTH_CLIENT_ID = os.environ.get('GOOGLE_OAUTH_CLIENT_ID', '')
+GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get('GOOGLE_OAUTH_CLIENT_SECRET', '')
+GITHUB_OAUTH_CLIENT_ID = os.environ.get('GITHUB_OAUTH_CLIENT_ID', '')
+GITHUB_OAUTH_CLIENT_SECRET = os.environ.get('GITHUB_OAUTH_CLIENT_SECRET', '')
+FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:5173')
+
 # On dit à Django d'utiliser votre classe en premier. 
 # Le reste (les hashers natifs) sert de "fallback" (plan de secours).
 PASSWORD_HASHERS = [

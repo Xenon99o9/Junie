@@ -1,5 +1,6 @@
 import io
 import tempfile
+from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
@@ -440,3 +441,69 @@ class CustomizationTests(APITestCase):
         )
         self.assertEqual(res_wire.status_code, status.HTTP_201_CREATED)
         self.assertEqual(res_wire.data["color"], "#22c55e")
+
+
+class OAuthQuickLoginTests(APITestCase):
+    def test_oauth_providers_reflects_configuration(self):
+        with override_settings(
+            GOOGLE_OAUTH_CLIENT_ID="",
+            GOOGLE_OAUTH_CLIENT_SECRET="",
+            GITHUB_OAUTH_CLIENT_ID="gh-id",
+            GITHUB_OAUTH_CLIENT_SECRET="gh-secret",
+        ):
+            res = self.client.get(reverse("oauth_providers"))
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertFalse(res.data["google"]["enabled"])
+            self.assertTrue(res.data["github"]["enabled"])
+            self.assertEqual(res.data["github"]["client_id"], "gh-id")
+
+    def test_oauth_returns_503_when_unconfigured(self):
+        with override_settings(GOOGLE_OAUTH_CLIENT_ID="", GOOGLE_OAUTH_CLIENT_SECRET=""):
+            res = self.client.post(
+                reverse("oauth_google"),
+                {"code": "dummy", "redirect_uri": "http://localhost:5173"},
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    @patch("quickstart.views.exchange_google_code")
+    def test_google_oauth_creates_and_relogs_user(self, mock_exchange):
+        mock_exchange.return_value = ("oauth.user@example.com", "OAuth User")
+
+        res_first = self.client.post(
+            reverse("oauth_google"),
+            {"code": "code-1", "redirect_uri": "http://localhost:5173"},
+            format="json",
+        )
+        self.assertEqual(res_first.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_first.data["created"])
+        self.assertIn("access", res_first.data)
+        self.assertIn("refresh", res_first.data)
+
+        res_second = self.client.post(
+            reverse("oauth_google"),
+            {"code": "code-2", "redirect_uri": "http://localhost:5173"},
+            format="json",
+        )
+        self.assertEqual(res_second.status_code, status.HTTP_200_OK)
+        self.assertFalse(res_second.data["created"])
+        self.assertEqual(
+            User.objects.filter(email="oauth.user@example.com").count(),
+            1,
+        )
+
+    @patch("quickstart.views.exchange_github_code")
+    def test_github_oauth_handles_username_collision(self, mock_exchange):
+        User.objects.create_user(
+            username="octocat", email="other@example.com", password="StrongPassword!2026"
+        )
+        mock_exchange.return_value = ("octo@github.com", "octocat")
+
+        res = self.client.post(
+            reverse("oauth_github"),
+            {"code": "gh-code", "redirect_uri": "http://localhost:5173"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertTrue(res.data["created"])
+        self.assertEqual(res.data["user"]["username"], "octocat_1")

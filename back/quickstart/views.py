@@ -1,10 +1,18 @@
+from django.conf import settings
 from django.contrib.auth.models import Group, User
 from rest_framework import generics, parsers, permissions, status, viewsets
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .models import Card, Project, Wire
+from .oauth import (
+    OAuthError,
+    exchange_github_code,
+    exchange_google_code,
+    get_or_create_oauth_user,
+)
 from .serializers import (
     CardSerializer,
     ChangePasswordSerializer,
@@ -122,3 +130,78 @@ class UserSearchView(generics.ListAPIView):
         if query:
             qs = qs.filter(username__icontains=query)
         return qs[:20]
+
+
+class OAuthProvidersView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        google_id = getattr(settings, "GOOGLE_OAUTH_CLIENT_ID", "")
+        google_secret = getattr(settings, "GOOGLE_OAUTH_CLIENT_SECRET", "")
+        github_id = getattr(settings, "GITHUB_OAUTH_CLIENT_ID", "")
+        github_secret = getattr(settings, "GITHUB_OAUTH_CLIENT_SECRET", "")
+        return Response(
+            {
+                "google": {
+                    "enabled": bool(google_id and google_secret),
+                    "client_id": google_id if (google_id and google_secret) else "",
+                },
+                "github": {
+                    "enabled": bool(github_id and github_secret),
+                    "client_id": github_id if (github_id and github_secret) else "",
+                },
+            }
+        )
+
+
+class OAuthLoginView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    provider = ""
+
+    def post(self, request):
+        code = (request.data.get("code") or "").strip()
+        redirect_uri = (
+            request.data.get("redirect_uri")
+            or getattr(settings, "FRONTEND_URL", "http://localhost:5173")
+        ).strip()
+
+        if not code:
+            return Response(
+                {"detail": "Paramètre 'code' requis."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            if self.provider == "google":
+                email, preferred = exchange_google_code(code, redirect_uri)
+            elif self.provider == "github":
+                email, preferred = exchange_github_code(code, redirect_uri)
+            else:
+                return Response(
+                    {"detail": "Fournisseur OAuth inconnu."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user, created = get_or_create_oauth_user(email, preferred)
+        except OAuthError as exc:
+            return Response({"detail": exc.message}, status=exc.status_code)
+
+        refresh = RefreshToken.for_user(user)
+        return Response(
+            {
+                "access": str(refresh.access_token),
+                "refresh": str(refresh),
+                "created": created,
+                "user": ProfileSerializer(user).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class GoogleOAuthLoginView(OAuthLoginView):
+    provider = "google"
+
+
+class GitHubOAuthLoginView(OAuthLoginView):
+    provider = "github"
