@@ -33,6 +33,7 @@ export type Projet = {
   theme?: string
   background_color?: string
   wire_color?: string
+  share_token?: string
   updated_at?: string
 }
 

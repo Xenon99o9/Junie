@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { PanelLeftClose, PanelLeftOpen, Undo2 } from "lucide-react"
+import { PanelLeftClose, PanelLeftOpen, Undo2, Share2, Check } from "lucide-react"
 import type { CardType, Mode } from "./types"
 import { PROJECT_THEMES } from "./stickers"
 
@@ -15,6 +15,7 @@ type Props = {
   onToggleStylePanel: () => void
   undoCount: number
   onUndo: () => void
+  shareToken?: string
 }
 
 const ToolBar = ({
@@ -29,8 +30,22 @@ const ToolBar = ({
   onToggleStylePanel,
   undoCount,
   onUndo,
+  shareToken,
 }: Props) => {
   const [collapsed, setCollapsed] = useState(false)
+  const [shareCopied, setShareCopied] = useState(false)
+
+  const handleCopyShare = async () => {
+    if (!shareToken) return
+    const url = `${window.location.origin}/?share=${shareToken}`
+    try {
+      await navigator.clipboard.writeText(url)
+      setShareCopied(true)
+      window.setTimeout(() => setShareCopied(false), 2000)
+    } catch {
+      window.prompt("Lien de partage :", url)
+    }
+  }
 
   const changeMode = () => {
     if (mode === "connect") {
@@ -113,6 +128,17 @@ const ToolBar = ({
       >
         Personnalisation & Stickers
       </button>
+
+      {shareToken && (
+        <button
+          type="button"
+          onClick={() => void handleCopyShare()}
+          className="btn btn-sm btn-outline btn-secondary rounded-lg gap-1.5"
+        >
+          {shareCopied ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
+          {shareCopied ? "Lien copié !" : "Partager le projet"}
+        </button>
+      )}
 
       <div className="dropdown">
         <div tabIndex={0} role="button" className="btn btn-sm w-full justify-between rounded-lg">

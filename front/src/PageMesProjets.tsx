@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Edit2, Play, Trash2, Check, X } from 'lucide-react';
+import { Plus, Edit2, Play, Trash2, Check, X, Share2 } from 'lucide-react';
 import type { Projet } from './types';
 
 interface PageMesProjetsProps {
@@ -28,6 +28,19 @@ export default function PageMesProjets({
 }: PageMesProjetsProps) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+
+  const handleShare = async (projet: Projet) => {
+    if (!projet.share_token) return;
+    const shareUrl = `${window.location.origin}/?share=${projet.share_token}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedId(projet.id);
+      window.setTimeout(() => setCopiedId((prev) => (prev === projet.id ? null : prev)), 2000);
+    } catch {
+      window.prompt('Lien de partage :', shareUrl);
+    }
+  };
 
   const startRename = (projet: Projet) => {
     setEditingId(projet.id);
@@ -128,6 +141,24 @@ export default function PageMesProjets({
 
                   {!isEditing && (
                     <div className="flex gap-1 shrink-0">
+                      {projet.share_token && (
+                        <button
+                          onClick={() => void handleShare(projet)}
+                          title={copiedId === projet.id ? 'Lien copié !' : 'Copier le lien de partage'}
+                          aria-label={`Partager ${projet.title}`}
+                          className={`p-1 ${
+                            copiedId === projet.id
+                              ? 'text-emerald-600'
+                              : 'text-gray-400 hover:text-indigo-600'
+                          }`}
+                        >
+                          {copiedId === projet.id ? (
+                            <Check className="w-4 h-4" />
+                          ) : (
+                            <Share2 className="w-4 h-4" />
+                          )}
+                        </button>
+                      )}
                       <button
                         onClick={() => startRename(projet)}
                         aria-label={`Renommer ${projet.title}`}
