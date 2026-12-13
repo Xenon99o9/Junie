@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from "react"
 import CardItem from "./CardItem"
 import ContextMenu, { type ContextMenuState } from "./ContextMenu"
-import type { Card, CardType, Side, Mode, Wire } from "./types"
+import type { BackgroundPattern, Card, CardType, Side, Mode, Wire, WireStyle } from "./types"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
 
 type Props = {
@@ -33,7 +33,9 @@ type Props = {
   selectedWire: number | null
   setSelectedWire: (id: number | null) => void
   backgroundColor?: string
+  backgroundPattern?: BackgroundPattern
   defaultWireColor?: string
+  defaultWireStyle?: WireStyle
 }
 
 type DraftWire = {
@@ -54,6 +56,35 @@ const getAnchorPosition = (card: Card, side: Side) => {
     case "e":
       return { x: card.x + card.width / 2, y: card.y }
   }
+}
+
+const getControlOffset = (side: Side, distance: number) => {
+  switch (side) {
+    case "n":
+      return { dx: 0, dy: -distance }
+    case "s":
+      return { dx: 0, dy: distance }
+    case "w":
+      return { dx: -distance, dy: 0 }
+    case "e":
+      return { dx: distance, dy: 0 }
+  }
+}
+
+const buildWirePath = (
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+  fromSide: Side,
+  toSide: Side,
+  style: WireStyle,
+) => {
+  if (style === "straight" || style === "dashed") {
+    return `M ${start.x} ${start.y} L ${end.x} ${end.y}`
+  }
+  const dist = Math.max(40, Math.min(180, Math.hypot(end.x - start.x, end.y - start.y) * 0.45))
+  const c1 = getControlOffset(fromSide, dist)
+  const c2 = getControlOffset(toSide, dist)
+  return `M ${start.x} ${start.y} C ${start.x + c1.dx} ${start.y + c1.dy}, ${end.x + c2.dx} ${end.y + c2.dy}, ${end.x} ${end.y}`
 }
 
 const Map = ({
@@ -78,7 +109,9 @@ const Map = ({
   selectedWire,
   setSelectedWire,
   backgroundColor,
+  backgroundPattern = "dots",
   defaultWireColor,
+  defaultWireStyle = "curved",
 }: Props) => {
   const [camera, setCamera] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
@@ -256,6 +289,19 @@ const Map = ({
 
   const cardsById = new globalThis.Map(cards.map((card) => [card.id, card]))
 
+  const patternSize = Math.max(12, 24 * zoom)
+  const bgStyle: React.CSSProperties = {
+    backgroundColor: backgroundColor || undefined,
+    backgroundPosition: `${camera.x}px ${camera.y}px`,
+    backgroundSize: `${patternSize}px ${patternSize}px`,
+    backgroundImage:
+      backgroundPattern === "dots"
+        ? "radial-gradient(circle, color-mix(in srgb, currentColor 22%, transparent) 1.25px, transparent 1.25px)"
+        : backgroundPattern === "grid"
+          ? "linear-gradient(to right, color-mix(in srgb, currentColor 12%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, currentColor 12%, transparent) 1px, transparent 1px)"
+          : undefined,
+  }
+
   return (
     <div
       onPointerDown={(e) => {
@@ -269,8 +315,8 @@ const Map = ({
         setSelectedWire(null)
       }}
       onClickCapture={() => setSelectedWire(null)}
-      style={{ backgroundColor: backgroundColor || undefined }}
-      className="relative w-screen h-screen overflow-hidden bg-base-100 touch-none"
+      style={bgStyle}
+      className="relative w-screen h-screen overflow-hidden bg-base-100 text-base-content touch-none"
     >
       <div
         style={{
@@ -290,6 +336,9 @@ const Map = ({
             const end = getAnchorPosition(toCard, wire.toSide)
             const isSelected = selectedWire === wire.id
             const resolvedColor = wire.color || defaultWireColor || ""
+            const resolvedStyle: WireStyle = (wire.style || defaultWireStyle) as WireStyle
+            const strokeWidth = wire.stroke_width ?? 3
+            const pathD = buildWirePath(start, end, wire.fromSide, wire.toSide, resolvedStyle)
 
             return (
               <g
@@ -302,22 +351,20 @@ const Map = ({
                   setSelectedWire(wire.id)
                 }}
               >
-                <line
-                  x1={start.x}
-                  y1={start.y}
-                  x2={end.x}
-                  y2={end.y}
+                <path
+                  d={pathD}
+                  fill="none"
                   stroke="transparent"
-                  strokeWidth={15 / zoom}
+                  strokeWidth={Math.max(15, strokeWidth + 10) / zoom}
                   pointerEvents="stroke"
                 />
-                <line
-                  x1={start.x}
-                  y1={start.y}
-                  x2={end.x}
-                  y2={end.y}
+                <path
+                  d={pathD}
+                  fill="none"
                   stroke={isSelected ? "currentColor" : resolvedColor || "currentColor"}
-                  strokeWidth={isSelected ? 5 : 3}
+                  strokeWidth={isSelected ? strokeWidth + 2 : strokeWidth}
+                  strokeDasharray={resolvedStyle === "dashed" ? "8 6" : undefined}
+                  strokeLinecap="round"
                   className={isSelected ? "text-accent" : resolvedColor ? "" : "text-primary"}
                   pointerEvents="none"
                 />

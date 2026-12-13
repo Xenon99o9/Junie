@@ -2,7 +2,7 @@ import { useState, useRef } from "react"
 import type React from "react"
 import { ImagePlus, Link as LinkIcon } from "lucide-react"
 import type { Card, Direction, Mode, Side } from "./types"
-import { getFontCss, getStickerById } from "./stickers"
+import { CARD_SHADOW_CSS, getFontCss, getStickerById } from "./stickers"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
 
 type Props = {
@@ -85,8 +85,14 @@ const CardItem = ({
     fontSize: `${card.font_size ?? 16}px`,
     fontWeight: card.font_bold ? 700 : 400,
     fontStyle: card.font_italic ? "italic" : "normal",
+    textDecoration: card.font_underline ? "underline" : "none",
+    textAlign: card.text_align || "center",
     color: card.text_color || undefined,
   }
+
+  const borderRadius = isSticker ? 12 : (card.border_radius ?? 12)
+  const borderWidth = isSticker ? 1 : (card.border_width ?? 2)
+  const boxShadow = isSticker ? "none" : CARD_SHADOW_CSS[card.shadow || "md"]
 
   const handleResize = (dir: Direction, e: React.PointerEvent) => {
     e.stopPropagation()
@@ -177,9 +183,11 @@ const CardItem = ({
         height: `${card.height}px`,
         zIndex: isSelected ? 1000 : card.index,
         opacity: card.opacity ?? 1,
+        borderRadius: `${borderRadius}px`,
+        boxShadow,
         backgroundColor: !isSticker && card.background_color ? card.background_color : undefined,
       }}
-      className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-lg cursor-grab active:cursor-grabbing ${
+      className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-grab active:cursor-grabbing ${
         isSticker ? "bg-transparent" : card.background_color ? "" : "bg-secondary"
       }`}
     >
@@ -191,12 +199,20 @@ const CardItem = ({
             removeCard(card.id)
           }
         }}
-        className={`h-full w-full flex flex-col items-center justify-center p-2 rounded-lg overflow-hidden ${
+        style={{
+          borderRadius: `${borderRadius}px`,
+          borderWidth: isSelected ? "3px" : `${borderWidth}px`,
+          borderColor: !isSelected && !isSticker && card.border_color ? card.border_color : undefined,
+          borderStyle: "solid",
+        }}
+        className={`h-full w-full flex flex-col items-center justify-center p-2 overflow-hidden ${
           isSelected
-            ? "border-4 border-primary"
+            ? "border-primary"
             : isSticker
-              ? "border border-transparent"
-              : "border-3 border-neutral"
+              ? "border-transparent"
+              : card.border_color
+                ? ""
+                : "border-neutral/40"
         }`}
       >
         {isSticker && StickerIcon && (

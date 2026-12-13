@@ -45,7 +45,9 @@ class ProjectSerializer(serializers.ModelSerializer):
             'public',
             'theme',
             'background_color',
+            'background_pattern',
             'wire_color',
+            'wire_style',
             'share_token',
             'collab_token',
             'updated_at',
@@ -70,10 +72,16 @@ class CardSerializer(serializers.ModelSerializer):
             'sticker_name',
             'background_color',
             'text_color',
+            'border_color',
+            'border_width',
+            'border_radius',
+            'shadow',
+            'text_align',
             'font_family',
             'font_size',
             'font_bold',
             'font_italic',
+            'font_underline',
             'opacity',
             'x',
             'y',
@@ -114,11 +122,26 @@ class CardSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("La taille du texte doit être comprise entre 10 et 72.")
         return value
 
+    def validate_border_width(self, value):
+        if not 0 <= value <= 10:
+            raise serializers.ValidationError("L'épaisseur de bordure doit être comprise entre 0 et 10.")
+        return value
+
+    def validate_border_radius(self, value):
+        if not 0 <= value <= 48:
+            raise serializers.ValidationError("L'arrondi doit être compris entre 0 et 48.")
+        return value
+
 
 class WireSerializer(serializers.ModelSerializer):
     class Meta:
         model = Wire
-        fields = ['id', 'project', 'fromId', 'fromSide', 'toId', 'toSide', 'color']
+        fields = ['id', 'project', 'fromId', 'fromSide', 'toId', 'toSide', 'color', 'style', 'stroke_width']
+
+    def validate_stroke_width(self, value):
+        if not 1 <= value <= 10:
+            raise serializers.ValidationError("L'épaisseur du fil doit être comprise entre 1 et 10.")
+        return value
 
     def validate_project(self, project):
         request = self.context.get("request")

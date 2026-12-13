@@ -1,6 +1,30 @@
-import { X, Bold, Italic, RotateCcw } from "lucide-react"
-import type { Card, FontFamily, Projet, Wire } from "./types"
-import { FONT_FAMILIES, PROJECT_THEMES, STICKERS } from "./stickers"
+import {
+  X,
+  Bold,
+  Italic,
+  Underline,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  RotateCcw,
+} from "lucide-react"
+import type {
+  BackgroundPattern,
+  Card,
+  CardShadow,
+  FontFamily,
+  Projet,
+  TextAlign,
+  Wire,
+  WireStyle,
+} from "./types"
+import {
+  COLOR_SWATCHES,
+  DEFAULT_THEME,
+  FONT_FAMILIES,
+  PROJECT_THEMES,
+  STICKERS,
+} from "./stickers"
 
 interface StylePanelProps {
   project: Projet
@@ -13,6 +37,60 @@ interface StylePanelProps {
   onAddSticker: (stickerId: string, defaultColor: string) => void
 }
 
+function ColorSwatchPicker({
+  label,
+  value,
+  fallback,
+  onChange,
+  onReset,
+}: {
+  label: string
+  value?: string
+  fallback: string
+  onChange: (color: string) => void
+  onReset: () => void
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-xs font-medium">{label}</label>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="color"
+            value={value || fallback}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-7 h-6 rounded cursor-pointer border border-base-300"
+          />
+          {value && (
+            <button
+              type="button"
+              title="Réinitialiser"
+              onClick={onReset}
+              className="btn btn-ghost btn-xs px-1"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="grid grid-cols-8 gap-1">
+        {COLOR_SWATCHES.map((swatch) => (
+          <button
+            key={swatch}
+            type="button"
+            title={swatch}
+            onClick={() => onChange(swatch)}
+            style={{ backgroundColor: swatch }}
+            className={`w-6 h-5 rounded border transition-transform hover:scale-110 ${
+              value === swatch ? "border-primary ring-2 ring-primary/40" : "border-base-300"
+            }`}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export default function StylePanel({
   project,
   selectedCard,
@@ -23,9 +101,12 @@ export default function StylePanel({
   onUpdateWire,
   onAddSticker,
 }: StylePanelProps) {
+  const lightThemes = PROJECT_THEMES.filter((t) => t.group === "Clair")
+  const darkThemes = PROJECT_THEMES.filter((t) => t.group === "Sombre")
+
   return (
     <aside
-      className="fixed top-4 right-4 z-40 w-72 max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl bg-base-100 text-base-content shadow-2xl border border-base-300 p-4 space-y-5"
+      className="fixed top-4 right-4 z-40 w-80 max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl bg-base-100 text-base-content shadow-2xl border border-base-300 p-4 space-y-5"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
@@ -46,97 +127,204 @@ export default function StylePanel({
         <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">Projet</h4>
 
         <div>
-          <label className="block text-xs mb-1">Thème</label>
+          <label className="block text-xs font-medium mb-1">Thème</label>
           <select
             className="select select-bordered select-sm w-full"
-            value={project.theme || "default"}
+            value={project.theme || DEFAULT_THEME}
             onChange={(e) => onUpdateProject({ theme: e.target.value })}
           >
-            {PROJECT_THEMES.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
+            <optgroup label="Thèmes clairs">
+              {lightThemes.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Thèmes sombres">
+              {darkThemes.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
-          <label className="text-xs">Couleur du fond</label>
-          <div className="flex items-center gap-1.5">
-            <input
-              type="color"
-              value={project.background_color || "#ffffff"}
-              onChange={(e) => onUpdateProject({ background_color: e.target.value })}
-              className="w-8 h-7 rounded cursor-pointer border border-base-300"
-            />
-            {project.background_color && (
+        <div>
+          <label className="block text-xs font-medium mb-1">Motif du fond</label>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { value: "dots", label: "Points" },
+                { value: "grid", label: "Grille" },
+                { value: "none", label: "Uni" },
+              ] as { value: BackgroundPattern; label: string }[]
+            ).map(({ value, label }) => (
               <button
+                key={value}
                 type="button"
-                title="Réinitialiser"
-                onClick={() => onUpdateProject({ background_color: "" })}
-                className="btn btn-ghost btn-xs"
+                onClick={() => onUpdateProject({ background_pattern: value })}
+                className={`btn btn-xs ${
+                  (project.background_pattern || "dots") === value
+                    ? "btn-primary"
+                    : "btn-outline"
+                }`}
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                {label}
               </button>
-            )}
+            ))}
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
-          <label className="text-xs">Couleur des fils (défaut)</label>
-          <div className="flex items-center gap-1.5">
-            <input
-              type="color"
-              value={project.wire_color || "#6366f1"}
-              onChange={(e) => onUpdateProject({ wire_color: e.target.value })}
-              className="w-8 h-7 rounded cursor-pointer border border-base-300"
-            />
-            {project.wire_color && (
+        <ColorSwatchPicker
+          label="Couleur du fond"
+          value={project.background_color}
+          fallback="#eceff4"
+          onChange={(background_color) => onUpdateProject({ background_color })}
+          onReset={() => onUpdateProject({ background_color: "" })}
+        />
+
+        <div>
+          <label className="block text-xs font-medium mb-1">Style des fils (défaut)</label>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { value: "curved", label: "Courbé" },
+                { value: "straight", label: "Droit" },
+                { value: "dashed", label: "Pointillé" },
+              ] as { value: WireStyle; label: string }[]
+            ).map(({ value, label }) => (
               <button
+                key={value}
                 type="button"
-                title="Réinitialiser"
-                onClick={() => onUpdateProject({ wire_color: "" })}
-                className="btn btn-ghost btn-xs"
+                onClick={() => onUpdateProject({ wire_style: value })}
+                className={`btn btn-xs ${
+                  (project.wire_style || "curved") === value ? "btn-primary" : "btn-outline"
+                }`}
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                {label}
               </button>
-            )}
+            ))}
           </div>
         </div>
+
+        <ColorSwatchPicker
+          label="Couleur des fils (défaut)"
+          value={project.wire_color}
+          fallback="#5e81ac"
+          onChange={(wire_color) => onUpdateProject({ wire_color })}
+          onReset={() => onUpdateProject({ wire_color: "" })}
+        />
       </section>
 
       {/* Style de la card sélectionnée */}
       {selectedCard && (
         <section className="space-y-3 border-t border-base-300 pt-4">
-          <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">
-            Card sélectionnée
-          </h4>
-
-          <div className="flex items-center justify-between gap-2">
-            <label className="text-xs">
-              {selectedCard.card_type === "sticker" ? "Couleur du sticker" : "Couleur de la card"}
-            </label>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="color"
-                value={selectedCard.background_color || "#e0e7ff"}
-                onChange={(e) =>
-                  onUpdateCard(selectedCard.id, { background_color: e.target.value })
-                }
-                className="w-8 h-7 rounded cursor-pointer border border-base-300"
-              />
-              {selectedCard.background_color && (
-                <button
-                  type="button"
-                  title="Réinitialiser"
-                  onClick={() => onUpdateCard(selectedCard.id, { background_color: "" })}
-                  className="btn btn-ghost btn-xs"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+          <div className="flex items-center justify-between">
+            <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">
+              Card sélectionnée
+            </h4>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateCard(selectedCard.id, {
+                  background_color: "",
+                  text_color: "",
+                  border_color: "",
+                  border_width: 2,
+                  border_radius: 12,
+                  shadow: "md",
+                  text_align: "center",
+                  font_family: "sans",
+                  font_size: 16,
+                  font_bold: false,
+                  font_italic: false,
+                  font_underline: false,
+                  opacity: 1,
+                })
+              }
+              className="btn btn-ghost btn-xs text-xs gap-1"
+            >
+              <RotateCcw className="w-3 h-3" /> Réinitialiser
+            </button>
           </div>
+
+          <ColorSwatchPicker
+            label={selectedCard.card_type === "sticker" ? "Couleur du sticker" : "Couleur de fond"}
+            value={selectedCard.background_color}
+            fallback="#e5e9f0"
+            onChange={(background_color) =>
+              onUpdateCard(selectedCard.id, { background_color })
+            }
+            onReset={() => onUpdateCard(selectedCard.id, { background_color: "" })}
+          />
+
+          {selectedCard.card_type !== "sticker" && (
+            <>
+              <ColorSwatchPicker
+                label="Couleur de bordure"
+                value={selectedCard.border_color}
+                fallback="#5e81ac"
+                onChange={(border_color) => onUpdateCard(selectedCard.id, { border_color })}
+                onReset={() => onUpdateCard(selectedCard.id, { border_color: "" })}
+              />
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span>Bordure</span>
+                    <span>{selectedCard.border_width ?? 2}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={8}
+                    step={1}
+                    value={selectedCard.border_width ?? 2}
+                    onChange={(e) =>
+                      onUpdateCard(selectedCard.id, { border_width: Number(e.target.value) })
+                    }
+                    className="range range-xs range-primary"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span>Arrondi</span>
+                    <span>{selectedCard.border_radius ?? 12}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={36}
+                    step={2}
+                    value={selectedCard.border_radius ?? 12}
+                    onChange={(e) =>
+                      onUpdateCard(selectedCard.id, { border_radius: Number(e.target.value) })
+                    }
+                    className="range range-xs range-primary"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium mb-1">Ombre portée</label>
+                <div className="grid grid-cols-5 gap-1">
+                  {(["none", "sm", "md", "lg", "xl"] as CardShadow[]).map((sh) => (
+                    <button
+                      key={sh}
+                      type="button"
+                      onClick={() => onUpdateCard(selectedCard.id, { shadow: sh })}
+                      className={`btn btn-xs ${
+                        (selectedCard.shadow || "md") === sh ? "btn-primary" : "btn-outline"
+                      }`}
+                    >
+                      {sh === "none" ? "0" : sh.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
 
           <div>
             <div className="flex justify-between text-xs mb-1">
@@ -158,32 +346,16 @@ export default function StylePanel({
 
           {(selectedCard.card_type === "text" || selectedCard.card_type === "image_text") && (
             <>
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs">Couleur du texte</label>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="color"
-                    value={selectedCard.text_color || "#111827"}
-                    onChange={(e) =>
-                      onUpdateCard(selectedCard.id, { text_color: e.target.value })
-                    }
-                    className="w-8 h-7 rounded cursor-pointer border border-base-300"
-                  />
-                  {selectedCard.text_color && (
-                    <button
-                      type="button"
-                      title="Réinitialiser"
-                      onClick={() => onUpdateCard(selectedCard.id, { text_color: "" })}
-                      className="btn btn-ghost btn-xs"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
+              <ColorSwatchPicker
+                label="Couleur du texte"
+                value={selectedCard.text_color}
+                fallback="#2e3440"
+                onChange={(text_color) => onUpdateCard(selectedCard.id, { text_color })}
+                onReset={() => onUpdateCard(selectedCard.id, { text_color: "" })}
+              />
 
               <div>
-                <label className="block text-xs mb-1">Calligraphie / Police</label>
+                <label className="block text-xs font-medium mb-1">Calligraphie / Police</label>
                 <select
                   className="select select-bordered select-sm w-full"
                   value={selectedCard.font_family || "sans"}
@@ -219,29 +391,69 @@ export default function StylePanel({
                 />
               </div>
 
-              <div className="flex gap-2">
+              <div className="flex gap-1.5">
                 <button
                   type="button"
+                  title="Gras"
                   onClick={() =>
                     onUpdateCard(selectedCard.id, { font_bold: !selectedCard.font_bold })
                   }
-                  className={`btn btn-sm flex-1 ${
+                  className={`btn btn-xs flex-1 ${
                     selectedCard.font_bold ? "btn-primary" : "btn-outline"
                   }`}
                 >
-                  <Bold className="w-4 h-4" /> Gras
+                  <Bold className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
+                  title="Italique"
                   onClick={() =>
                     onUpdateCard(selectedCard.id, { font_italic: !selectedCard.font_italic })
                   }
-                  className={`btn btn-sm flex-1 ${
+                  className={`btn btn-xs flex-1 ${
                     selectedCard.font_italic ? "btn-primary" : "btn-outline"
                   }`}
                 >
-                  <Italic className="w-4 h-4" /> Italique
+                  <Italic className="w-3.5 h-3.5" />
                 </button>
+                <button
+                  type="button"
+                  title="Souligné"
+                  onClick={() =>
+                    onUpdateCard(selectedCard.id, {
+                      font_underline: !selectedCard.font_underline,
+                    })
+                  }
+                  className={`btn btn-xs flex-1 ${
+                    selectedCard.font_underline ? "btn-primary" : "btn-outline"
+                  }`}
+                >
+                  <Underline className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex gap-1.5">
+                {(
+                  [
+                    { value: "left", icon: AlignLeft, label: "Aligner à gauche" },
+                    { value: "center", icon: AlignCenter, label: "Centrer" },
+                    { value: "right", icon: AlignRight, label: "Aligner à droite" },
+                  ] as { value: TextAlign; icon: typeof AlignLeft; label: string }[]
+                ).map(({ value, icon: Icon, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    title={label}
+                    onClick={() => onUpdateCard(selectedCard.id, { text_align: value })}
+                    className={`btn btn-xs flex-1 ${
+                      (selectedCard.text_align || "center") === value
+                        ? "btn-primary"
+                        : "btn-outline"
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </button>
+                ))}
               </div>
             </>
           )}
@@ -254,34 +466,64 @@ export default function StylePanel({
           <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">
             Fil sélectionné
           </h4>
-          <div className="flex items-center justify-between gap-2">
-            <label className="text-xs">Couleur du fil</label>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="color"
-                value={selectedWire.color || project.wire_color || "#6366f1"}
-                onChange={(e) => onUpdateWire(selectedWire.id, { color: e.target.value })}
-                className="w-8 h-7 rounded cursor-pointer border border-base-300"
-              />
-              {selectedWire.color && (
+          <ColorSwatchPicker
+            label="Couleur du fil"
+            value={selectedWire.color}
+            fallback={project.wire_color || "#5e81ac"}
+            onChange={(color) => onUpdateWire(selectedWire.id, { color })}
+            onReset={() => onUpdateWire(selectedWire.id, { color: "" })}
+          />
+          <div>
+            <label className="block text-xs font-medium mb-1">Style du fil</label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { value: "curved", label: "Courbé" },
+                  { value: "straight", label: "Droit" },
+                  { value: "dashed", label: "Pointillé" },
+                ] as { value: WireStyle; label: string }[]
+              ).map(({ value, label }) => (
                 <button
+                  key={value}
                   type="button"
-                  title="Utiliser la couleur du projet"
-                  onClick={() => onUpdateWire(selectedWire.id, { color: "" })}
-                  className="btn btn-ghost btn-xs"
+                  onClick={() => onUpdateWire(selectedWire.id, { style: value })}
+                  className={`btn btn-xs ${
+                    (selectedWire.style || project.wire_style || "curved") === value
+                      ? "btn-primary"
+                      : "btn-outline"
+                  }`}
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  {label}
                 </button>
-              )}
+              ))}
             </div>
+          </div>
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span>Épaisseur</span>
+              <span>{selectedWire.stroke_width ?? 3}px</span>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={8}
+              step={1}
+              value={selectedWire.stroke_width ?? 3}
+              onChange={(e) =>
+                onUpdateWire(selectedWire.id, { stroke_width: Number(e.target.value) })
+              }
+              className="range range-xs range-primary"
+            />
           </div>
         </section>
       )}
 
       {/* Stickers */}
       <section className="space-y-2 border-t border-base-300 pt-4">
-        <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">Stickers</h4>
-        <div className="grid grid-cols-4 gap-2">
+        <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">
+          Stickers ({STICKERS.length})
+        </h4>
+        <div className="grid grid-cols-5 gap-1.5">
           {STICKERS.map(({ id, label, icon: Icon, defaultColor }) => (
             <button
               key={id}

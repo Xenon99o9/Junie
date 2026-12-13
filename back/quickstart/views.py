@@ -328,7 +328,11 @@ def clone_project_for_user(
         background_color=project_override.get(
             "background_color", source_project.background_color
         ),
+        background_pattern=project_override.get(
+            "background_pattern", source_project.background_pattern
+        ),
         wire_color=project_override.get("wire_color", source_project.wire_color),
+        wire_style=project_override.get("wire_style", source_project.wire_style),
     )
 
     cards_payload = override.get("cards")
