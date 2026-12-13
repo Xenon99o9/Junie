@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react"
-import { CheckCircle2, Loader2, AlertCircle } from "lucide-react"
+import { CheckCircle2, Loader2, AlertCircle, Palette, Trash2 } from "lucide-react"
 import Map from "./Map"
 import ToolBar from "./ToolBar"
 import StylePanel from "./StylePanel"
@@ -29,7 +29,7 @@ import {
   exportBoardAsSvg,
   parseImportedBoardJson,
 } from "./utils/exportBoard"
-import type { Card, CardType, Wire, Mode, Side, Projet, UserProfile } from "./types"
+import type { ArrowMode, Card, CardType, Wire, WireStyle, Mode, Side, Projet, UserProfile } from "./types"
 import {
   API_BASE_URL,
   apiFetchGet,
@@ -198,6 +198,7 @@ function App() {
     return []
   })
   const [mode, setMode] = useState<Mode>("select")
+  const [defaultArrowMode, setDefaultArrowMode] = useState<ArrowMode>("end")
 
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [selectedWire, setSelectedWire] = useState<number | null>(null)
@@ -1358,6 +1359,7 @@ function App() {
       fromSide,
       toId,
       toSide,
+      arrow_mode: defaultArrowMode,
     }
     if (isLocalOnly) {
       setWires((prevWires) => [...prevWires, { id: nextLocalId(), ...payload }])
@@ -1796,14 +1798,106 @@ function App() {
         )
       )}
       {mode === "connect" && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full bg-accent text-accent-content px-4 py-1.5 text-xs font-semibold shadow-lg">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 rounded-full bg-accent text-accent-content px-4 py-1.5 text-xs font-semibold shadow-lg">
           <span>{t("connect.pill")}</span>
+          <div className="inline-flex items-center rounded-full bg-black/15 p-0.5 gap-0.5">
+            {(
+              [
+                { value: "none", symbol: "—", label: t("style.arrowLine") },
+                { value: "end", symbol: "→", label: t("style.arrowSingle") },
+                { value: "both", symbol: "↔", label: t("style.arrowDouble") },
+              ] as { value: ArrowMode; symbol: string; label: string }[]
+            ).map(({ value, symbol, label }) => (
+              <button
+                key={value}
+                type="button"
+                title={label}
+                onClick={() => setDefaultArrowMode(value)}
+                className={`px-2 py-0.5 rounded-full transition-colors ${
+                  defaultArrowMode === value
+                    ? "bg-base-100 text-base-content shadow-xs"
+                    : "hover:bg-white/15"
+                }`}
+              >
+                {symbol} {label}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             onClick={() => setMode("select")}
             className="underline opacity-90 hover:opacity-100 ml-1"
           >
             {t("connect.quit")}
+          </button>
+        </div>
+      )}
+      {activeSelectedWire && mode !== "connect" && (
+        <div
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 rounded-full bg-base-100 text-base-content border border-base-300 px-3 py-1.5 text-xs font-medium shadow-xl"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="inline-flex items-center gap-1">
+            {(
+              [
+                { value: "none", symbol: "—", label: t("style.arrowLine") },
+                { value: "end", symbol: "→", label: t("style.arrowSingle") },
+                { value: "both", symbol: "↔", label: t("style.arrowDouble") },
+              ] as { value: ArrowMode; symbol: string; label: string }[]
+            ).map(({ value, symbol, label }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => updateWireStyle(activeSelectedWire.id, { arrow_mode: value })}
+                className={`btn btn-xs rounded-full ${
+                  (activeSelectedWire.arrow_mode || "end") === value
+                    ? "btn-primary"
+                    : "btn-ghost"
+                }`}
+              >
+                {symbol} {label}
+              </button>
+            ))}
+          </div>
+          <span className="w-px h-4 bg-base-300" />
+          <div className="inline-flex items-center gap-1">
+            {(
+              [
+                { value: "curved", label: t("style.wireCurved") },
+                { value: "straight", label: t("style.wireStraight") },
+                { value: "dashed", label: t("style.wireDashed") },
+              ] as { value: WireStyle; label: string }[]
+            ).map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => updateWireStyle(activeSelectedWire.id, { style: value })}
+                className={`btn btn-xs rounded-full ${
+                  (activeSelectedWire.style || activeProject?.wire_style || "curved") === value
+                    ? "btn-secondary"
+                    : "btn-ghost"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="w-px h-4 bg-base-300" />
+          <button
+            type="button"
+            title={t("toolbar.customize")}
+            onClick={() => setStylePanelOpen(true)}
+            className="btn btn-xs btn-ghost btn-circle"
+          >
+            <Palette className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            title={t("common.delete")}
+            onClick={() => void removeWire(activeSelectedWire.id)}
+            className="btn btn-xs btn-ghost btn-circle text-error"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
@@ -1969,6 +2063,8 @@ function App() {
           project={activeProject}
           selectedCard={activeSelectedCard}
           selectedWire={activeSelectedWire}
+          defaultArrowMode={defaultArrowMode}
+          onChangeDefaultArrowMode={setDefaultArrowMode}
           onClose={() => setStylePanelOpen(false)}
           onUpdateProject={updateProjectStyle}
           onUpdateCard={updateCardStyle}
