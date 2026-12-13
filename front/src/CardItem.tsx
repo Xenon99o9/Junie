@@ -7,9 +7,10 @@ import { attachWindowPointerDrag } from "./utils/pointerDrag"
 
 type Props = {
   card: Card
-  selected: number | null
+  isSelected: boolean
   zoom: number
-  setSelected: (id: number | null) => void
+  snapToGrid: boolean
+  onSelect: (id: number, shiftKey: boolean) => void
   onPointerDown: (id: number, e: React.PointerEvent) => void
   updateCardText: (id: number, text: string) => void
   saveCardText: (id: number, text: string, previousText?: string) => void
@@ -49,12 +50,16 @@ const CONNECT_ANCHORS: { side: Side; positionClass: string }[] = [
 ]
 
 const MIN_CARD_SIZE = 50
+const GRID_STEP = 20
+const snapValue = (value: number, enabled: boolean) =>
+  enabled ? Math.round(value / GRID_STEP) * GRID_STEP : value
 
 const CardItem = ({
   card,
-  selected,
+  isSelected,
   zoom,
-  setSelected,
+  snapToGrid,
+  onSelect,
   onPointerDown,
   updateCardText,
   saveCardText,
@@ -70,7 +75,6 @@ const CardItem = ({
   const [isEditing, setIsEditing] = useState(false)
   const initialTextRef = useRef(card.text)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const isSelected = selected === card.id
   const editing = isSelected && isEditing
   const cardType = card.card_type || "text"
   const isSticker = cardType === "sticker"
@@ -125,14 +129,20 @@ const CardItem = ({
         let newWidth = startW
         let newX = startX
         if (hasX) {
-          newWidth = Math.max(MIN_CARD_SIZE, startW + (isWest ? -dx : dx))
+          newWidth = Math.max(
+            MIN_CARD_SIZE,
+            snapValue(startW + (isWest ? -dx : dx), snapToGrid),
+          )
           newX = isWest ? anchorX - newWidth / 2 : anchorX + newWidth / 2
         }
 
         let newHeight = startH
         let newY = startY
         if (hasY) {
-          newHeight = Math.max(MIN_CARD_SIZE, startH + (isNorth ? -dy : dy))
+          newHeight = Math.max(
+            MIN_CARD_SIZE,
+            snapValue(startH + (isNorth ? -dy : dy), snapToGrid),
+          )
           newY = isNorth ? anchorY - newHeight / 2 : anchorY + newHeight / 2
         }
 
@@ -156,17 +166,13 @@ const CardItem = ({
     )
   }
 
-  const selectCard = (id: number) => {
-    if (mode === "select") {
-      setSelected(id)
-    }
-  }
-
   return (
     <div
       onClick={(e) => {
         e.stopPropagation()
-        selectCard(card.id)
+        if (mode === "select") {
+          onSelect(card.id, e.shiftKey)
+        }
       }}
       onDoubleClick={(e) => {
         e.stopPropagation()
