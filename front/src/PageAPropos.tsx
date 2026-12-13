@@ -11,6 +11,7 @@ import {
   LogIn,
 } from 'lucide-react';
 import type { TemplateId } from './templates';
+import { useI18n } from './i18n';
 
 interface PageAProposProps {
   isGuest: boolean;
@@ -94,19 +95,20 @@ export default function PageAPropos({
   onCreerProjet,
   onOpenAuth,
 }: PageAProposProps) {
+  const { t } = useI18n();
+
   return (
     <div className="p-8 max-w-6xl mx-auto space-y-10">
       {/* Hero */}
       <section className="bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-500 rounded-2xl p-8 md:p-10 text-white shadow-lg">
         <span className="inline-block px-3 py-1 rounded-full bg-white/15 text-xs font-semibold tracking-wide uppercase mb-4">
-          À propos de Junie
+          {t('about.badge')}
         </span>
         <h2 className="text-3xl md:text-4xl font-bold tracking-tight max-w-2xl">
-          Votre espace visuel infini pour réfléchir, relier vos idées et collaborer.
+          {t('about.heroTitle')}
         </h2>
         <p className="mt-3 text-sm md:text-base text-white/90 max-w-2xl leading-relaxed">
-          Junie réunit la simplicité d'un tableau blanc, la puissance d'un éditeur de diagrammes
-          et la fluidité du temps réel — accessible immédiatement sans inscription obligatoire.
+          {t('about.heroBody')}
         </p>
 
         <div className="mt-7 flex flex-wrap gap-3">
@@ -116,15 +118,15 @@ export default function PageAPropos({
             className="flex items-center gap-2 bg-white text-indigo-700 px-5 py-2.5 rounded-xl text-sm font-semibold hover:bg-indigo-50 transition-colors shadow-sm"
           >
             <Plus className="w-4 h-4" />
-            Essayer un canevas vierge
+            {t('about.ctaBlank')}
           </button>
           <button
             type="button"
-            onClick={() => void onCreerProjet('Découverte Mindmap', 'mindmap')}
+            onClick={() => void onCreerProjet('Mindmap', 'mindmap')}
             className="flex items-center gap-2 bg-white/15 text-white border border-white/30 px-5 py-2.5 rounded-xl text-sm font-semibold hover:bg-white/25 transition-colors"
           >
             <LayoutTemplate className="w-4 h-4" />
-            Tester avec une Mindmap
+            {t('about.ctaMindmap')}
           </button>
           {isGuest && (
             <button
@@ -133,7 +135,7 @@ export default function PageAPropos({
               className="flex items-center gap-2 bg-slate-900/30 text-white border border-white/20 px-5 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-900/45 transition-colors"
             >
               <LogIn className="w-4 h-4" />
-              Créer un compte gratuit
+              {t('about.ctaAccount')}
             </button>
           )}
         </div>
@@ -142,10 +144,8 @@ export default function PageAPropos({
       {/* Fonctionnalités clés */}
       <section className="space-y-4">
         <div>
-          <h3 className="text-xl font-bold text-gray-900">Ce que vous pouvez faire avec Junie</h3>
-          <p className="text-sm text-gray-500 mt-1">
-            Tout le nécessaire pour passer d'une idée brute à un schéma structuré et partageable.
-          </p>
+          <h3 className="text-xl font-bold text-gray-900">{t('about.featuresTitle')}</h3>
+          <p className="text-sm text-gray-500 mt-1">{t('about.featuresSubtitle')}</p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">

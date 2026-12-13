@@ -16,6 +16,7 @@ import {
 } from "lucide-react"
 import type { CardType, Mode } from "./types"
 import { PROJECT_THEMES } from "./stickers"
+import { LanguageToggle, useI18n } from "./i18n"
 
 type Props = {
   addCard: (cardType?: CardType) => void
@@ -76,6 +77,7 @@ const ToolBar = ({
   shareToken,
   collabToken,
 }: Props) => {
+  const { t } = useI18n()
   const [shareCopied, setShareCopied] = useState(false)
   const [collabCopied, setCollabCopied] = useState(false)
   const importInputRef = useRef<HTMLInputElement | null>(null)
@@ -118,12 +120,12 @@ const ToolBar = ({
       <button
         type="button"
         onClick={onToggleCollapsed}
-        title="Afficher la barre d'outils (H)"
-        aria-label="Afficher la barre d'outils"
+        title={t("toolbar.tools")}
+        aria-label={t("toolbar.tools")}
         className="btn btn-primary btn-sm fixed top-4 left-4 z-30 shadow-lg rounded-lg gap-1.5"
       >
         <PanelLeftOpen className="w-4 h-4" />
-        Outils
+        {t("toolbar.tools")}
       </button>
     )
   }
@@ -132,7 +134,7 @@ const ToolBar = ({
     <div className="flex flex-col gap-2 absolute top-0 left-0 w-60 h-screen z-20 overflow-y-auto bg-base-100/95 backdrop-blur border-r border-base-300 text-base-content p-4 shadow-sm">
       <div className="flex items-center justify-between gap-2">
         <button className="btn btn-outline btn-primary btn-sm rounded-lg flex-1" onClick={onRetourMenu}>
-          Retour au menu
+          {t("toolbar.backMenu")}
         </button>
         <button
           type="button"
@@ -172,25 +174,25 @@ const ToolBar = ({
         <button
           type="button"
           onClick={onDuplicateSelected}
-          title="Dupliquer la sélection (Ctrl+D)"
+          title={`${t("toolbar.duplicate")} (Ctrl+D)`}
           className="btn btn-sm btn-primary rounded-lg gap-1.5"
         >
           <Copy className="w-3.5 h-3.5" />
-          Dupliquer ({selectedCount})
+          {t("toolbar.duplicate")} ({selectedCount})
         </button>
       )}
 
       <button
         type="button"
         onClick={onToggleSnapToGrid}
-        title="Aimantation grille 20px (G)"
+        title={`${t("toolbar.grid")} 20px (G)`}
         className={`btn btn-sm rounded-lg gap-1.5 justify-between ${
           snapToGrid ? "btn-primary" : "btn-ghost border border-base-300"
         }`}
       >
         <span className="flex items-center gap-1.5">
           <Magnet className="w-3.5 h-3.5" />
-          Grille : {snapToGrid ? "ON" : "OFF"}
+          {t("toolbar.grid")} : {snapToGrid ? "ON" : "OFF"}
         </span>
         <kbd className="kbd kbd-xs opacity-70">G</kbd>
       </button>
@@ -198,39 +200,39 @@ const ToolBar = ({
       <div className="flex flex-col gap-1.5">
         <button
           className="btn btn-primary btn-sm rounded-lg justify-between"
-          title="Nouvelle carte texte (N)"
+          title={`${t("toolbar.addText")} (N)`}
           onClick={() => addCard("text")}
         >
-          <span>+ Card Texte</span>
+          <span>{t("toolbar.addText")}</span>
           <kbd className="kbd kbd-xs bg-primary-content/20 border-0 text-primary-content">N</kbd>
         </button>
         <button className="btn btn-outline btn-primary btn-sm rounded-lg" onClick={() => addCard("image")}>
-          + Card Image
+          {t("toolbar.addImage")}
         </button>
         <button className="btn btn-outline btn-primary btn-sm rounded-lg" onClick={() => addCard("image_text")}>
-          + Card Image & Texte
+          {t("toolbar.addImageText")}
         </button>
       </div>
 
       <button
-        title="Basculer mode Relier / Classique (C / V)"
+        title={`${t("toolbar.connect")} (C / V)`}
         className={`btn btn-sm rounded-lg justify-between ${
           mode === "connect" ? "btn-accent" : "btn-ghost border border-base-300"
         }`}
         onClick={changeMode}
       >
-        <span>{mode === "connect" ? "Mode : Relier" : "Relier des cartes"}</span>
+        <span>{mode === "connect" ? t("toolbar.connectActive") : t("toolbar.connect")}</span>
         <kbd className="kbd kbd-xs opacity-75">C</kbd>
       </button>
 
       <button
-        title="Ouvrir Personnalisation & Stickers (P)"
+        title={`${t("toolbar.customize")} (P)`}
         className={`btn btn-sm rounded-lg justify-between ${
           stylePanelOpen ? "btn-accent" : "btn-ghost border border-base-300"
         }`}
         onClick={onToggleStylePanel}
       >
-        <span>Personnalisation</span>
+        <span>{t("toolbar.customize")}</span>
         <kbd className="kbd kbd-xs opacity-75">P</kbd>
       </button>
 
@@ -241,7 +243,7 @@ const ToolBar = ({
           className="btn btn-sm btn-ghost border border-base-300 rounded-lg gap-1.5"
         >
           {shareCopied ? <Check className="w-4 h-4 text-success" /> : <Share2 className="w-4 h-4" />}
-          {shareCopied ? "Lien copié !" : "Partager le projet"}
+          {shareCopied ? t("toolbar.shareCopied") : t("toolbar.share")}
         </button>
       )}
 
@@ -252,13 +254,15 @@ const ToolBar = ({
           className="btn btn-sm btn-ghost border border-base-300 rounded-lg gap-1.5"
         >
           {collabCopied ? <Check className="w-4 h-4 text-success" /> : <Users className="w-4 h-4" />}
-          {collabCopied ? "Lien collab copié !" : "Inviter à collaborer"}
+          {collabCopied ? t("toolbar.collabCopied") : t("toolbar.collab")}
         </button>
       )}
 
       <div className="dropdown">
         <div tabIndex={0} role="button" className="btn btn-sm btn-ghost border border-base-300 w-full justify-between rounded-lg">
-          <span>Thème : {theme}</span>
+          <span>
+            {t("toolbar.theme")} : {theme}
+          </span>
           <svg
             width="12px"
             height="12px"
@@ -295,13 +299,13 @@ const ToolBar = ({
         className="btn btn-sm btn-ghost border border-base-300 rounded-lg gap-1.5"
       >
         <Search className="w-3.5 h-3.5" />
-        Rechercher (Ctrl+F)
+        {t("toolbar.search")}
       </button>
 
       <div className="dropdown">
         <div tabIndex={0} role="button" className="btn btn-sm btn-ghost border border-base-300 w-full rounded-lg gap-1.5">
           <Download className="w-3.5 h-3.5" />
-          Export / Import
+          {t("toolbar.exportImport")}
         </div>
         <ul
           tabIndex={-1}
@@ -309,17 +313,17 @@ const ToolBar = ({
         >
           <li>
             <button type="button" onClick={onExportPng} className="btn btn-ghost btn-xs w-full justify-start">
-              Exporter en PNG
+              {t("toolbar.exportPng")}
             </button>
           </li>
           <li>
             <button type="button" onClick={onExportSvg} className="btn btn-ghost btn-xs w-full justify-start">
-              Exporter en SVG
+              {t("toolbar.exportSvg")}
             </button>
           </li>
           <li>
             <button type="button" onClick={onExportJson} className="btn btn-ghost btn-xs w-full justify-start">
-              Exporter en JSON
+              {t("toolbar.exportJson")}
             </button>
           </li>
           <li className="border-t border-base-300 pt-1">
@@ -329,7 +333,7 @@ const ToolBar = ({
               className="btn btn-ghost btn-xs w-full justify-start gap-1.5"
             >
               <Upload className="w-3.5 h-3.5" />
-              Importer un JSON
+              {t("toolbar.importJson")}
             </button>
           </li>
         </ul>
@@ -349,6 +353,9 @@ const ToolBar = ({
       />
 
       <div className="mt-auto pt-4 space-y-2">
+        <div className="flex justify-center">
+          <LanguageToggle compact />
+        </div>
         <button
           type="button"
           onClick={onOpenShortcuts}
@@ -356,7 +363,7 @@ const ToolBar = ({
         >
           <span className="flex items-center gap-1.5">
             <Keyboard className="w-3.5 h-3.5" />
-            Raccourcis clavier
+            {t("toolbar.shortcuts")}
           </span>
           <kbd className="kbd kbd-xs">?</kbd>
         </button>

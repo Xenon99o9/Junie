@@ -1,6 +1,7 @@
 import { Plus, Play, LayoutTemplate } from 'lucide-react';
 import type { Projet } from './types';
 import { PROJECT_TEMPLATES, type TemplateId } from './templates';
+import { useI18n } from './i18n';
 
 interface PageAccueilProps {
   projets: Projet[];
@@ -13,28 +14,27 @@ export default function PageAccueil({
   onCreerProjet,
   onOuvrirProjet,
 }: PageAccueilProps) {
+  const { t, locale } = useI18n();
   const recentProjects = projets.slice(0, 4);
 
   return (
     <div className="p-8 space-y-10">
       <section className="bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 rounded-2xl p-8 text-white shadow-lg">
-        <h2 className="text-3xl font-bold mb-2">Que voulez-vous créer aujourd'hui ?</h2>
-        <p className="text-sm text-white/85">
-          Démarrez sur un canevas vierge ou utilisez un modèle prêt à l'emploi.
-        </p>
+        <h2 className="text-3xl font-bold mb-2">{t('home.heroTitle')}</h2>
+        <p className="text-sm text-white/85">{t('home.heroSubtitle')}</p>
         <button
           onClick={() => void onCreerProjet(undefined, 'blank')}
           className="flex items-center bg-white text-indigo-600 px-6 py-3 rounded-xl font-semibold mt-6 hover:bg-indigo-50 transition-colors"
         >
           <Plus className="w-5 h-5 mr-2" />
-          Nouveau projet vierge
+          {t('home.newBlank')}
         </button>
       </section>
 
       <section>
         <div className="flex items-center gap-2 mb-4">
           <LayoutTemplate className="w-5 h-5 text-indigo-600" />
-          <h3 className="text-lg font-semibold text-gray-800">Modèles de départ</h3>
+          <h3 className="text-lg font-semibold text-gray-800">{t('home.templates')}</h3>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {PROJECT_TEMPLATES.map((tpl) => (
@@ -58,7 +58,7 @@ export default function PageAccueil({
 
       {recentProjects.length > 0 && (
         <section>
-          <h3 className="text-lg font-semibold text-gray-800 mb-4">Projets récents</h3>
+          <h3 className="text-lg font-semibold text-gray-800 mb-4">{t('home.recent')}</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {recentProjects.map((projet) => (
               <button
@@ -70,7 +70,9 @@ export default function PageAccueil({
                   <p className="font-medium text-gray-900 truncate">{projet.title}</p>
                   {projet.updated_at && (
                     <p className="text-xs text-gray-500 mt-1">
-                      {new Date(projet.updated_at).toLocaleDateString('fr-FR')}
+                      {new Date(projet.updated_at).toLocaleDateString(
+                        locale === 'fr' ? 'fr-FR' : 'en-US',
+                      )}
                     </p>
                   )}
                 </div>

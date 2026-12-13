@@ -11,7 +11,7 @@ export type AppRoute =
   | { kind: "collab"; token: string }
 
 export const TAB_PATHS: Record<DashboardTab, string> = {
-  accueil: "/",
+  accueil: "/accueil",
   projets: "/projets",
   communaute: "/communaute",
   apropos: "/a-propos",
@@ -32,7 +32,9 @@ export function parseLocation(pathname: string, search: string): AppRoute {
 
   const normalized = pathname.replace(/\/+$/, "") || "/"
 
-  if (normalized === "/") return { kind: "dashboard", tab: "accueil" }
+  if (normalized === "/" || normalized === "/accueil") {
+    return { kind: "dashboard", tab: "accueil" }
+  }
   if (normalized === "/projets") return { kind: "dashboard", tab: "projets" }
   if (normalized === "/communaute") return { kind: "dashboard", tab: "communaute" }
   if (normalized === "/a-propos") return { kind: "dashboard", tab: "apropos" }
