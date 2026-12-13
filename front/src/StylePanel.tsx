@@ -32,6 +32,8 @@ interface StylePanelProps {
   project: Projet
   selectedCard: Card | null
   selectedWire: Wire | null
+  defaultArrowMode: ArrowMode
+  onChangeDefaultArrowMode: (mode: ArrowMode) => void
   onClose: () => void
   onUpdateProject: (patch: Partial<Projet>) => void
   onUpdateCard: (id: number, patch: Partial<Card>) => void
@@ -97,6 +99,8 @@ export default function StylePanel({
   project,
   selectedCard,
   selectedWire,
+  defaultArrowMode,
+  onChangeDefaultArrowMode,
   onClose,
   onUpdateProject,
   onUpdateCard,
@@ -205,6 +209,30 @@ export default function StylePanel({
                 onClick={() => onUpdateProject({ wire_style: value })}
                 className={`btn btn-xs ${
                   (project.wire_style || "curved") === value ? "btn-primary" : "btn-outline"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium mb-1">{t("style.wireArrowsDefault")}</label>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { value: "none", label: `— ${t("style.arrowLine")}` },
+                { value: "end", label: `→ ${t("style.arrowSingle")}` },
+                { value: "both", label: `↔ ${t("style.arrowDouble")}` },
+              ] as { value: ArrowMode; label: string }[]
+            ).map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => onChangeDefaultArrowMode(value)}
+                className={`btn btn-xs ${
+                  defaultArrowMode === value ? "btn-primary" : "btn-outline"
                 }`}
               >
                 {label}
@@ -486,9 +514,9 @@ export default function StylePanel({
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
-                  { value: "none", label: t("style.arrowNone") },
-                  { value: "end", label: t("style.arrowEnd") },
-                  { value: "both", label: t("style.arrowBoth") },
+                  { value: "none", label: `— ${t("style.arrowLine")}` },
+                  { value: "end", label: `→ ${t("style.arrowSingle")}` },
+                  { value: "both", label: `↔ ${t("style.arrowDouble")}` },
                 ] as { value: ArrowMode; label: string }[]
               ).map(({ value, label }) => (
                 <button
