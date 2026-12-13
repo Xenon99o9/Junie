@@ -7,8 +7,11 @@ import PageAPropos from './PageAPropos';
 import AccountModal from './AccountModal';
 import type { Projet, UserProfile } from './types';
 import type { TemplateId } from './templates';
+import { TAB_PATHS, type DashboardTab } from './router';
 
 interface DashboardLayoutProps {
+  activeTab: DashboardTab;
+  onChangeTab: (tab: DashboardTab) => void;
   isGuest: boolean;
   user: UserProfile | null;
   projets: Projet[];
@@ -26,9 +29,7 @@ interface DashboardLayoutProps {
   onLogout: () => void;
 }
 
-type ActivePage = 'accueil' | 'projets' | 'communaute' | 'apropos';
-
-const NAV_ITEMS: { id: ActivePage; label: string; icon: typeof Home }[] = [
+const NAV_ITEMS: { id: DashboardTab; label: string; icon: typeof Home }[] = [
   { id: 'accueil', label: 'Accueil', icon: Home },
   { id: 'projets', label: 'Mes projets', icon: Folder },
   { id: 'communaute', label: 'Communauté & Amis', icon: Users },
@@ -46,6 +47,8 @@ function getInitials(username: string): string {
 }
 
 export default function DashboardLayout({
+  activeTab: pageActive,
+  onChangeTab,
   isGuest,
   user,
   projets,
@@ -62,7 +65,6 @@ export default function DashboardLayout({
   onOpenAuth,
   onLogout,
 }: DashboardLayoutProps) {
-  const [pageActive, setPageActive] = useState<ActivePage>('accueil');
   const [accountOpen, setAccountOpen] = useState(false);
 
   return (
@@ -74,9 +76,13 @@ export default function DashboardLayout({
 
         <nav className="flex-1 px-4 space-y-2">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
-            <button
+            <a
               key={id}
-              onClick={() => setPageActive(id)}
+              href={TAB_PATHS[id]}
+              onClick={(e) => {
+                e.preventDefault();
+                onChangeTab(id);
+              }}
               className={`flex items-center w-full px-3 py-2 rounded-lg ${
                 pageActive === id
                   ? 'bg-indigo-50 text-indigo-700'
@@ -84,7 +90,7 @@ export default function DashboardLayout({
               }`}
             >
               <Icon className="w-5 h-5 mr-3" /> {label}
-            </button>
+            </a>
           ))}
         </nav>
 

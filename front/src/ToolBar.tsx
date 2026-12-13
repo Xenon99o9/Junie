@@ -82,7 +82,7 @@ const ToolBar = ({
 
   const handleCopyShare = async () => {
     if (!shareToken) return
-    const url = `${window.location.origin}/?share=${shareToken}`
+    const url = `${window.location.origin}/partage/${shareToken}`
     try {
       await navigator.clipboard.writeText(url)
       setShareCopied(true)
@@ -94,7 +94,7 @@ const ToolBar = ({
 
   const handleCopyCollab = async () => {
     if (!collabToken) return
-    const url = `${window.location.origin}/?collab=${collabToken}`
+    const url = `${window.location.origin}/collab/${collabToken}`
     try {
       await navigator.clipboard.writeText(url)
       setCollabCopied(true)

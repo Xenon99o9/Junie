@@ -16,6 +16,7 @@ import {
 import { useCollabSocket, type CollabEvent } from "./useCollabSocket"
 import { DEFAULT_THEME } from "./stickers"
 import { getTemplateById, type TemplateId } from "./templates"
+import { navigateTo, TAB_PATHS, useAppRoute, type DashboardTab } from "./router"
 import {
   exportBoardAsJson,
   exportBoardAsPng,
@@ -63,14 +64,6 @@ function hasOAuthRedirectParams(): boolean {
   return Boolean(params.get("code") && (state === "oauth_google" || state === "oauth_github"))
 }
 
-function getShareTokenFromUrl(): string | null {
-  return new URLSearchParams(window.location.search).get("share")
-}
-
-function getCollabTokenFromUrl(): string | null {
-  return new URLSearchParams(window.location.search).get("collab")
-}
-
 type HistoryAction =
   | { target: "card"; id: number; previous: Partial<Card>; next: Partial<Card> }
   | {
@@ -93,25 +86,51 @@ function pickPreviousFields<T extends Record<string, unknown>>(
 }
 
 function App() {
+  const route = useAppRoute()
   const [isAuthenticated, setIsAuthenticated] = useState(() => hasStoredSession())
-  const [showAuthView, setShowAuthView] = useState(
-    () => !hasStoredSession() && hasOAuthRedirectParams(),
-  )
   const [user, setUser] = useState<UserProfile | null>(null)
-  const [modeMenu, setModeMenu] = useState<"menu" | "canevas">("menu")
 
   const [projects, setProjects] = useState<Projet[]>([])
   const [guestProject, setGuestProject] = useState<Projet>(() => createDefaultGuestProject())
-  const [sharedToken, setSharedToken] = useState<string | null>(() => getShareTokenFromUrl())
   const [sharedProject, setSharedProject] = useState<Projet | null>(null)
-  const [collabToken, setCollabToken] = useState<string | null>(() => getCollabTokenFromUrl())
   const [collabProject, setCollabProject] = useState<Projet | null>(null)
-  const [pendingCloneAfterLogin, setPendingCloneAfterLogin] = useState(false)
-  const [activeProjectId, setActiveProjectId] = useState<number | null>(null)
-  const [isLoadingProject, setIsLoadingProject] = useState(
-    () => Boolean(getShareTokenFromUrl() || getCollabTokenFromUrl()),
-  )
+  const [pendingCloneAfterLogin, setPendingCloneAfterLogin] = useState<{
+    token: string
+    project: Projet
+    cards: Card[]
+    wires: Wire[]
+  } | null>(null)
+  const [loadedRouteKey, setLoadedRouteKey] = useState<string | null>(null)
   const [projectError, setProjectError] = useState<string | null>(null)
+
+  const showAuthView =
+    !isAuthenticated && (route.kind === "auth" || hasOAuthRedirectParams())
+  const modeMenu: "menu" | "canevas" =
+    route.kind === "dashboard" || route.kind === "auth" ? "menu" : "canevas"
+  const activeTab: DashboardTab = route.kind === "dashboard" ? route.tab : "accueil"
+  const sharedToken = route.kind === "shared" ? route.token : null
+  const collabToken = route.kind === "collab" ? route.token : null
+  const activeProjectId: number | null =
+    route.kind === "project"
+      ? route.projectId
+      : route.kind === "guest_canvas"
+        ? GUEST_PROJECT_ID
+        : route.kind === "shared"
+          ? (sharedProject?.id ?? null)
+          : route.kind === "collab"
+            ? (collabProject?.id ?? null)
+            : null
+
+  const currentLoadKey =
+    route.kind === "shared"
+      ? `shared:${route.token}`
+      : route.kind === "collab"
+        ? `collab:${route.token}`
+        : route.kind === "project" && isAuthenticated
+          ? `project:${route.projectId}`
+          : null
+
+  const isLoadingProject = Boolean(currentLoadKey && loadedRouteKey !== currentLoadKey)
 
   const [cards, setCards] = useState<Card[]>([])
   const [wires, setWires] = useState<Wire[]>([])
@@ -195,15 +214,14 @@ function App() {
     clearAuthTokens()
     setIsAuthenticated(false)
     setUser(null)
-    setModeMenu("menu")
     setProjects([])
-    setActiveProjectId(null)
     setCards([])
     setWires([])
     setSelectedIds([])
     setSelectedWire(null)
     setUndoStack([])
     setRedoStack([])
+    navigateTo("/")
   }, [])
 
   useEffect(() => {
@@ -269,19 +287,13 @@ function App() {
         setSharedProject(data.project)
         setCards(data.cards)
         setWires(data.wires)
-        setActiveProjectId(data.project.id)
-        setModeMenu("canevas")
         setProjectError(null)
+        setLoadedRouteKey(`shared:${sharedToken}`)
       })
       .catch((error: unknown) => {
         if (active) {
           setProjectError(getErrorMessage(error, "Impossible de charger le projet partagé"))
-          setSharedToken(null)
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setIsLoadingProject(false)
+          navigateTo("/", true)
         }
       })
 
@@ -311,19 +323,13 @@ function App() {
         setCollabProject(data.project)
         setCards(data.cards)
         setWires(data.wires)
-        setActiveProjectId(data.project.id)
-        setModeMenu("canevas")
         setProjectError(null)
+        setLoadedRouteKey(`collab:${collabToken}`)
       })
       .catch((error: unknown) => {
         if (active) {
           setProjectError(getErrorMessage(error, "Impossible de rejoindre la session collaborative"))
-          setCollabToken(null)
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setIsLoadingProject(false)
+          navigateTo("/", true)
         }
       })
 
@@ -387,18 +393,16 @@ function App() {
   useEffect(() => {
     if (
       !isAuthenticated ||
-      activeProjectId === null ||
-      activeProjectId < 0 ||
-      isSharedView ||
-      isCollabView
+      route.kind !== "project"
     ) {
       return
     }
+    const targetProjectId = route.projectId
     let active = true
 
     Promise.all([
-      apiFetchGet(`wires/?project=${activeProjectId}`),
-      apiFetchGet(`cards/?project=${activeProjectId}`),
+      apiFetchGet(`wires/?project=${targetProjectId}`),
+      apiFetchGet(`cards/?project=${targetProjectId}`),
     ])
       .then(([wiresData, cardsData]: [Wire[], Card[]]) => {
         if (!active) return
@@ -406,28 +410,24 @@ function App() {
         setCards(cardsData)
         setWireError(null)
         setCardError(null)
+        setLoadedRouteKey(`project:${targetProjectId}`)
       })
       .catch((error: unknown) => {
         if (active) {
           setCardError(getErrorMessage(error, "Erreur lors du chargement du projet"))
-        }
-      })
-      .finally(() => {
-        if (active) {
-          setIsLoadingProject(false)
+          setLoadedRouteKey(`project:${targetProjectId}`)
         }
       })
 
     return () => {
       active = false
     }
-  }, [isAuthenticated, activeProjectId, isSharedView, isCollabView])
+  }, [isAuthenticated, route])
 
   const openProject = useCallback(
     (projectId: number) => {
       if (projectId !== activeProjectId) {
         if (projectId >= 0) {
-          setIsLoadingProject(true)
           setCards([])
           setWires([])
         }
@@ -436,8 +436,7 @@ function App() {
         setUndoStack([])
         setRedoStack([])
       }
-      setActiveProjectId(projectId)
-      setModeMenu("canevas")
+      navigateTo(projectId === GUEST_PROJECT_ID ? "/canevas" : `/projet/${projectId}`)
     },
     [activeProjectId],
   )
@@ -489,8 +488,7 @@ function App() {
         setSelectedWire(null)
         setUndoStack([])
         setRedoStack([])
-        setActiveProjectId(GUEST_PROJECT_ID)
-        setModeMenu("canevas")
+        navigateTo("/canevas")
         return
       }
 
@@ -601,8 +599,8 @@ function App() {
       setProjects((prev) => [copied.project, ...prev])
       setCards(copied.cards)
       setWires(copied.wires)
-      setActiveProjectId(copied.project.id)
-      setModeMenu("canevas")
+      setLoadedRouteKey(`project:${copied.project.id}`)
+      navigateTo(`/projet/${copied.project.id}`)
       setProjectError(null)
     } catch (error) {
       setProjectError(getErrorMessage(error, "Erreur lors de la copie du projet public"))
@@ -622,10 +620,9 @@ function App() {
         await apiFetchDelete("projects", projectId)
         setProjects((prev) => prev.filter((p) => p.id !== projectId))
         if (activeProjectId === projectId) {
-          setActiveProjectId(null)
           setCards([])
           setWires([])
-          setModeMenu("menu")
+          navigateTo("/projets")
         }
         setProjectError(null)
       } catch (error) {
@@ -1341,8 +1338,8 @@ function App() {
       setGuestProject(createDefaultGuestProject())
       setCards(savedCards)
       setWires(savedWires)
-      setActiveProjectId(created.id)
-      setModeMenu("canevas")
+      setLoadedRouteKey(`project:${created.id}`)
+      navigateTo(`/projet/${created.id}`, true)
     } catch (error) {
       setProjectError(getErrorMessage(error, "Erreur lors de l'import du canevas invité"))
     }
@@ -1368,15 +1365,13 @@ function App() {
         wires: wiresSnap,
       })) as { project: Projet; cards: Card[]; wires: Wire[] }
 
-      window.history.replaceState({}, document.title, window.location.pathname)
-      setSharedToken(null)
       setSharedProject(null)
-      setPendingCloneAfterLogin(false)
+      setPendingCloneAfterLogin(null)
       setProjects((prev) => [cloned.project, ...prev])
       setCards(cloned.cards)
       setWires(cloned.wires)
-      setActiveProjectId(cloned.project.id)
-      setModeMenu("canevas")
+      setLoadedRouteKey(`project:${cloned.project.id}`)
+      navigateTo(`/projet/${cloned.project.id}`, true)
       setProjectError(null)
     } catch (error) {
       setProjectError(getErrorMessage(error, "Erreur lors du clonage du projet partagé"))
@@ -1386,29 +1381,34 @@ function App() {
   const handleRequestCloneShared = () => {
     if (!sharedToken || !sharedProject) return
     if (!isAuthenticated) {
-      setPendingCloneAfterLogin(true)
-      setShowAuthView(true)
+      setPendingCloneAfterLogin({
+        token: sharedToken,
+        project: sharedProject,
+        cards,
+        wires,
+      })
+      navigateTo("/connexion")
       return
     }
     void cloneSharedProject(sharedToken, sharedProject, cards, wires)
   }
 
   const handleLoginSuccess = () => {
-    const hadGuestWork = cards.length > 0 && activeProjectId === GUEST_PROJECT_ID
+    const hadGuestWork = cards.length > 0 && !sharedProject && !collabProject
     const guestSnap = guestProject
     const guestCards = cards
     const guestWires = wires
-    const shouldCloneShared = pendingCloneAfterLogin && sharedToken && sharedProject
+    const cloneTask = pendingCloneAfterLogin
 
     setIsAuthenticated(true)
-    setShowAuthView(false)
 
-    if (shouldCloneShared) {
-      void cloneSharedProject(sharedToken, sharedProject, cards, wires)
+    if (cloneTask) {
+      void cloneSharedProject(cloneTask.token, cloneTask.project, cloneTask.cards, cloneTask.wires)
       return
     }
 
     if (hadGuestWork) {
+      navigateTo("/projets", true)
       setDialog({
         kind: "confirm",
         title: "Importer votre canevas invité ?",
@@ -1421,11 +1421,8 @@ function App() {
           )
         },
       })
-    } else if (activeProjectId === GUEST_PROJECT_ID) {
-      setActiveProjectId(null)
-      setModeMenu("menu")
-      setCards([])
-      setWires([])
+    } else {
+      navigateTo("/projets", true)
     }
   }
 
@@ -1508,11 +1505,30 @@ function App() {
     }
   }
 
-  if (showAuthView && !isAuthenticated) {
+  if (showAuthView) {
     return (
       <AuthPage
+        initialMode={route.kind === "auth" ? route.mode : "login"}
+        onModeChange={(nextMode) =>
+          navigateTo(nextMode === "login" ? "/connexion" : "/inscription", true)
+        }
         onLoginSuccess={handleLoginSuccess}
-        onCancel={() => setShowAuthView(false)}
+        onCancel={() => navigateTo("/")}
+      />
+    )
+  }
+
+  if (route.kind === "project" && !isAuthenticated) {
+    return (
+      <AuthPage
+        initialMode="login"
+        onModeChange={(nextMode) =>
+          navigateTo(nextMode === "login" ? "/connexion" : "/inscription", true)
+        }
+        onLoginSuccess={() => {
+          setIsAuthenticated(true)
+        }}
+        onCancel={() => navigateTo("/")}
       />
     )
   }
@@ -1522,25 +1538,37 @@ function App() {
   }
 
   if (modeMenu === "menu" || activeProjectId === null) {
+    if (isLoadingProject) {
+      return <ProjectPreloader />
+    }
     const displayedProjects = isGuest ? (cards.length > 0 ? [guestProject] : []) : projects
     return (
-      <DashboardLayout
-        isGuest={isGuest}
-        user={user}
-        projets={displayedProjects}
-        error={projectError}
-        onOuvrirProjet={openProject}
-        onCreerProjet={createProject}
-        onRenommerProjet={renameProject}
-        onTogglePublic={toggleProjectPublic}
-        onCopyPublicProject={copyPublicProject}
-        onSupprimerProjet={deleteProject}
-        onUpdateProfile={updateProfile}
-        onChangePassword={changePassword}
-        onDeleteAccount={deleteAccount}
-        onOpenAuth={() => setShowAuthView(true)}
-        onLogout={handleLogout}
-      />
+      <>
+        <DashboardLayout
+          activeTab={activeTab}
+          onChangeTab={(tab) => navigateTo(TAB_PATHS[tab])}
+          isGuest={isGuest}
+          user={user}
+          projets={displayedProjects}
+          error={projectError}
+          onOuvrirProjet={openProject}
+          onCreerProjet={createProject}
+          onRenommerProjet={renameProject}
+          onTogglePublic={toggleProjectPublic}
+          onCopyPublicProject={copyPublicProject}
+          onSupprimerProjet={deleteProject}
+          onUpdateProfile={updateProfile}
+          onChangePassword={changePassword}
+          onDeleteAccount={deleteAccount}
+          onOpenAuth={() => navigateTo("/connexion")}
+          onLogout={handleLogout}
+        />
+        <ToastStack
+          toasts={toasts}
+          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        />
+        {dialog && <DialogModal dialog={dialog} onClose={() => setDialog(null)} />}
+      </>
     )
   }
 
@@ -1599,7 +1627,7 @@ function App() {
             <span>Mode invité (non sauvegardé)</span>
             <button
               type="button"
-              onClick={() => setShowAuthView(true)}
+              onClick={() => navigateTo("/connexion")}
               className="rounded-full bg-indigo-600 px-3 py-1 text-white font-semibold hover:bg-indigo-700 transition-colors"
             >
               Se connecter pour sauvegarder
@@ -1736,17 +1764,13 @@ function App() {
         onImportJson={(file) => void importBoardJson(file)}
         onRetourMenu={() => {
           if (isSharedView || isCollabView) {
-            window.history.replaceState({}, document.title, window.location.pathname)
-            setSharedToken(null)
             setSharedProject(null)
-            setCollabToken(null)
             setCollabProject(null)
-            setActiveProjectId(null)
             setCards([])
             setWires([])
           }
-          setModeMenu("menu")
           setStylePanelOpen(false)
+          navigateTo(isGuest ? "/" : "/projets")
           if (!isGuest) {
             void loadProjects()
           }
