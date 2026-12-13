@@ -1,7 +1,7 @@
 import { Plus, Play, LayoutTemplate } from 'lucide-react';
 import type { Projet } from './types';
 import { PROJECT_TEMPLATES, type TemplateId } from './templates';
-import { useI18n } from './i18n';
+import { useI18n } from './i18nContext';
 
 interface PageAccueilProps {
   projets: Projet[];
@@ -37,22 +37,27 @@ export default function PageAccueil({
           <h3 className="text-lg font-semibold text-gray-800">{t('home.templates')}</h3>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {PROJECT_TEMPLATES.map((tpl) => (
-            <button
-              key={tpl.id}
-              type="button"
-              onClick={() => void onCreerProjet(tpl.defaultTitle, tpl.id)}
-              className="group text-left bg-white rounded-xl border border-gray-200 overflow-hidden hover:shadow-lg transition-all flex flex-col"
-            >
-              <div
-                className={`h-24 bg-gradient-to-br ${tpl.accentClass} p-4 flex items-end justify-between text-white`}
+          {PROJECT_TEMPLATES.map((tpl) => {
+            const name = locale === 'en' ? tpl.nameEn : tpl.name;
+            const desc = locale === 'en' ? tpl.descriptionEn : tpl.description;
+            const defaultTitle = locale === 'en' ? tpl.defaultTitleEn : tpl.defaultTitle;
+            return (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => void onCreerProjet(defaultTitle, tpl.id)}
+                className="group text-left bg-white rounded-xl border border-gray-200 overflow-hidden hover:shadow-lg transition-all flex flex-col"
               >
-                <span className="font-bold text-base">{tpl.name}</span>
-                <Plus className="w-4 h-4 opacity-80 group-hover:scale-125 transition-transform" />
-              </div>
-              <div className="p-4 text-xs text-gray-600 flex-1">{tpl.description}</div>
-            </button>
-          ))}
+                <div
+                  className={`h-24 bg-gradient-to-br ${tpl.accentClass} p-4 flex items-end justify-between text-white`}
+                >
+                  <span className="font-bold text-base">{name}</span>
+                  <Plus className="w-4 h-4 opacity-80 group-hover:scale-125 transition-transform" />
+                </div>
+                <div className="p-4 text-xs text-gray-600 flex-1">{desc}</div>
+              </button>
+            );
+          })}
         </div>
       </section>
 

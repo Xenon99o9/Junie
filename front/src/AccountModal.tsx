@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { X, Trash2, KeyRound, User } from 'lucide-react';
 import type { UserProfile } from './types';
+import { useI18n } from './i18nContext';
 
 interface AccountModalProps {
   user: UserProfile;
@@ -20,6 +21,8 @@ export default function AccountModal({
   onChangePassword,
   onDeleteAccount,
 }: AccountModalProps) {
+  const { locale, t } = useI18n();
+  const isEn = locale === 'en';
   const [username, setUsername] = useState(user.username);
   const [email, setEmail] = useState(user.email);
   const [profileStatus, setProfileStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -37,7 +40,7 @@ export default function AccountModal({
     setProfileStatus(null);
     try {
       await onUpdateProfile({ username: username.trim(), email: email.trim() });
-      setProfileStatus({ type: 'ok', text: 'Profil mis à jour.' });
+      setProfileStatus({ type: 'ok', text: isEn ? 'Profile updated.' : 'Profil mis à jour.' });
     } catch (error) {
       setProfileStatus({
         type: 'err',
@@ -50,7 +53,12 @@ export default function AccountModal({
     e.preventDefault();
     setPasswordStatus(null);
     if (newPassword !== confirmPassword) {
-      setPasswordStatus({ type: 'err', text: 'Les nouveaux mots de passe ne correspondent pas.' });
+      setPasswordStatus({
+        type: 'err',
+        text: isEn
+          ? 'New passwords do not match.'
+          : 'Les nouveaux mots de passe ne correspondent pas.',
+      });
       return;
     }
     try {
@@ -58,7 +66,10 @@ export default function AccountModal({
       setOldPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      setPasswordStatus({ type: 'ok', text: 'Mot de passe modifié avec succès.' });
+      setPasswordStatus({
+        type: 'ok',
+        text: isEn ? 'Password updated successfully.' : 'Mot de passe modifié avec succès.',
+      });
     } catch (error) {
       setPasswordStatus({
         type: 'err',
@@ -89,11 +100,13 @@ export default function AccountModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-gray-200 pb-4">
-          <h2 className="text-xl font-bold text-gray-900">Gestion du compte</h2>
+          <h2 className="text-xl font-bold text-gray-900">
+            {isEn ? 'Account settings' : 'Gestion du compte'}
+          </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fermer"
+            aria-label={t('common.close')}
             className="text-gray-400 hover:text-gray-700 p-1 rounded-lg"
           >
             <X className="w-5 h-5" />
@@ -103,7 +116,7 @@ export default function AccountModal({
         <form onSubmit={handleProfileSubmit} className="space-y-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-gray-800">
             <User className="w-4 h-4 text-indigo-600" />
-            Informations du profil
+            {isEn ? 'Profile information' : 'Informations du profil'}
           </div>
           {profileStatus && (
             <div
@@ -117,7 +130,9 @@ export default function AccountModal({
             </div>
           )}
           <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Nom d'utilisateur</label>
+            <label className="block text-xs font-medium text-gray-600 mb-1">
+              {t('auth.username')}
+            </label>
             <input
               type="text"
               required
@@ -127,7 +142,9 @@ export default function AccountModal({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Adresse email</label>
+            <label className="block text-xs font-medium text-gray-600 mb-1">
+              {t('auth.email')}
+            </label>
             <input
               type="email"
               required
@@ -140,14 +157,14 @@ export default function AccountModal({
             type="submit"
             className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors"
           >
-            Enregistrer le profil
+            {isEn ? 'Save profile' : 'Enregistrer le profil'}
           </button>
         </form>
 
         <form onSubmit={handlePasswordSubmit} className="space-y-3 border-t border-gray-200 pt-5">
           <div className="flex items-center gap-2 text-sm font-semibold text-gray-800">
             <KeyRound className="w-4 h-4 text-indigo-600" />
-            Changer le mot de passe
+            {isEn ? 'Change password' : 'Changer le mot de passe'}
           </div>
           {passwordStatus && (
             <div
@@ -161,7 +178,9 @@ export default function AccountModal({
             </div>
           )}
           <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Mot de passe actuel</label>
+            <label className="block text-xs font-medium text-gray-600 mb-1">
+              {isEn ? 'Current password' : 'Mot de passe actuel'}
+            </label>
             <input
               type="password"
               required
@@ -171,7 +190,9 @@ export default function AccountModal({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Nouveau mot de passe</label>
+            <label className="block text-xs font-medium text-gray-600 mb-1">
+              {isEn ? 'New password' : 'Nouveau mot de passe'}
+            </label>
             <input
               type="password"
               required
@@ -181,7 +202,9 @@ export default function AccountModal({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">Confirmer le nouveau mot de passe</label>
+            <label className="block text-xs font-medium text-gray-600 mb-1">
+              {isEn ? 'Confirm new password' : 'Confirmer le nouveau mot de passe'}
+            </label>
             <input
               type="password"
               required
@@ -194,19 +217,23 @@ export default function AccountModal({
             type="submit"
             className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors"
           >
-            Mettre à jour le mot de passe
+            {isEn ? 'Update password' : 'Mettre à jour le mot de passe'}
           </button>
         </form>
 
         <div className="border-t border-gray-200 pt-5 space-y-3">
-          <div className="text-sm font-semibold text-red-600">Zone de danger</div>
+          <div className="text-sm font-semibold text-red-600">
+            {isEn ? 'Danger zone' : 'Zone de danger'}
+          </div>
           {deleteError && (
             <div className="p-2.5 text-xs rounded-lg bg-red-50 text-red-700">{deleteError}</div>
           )}
           {confirmingDelete ? (
             <div className="rounded-lg bg-red-50 border border-red-200 p-3 space-y-2.5">
               <p className="text-xs text-red-800">
-                Confirmer la suppression définitive de votre compte et de tous vos projets ?
+                {isEn
+                  ? 'Confirm permanent deletion of your account and all your projects?'
+                  : 'Confirmer la suppression définitive de votre compte et de tous vos projets ?'}
               </p>
               <div className="flex gap-2">
                 <button
@@ -214,14 +241,14 @@ export default function AccountModal({
                   onClick={() => void handleDelete()}
                   className="px-3 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700"
                 >
-                  Oui, supprimer
+                  {isEn ? 'Yes, delete' : 'Oui, supprimer'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmingDelete(false)}
                   className="px-3 py-1.5 bg-white border border-gray-300 text-gray-700 text-xs font-medium rounded-lg hover:bg-gray-50"
                 >
-                  Annuler
+                  {t('common.cancel')}
                 </button>
               </div>
             </div>
@@ -232,7 +259,7 @@ export default function AccountModal({
               className="flex items-center gap-2 px-4 py-2 border border-red-300 text-red-600 text-sm font-medium rounded-lg hover:bg-red-50 transition-colors"
             >
               <Trash2 className="w-4 h-4" />
-              Supprimer mon compte
+              {isEn ? 'Delete my account' : 'Supprimer mon compte'}
             </button>
           )}
         </div>

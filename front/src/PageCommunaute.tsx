@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Search, UserPlus, Check, X, Users, Copy, FolderOpen, Trash2 } from 'lucide-react';
 import type { FriendsPayload, Projet, SoftUser, UserProfile } from './types';
 import { apiFetchDeletePath, apiFetchGet, apiFetchPost } from './fetch';
+import { useI18n } from './i18nContext';
 
 interface PageCommunauteProps {
   isGuest: boolean;
@@ -16,6 +17,8 @@ export default function PageCommunaute({
   onOpenAuth,
   onCopyPublicProject,
 }: PageCommunauteProps) {
+  const { locale, t } = useI18n();
+  const isEn = locale === 'en';
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SoftUser[]>([]);
   const [friendsData, setFriendsData] = useState<FriendsPayload>({
@@ -95,7 +98,7 @@ export default function PageCommunaute({
     setErrorMessage(null);
     try {
       await apiFetchPost('friends/request/', { to_user: toUserId });
-      setStatusMessage("Demande d'ami envoyée.");
+      setStatusMessage(isEn ? 'Friend request sent.' : "Demande d'ami envoyée.");
       await loadFriends();
     } catch (error) {
       setErrorMessage(
@@ -109,7 +112,7 @@ export default function PageCommunaute({
     setErrorMessage(null);
     try {
       await apiFetchPost(`friends/${friendshipId}/accept/`, {});
-      setStatusMessage("Demande d'ami acceptée.");
+      setStatusMessage(isEn ? 'Friend request accepted.' : "Demande d'ami acceptée.");
       await loadFriends();
     } catch (error) {
       setErrorMessage(
@@ -153,16 +156,14 @@ export default function PageCommunaute({
       <div className="p-8">
         <div className="bg-white rounded-2xl border border-gray-200 p-10 text-center max-w-lg mx-auto space-y-4">
           <Users className="w-10 h-10 text-indigo-600 mx-auto" />
-          <h2 className="text-xl font-bold text-gray-900">Communauté & Amis</h2>
-          <p className="text-sm text-gray-600">
-            Connectez-vous pour rechercher des utilisateurs, gérer votre liste d'amis et copier leurs projets publics.
-          </p>
+          <h2 className="text-xl font-bold text-gray-900">{t('nav.community')}</h2>
+          <p className="text-sm text-gray-600">{t('community.guestBody')}</p>
           <button
             type="button"
             onClick={onOpenAuth}
             className="px-5 py-2.5 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700"
           >
-            Se connecter / Créer un compte
+            {t('nav.loginOrSignup')}
           </button>
         </div>
       </div>
@@ -172,9 +173,11 @@ export default function PageCommunaute({
   return (
     <div className="p-8 space-y-8">
       <div>
-        <h2 className="text-3xl font-bold text-gray-900 mb-2">Communauté & Amis</h2>
+        <h2 className="text-3xl font-bold text-gray-900 mb-2">{t('nav.community')}</h2>
         <p className="text-sm text-gray-500">
-          Recherchez des créateurs, gérez vos amis et explorez leurs projets publics.
+          {isEn
+            ? 'Find creators, manage your friends, and explore their public projects.'
+            : 'Recherchez des créateurs, gérez vos amis et explorez leurs projets publics.'}
         </p>
       </div>
 
@@ -192,7 +195,9 @@ export default function PageCommunaute({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Recherche d'utilisateurs */}
         <section className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
-          <h3 className="font-semibold text-gray-900">Rechercher un utilisateur</h3>
+          <h3 className="font-semibold text-gray-900">
+            {isEn ? 'Search users' : 'Rechercher un utilisateur'}
+          </h3>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -206,7 +211,7 @@ export default function PageCommunaute({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Pseudo..."
+                placeholder={isEn ? 'Username...' : 'Pseudo...'}
                 className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
@@ -214,13 +219,15 @@ export default function PageCommunaute({
               type="submit"
               className="px-3 py-2 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700"
             >
-              Chercher
+              {isEn ? 'Search' : 'Chercher'}
             </button>
           </form>
 
           <div className="space-y-2 max-h-72 overflow-y-auto">
             {results.length === 0 ? (
-              <p className="text-xs text-gray-400">Aucun utilisateur trouvé.</p>
+              <p className="text-xs text-gray-400">
+                {isEn ? 'No users found.' : 'Aucun utilisateur trouvé.'}
+              </p>
             ) : (
               results.map((u) => {
                 const rel = getRelationshipStatus(u.id);
@@ -256,10 +263,14 @@ export default function PageCommunaute({
                         </button>
                       )}
                       {rel === 'outgoing' && (
-                        <span className="text-xs text-amber-600 font-medium">Envoyée</span>
+                        <span className="text-xs text-amber-600 font-medium">
+                          {isEn ? 'Sent' : 'Envoyée'}
+                        </span>
                       )}
                       {rel === 'friend' && (
-                        <span className="text-xs text-emerald-600 font-medium">Ami</span>
+                        <span className="text-xs text-emerald-600 font-medium">
+                          {isEn ? 'Friend' : 'Ami'}
+                        </span>
                       )}
                     </div>
                   </div>
@@ -273,10 +284,12 @@ export default function PageCommunaute({
         <section className="bg-white rounded-xl border border-gray-200 p-5 space-y-5">
           <div>
             <h3 className="font-semibold text-gray-900 mb-3">
-              Mes amis ({friendsData.friends.length})
+              {isEn ? 'My friends' : 'Mes amis'} ({friendsData.friends.length})
             </h3>
             {friendsData.friends.length === 0 ? (
-              <p className="text-xs text-gray-400">Aucun ami pour le moment.</p>
+              <p className="text-xs text-gray-400">
+                {isEn ? 'No friends yet.' : 'Aucun ami pour le moment.'}
+              </p>
             ) : (
               <div className="space-y-2">
                 {friendsData.friends.map((item) => {
@@ -322,7 +335,7 @@ export default function PageCommunaute({
           {friendsData.incoming.length > 0 && (
             <div className="border-t border-gray-100 pt-4">
               <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">
-                Demandes reçues ({friendsData.incoming.length})
+                {isEn ? 'Incoming requests' : 'Demandes reçues'} ({friendsData.incoming.length})
               </h4>
               <div className="space-y-2">
                 {friendsData.incoming.map((item) => (
@@ -360,7 +373,7 @@ export default function PageCommunaute({
           {friendsData.outgoing.length > 0 && (
             <div className="border-t border-gray-100 pt-4">
               <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">
-                Demandes envoyées ({friendsData.outgoing.length})
+                {isEn ? 'Sent requests' : 'Demandes envoyées'} ({friendsData.outgoing.length})
               </h4>
               <div className="space-y-2">
                 {friendsData.outgoing.map((item) => (
@@ -375,7 +388,7 @@ export default function PageCommunaute({
                       onClick={() => void removeFriendship(item.id)}
                       className="text-xs text-gray-500 hover:text-red-600"
                     >
-                      Annuler
+                      {t('common.cancel')}
                     </button>
                   </div>
                 ))}
@@ -388,16 +401,24 @@ export default function PageCommunaute({
         <section className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
           <h3 className="font-semibold text-gray-900">
             {selectedUser
-              ? `Projets publics de ${selectedUser.username}`
-              : 'Projets publics'}
+              ? isEn
+                ? `${selectedUser.username}'s public projects`
+                : `Projets publics de ${selectedUser.username}`
+              : isEn
+                ? 'Public projects'
+                : 'Projets publics'}
           </h3>
           {!selectedUser ? (
             <p className="text-xs text-gray-400">
-              Cliquez sur un utilisateur ou un ami pour voir ses projets publics.
+              {isEn
+                ? 'Click a user or friend to browse their public projects.'
+                : 'Cliquez sur un utilisateur ou un ami pour voir ses projets publics.'}
             </p>
           ) : publicProjects.length === 0 ? (
             <p className="text-xs text-gray-400">
-              {selectedUser.username} n'a aucun projet public pour le moment.
+              {isEn
+                ? `${selectedUser.username} has no public projects yet.`
+                : `${selectedUser.username} n'a aucun projet public pour le moment.`}
             </p>
           ) : (
             <div className="space-y-2.5">
@@ -410,7 +431,9 @@ export default function PageCommunaute({
                     <p className="text-sm font-medium text-gray-900 truncate">{projet.title}</p>
                     {projet.updated_at && (
                       <p className="text-xs text-gray-400">
-                        {new Date(projet.updated_at).toLocaleDateString('fr-FR')}
+                        {new Date(projet.updated_at).toLocaleDateString(
+                          isEn ? 'en-US' : 'fr-FR',
+                        )}
                       </p>
                     )}
                   </div>
@@ -420,7 +443,7 @@ export default function PageCommunaute({
                     className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 shrink-0"
                   >
                     <Copy className="w-3.5 h-3.5" />
-                    Copier
+                    {isEn ? 'Copy' : 'Copier'}
                   </button>
                 </div>
               ))}

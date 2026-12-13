@@ -7,8 +7,9 @@ import PageAPropos from './PageAPropos';
 import AccountModal from './AccountModal';
 import type { Projet, UserProfile } from './types';
 import type { TemplateId } from './templates';
-import { TAB_PATHS, type DashboardTab } from './router';
-import { LanguageToggle, useI18n } from './i18n';
+import { getTabPath, type DashboardTab } from './router';
+import { LanguageToggle } from './i18n';
+import { useI18n } from './i18nContext';
 
 interface DashboardLayoutProps {
   activeTab: DashboardTab;
@@ -66,7 +67,7 @@ export default function DashboardLayout({
   onOpenAuth,
   onLogout,
 }: DashboardLayoutProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [accountOpen, setAccountOpen] = useState(false);
 
   return (
@@ -80,7 +81,7 @@ export default function DashboardLayout({
           {NAV_ITEMS.map(({ id, labelKey, icon: Icon }) => (
             <a
               key={id}
-              href={TAB_PATHS[id]}
+              href={getTabPath(id, locale)}
               onClick={(e) => {
                 e.preventDefault();
                 onChangeTab(id);

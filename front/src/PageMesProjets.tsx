@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Plus, Edit2, Play, Trash2, Check, X, Share2, Globe, Lock } from 'lucide-react';
 import type { Projet } from './types';
-import { useI18n } from './i18n';
+import { useI18n } from './i18nContext';
 
 interface PageMesProjetsProps {
   projets: Projet[];
@@ -37,7 +37,9 @@ export default function PageMesProjets({
 
   const handleShare = async (projet: Projet) => {
     if (!projet.share_token) return;
-    const shareUrl = `${window.location.origin}/partage/${projet.share_token}`;
+    const sharePath =
+      locale === 'en' ? `/en/share/${projet.share_token}` : `/fr/partage/${projet.share_token}`;
+    const shareUrl = `${window.location.origin}${sharePath}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
       setCopiedId(projet.id);

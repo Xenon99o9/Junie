@@ -16,7 +16,8 @@ import {
 } from "lucide-react"
 import type { CardType, Mode } from "./types"
 import { PROJECT_THEMES } from "./stickers"
-import { LanguageToggle, useI18n } from "./i18n"
+import { LanguageToggle } from "./i18n"
+import { useI18n } from "./i18nContext"
 
 type Props = {
   addCard: (cardType?: CardType) => void
@@ -77,26 +78,27 @@ const ToolBar = ({
   shareToken,
   collabToken,
 }: Props) => {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [shareCopied, setShareCopied] = useState(false)
   const [collabCopied, setCollabCopied] = useState(false)
   const importInputRef = useRef<HTMLInputElement | null>(null)
 
   const handleCopyShare = async () => {
     if (!shareToken) return
-    const url = `${window.location.origin}/partage/${shareToken}`
+    const sharePath = locale === "en" ? `/en/share/${shareToken}` : `/fr/partage/${shareToken}`
+    const url = `${window.location.origin}${sharePath}`
     try {
       await navigator.clipboard.writeText(url)
       setShareCopied(true)
       window.setTimeout(() => setShareCopied(false), 2000)
     } catch {
-      window.prompt("Lien de partage :", url)
+      window.prompt("Share link:", url)
     }
   }
 
   const handleCopyCollab = async () => {
     if (!collabToken) return
-    const url = `${window.location.origin}/collab/${collabToken}`
+    const url = `${window.location.origin}/${locale}/collab/${collabToken}`
     try {
       await navigator.clipboard.writeText(url)
       setCollabCopied(true)

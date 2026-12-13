@@ -18,9 +18,12 @@ export type TemplateWireSpec = {
 export type ProjectTemplate = {
   id: TemplateId
   name: string
+  nameEn: string
   description: string
+  descriptionEn: string
   accentClass: string
   defaultTitle: string
+  defaultTitleEn: string
   theme: string
   background_pattern: BackgroundPattern
   wire_style: WireStyle
@@ -32,9 +35,12 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   {
     id: "blank",
     name: "Canevas vierge",
+    nameEn: "Blank canvas",
     description: "Partez d'une feuille blanche infinie.",
+    descriptionEn: "Start from a clean infinite whiteboard.",
     accentClass: "from-slate-500 to-slate-700",
     defaultTitle: "Nouveau projet",
+    defaultTitleEn: "New project",
     theme: "junie",
     background_pattern: "dots",
     wire_style: "curved",
@@ -44,9 +50,12 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   {
     id: "mindmap",
     name: "Mindmap",
+    nameEn: "Mindmap",
     description: "Idée centrale entourée de branches thématiques reliées.",
+    descriptionEn: "Central idea surrounded by connected topic branches.",
     accentClass: "from-indigo-500 to-purple-600",
     defaultTitle: "Mindmap",
+    defaultTitleEn: "Mindmap",
     theme: "junie",
     background_pattern: "dots",
     wire_style: "curved",
@@ -153,9 +162,12 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   {
     id: "kanban",
     name: "Kanban",
+    nameEn: "Kanban",
     description: "Colonnes À faire, En cours et Terminé prêtes à organiser.",
+    descriptionEn: "Ready-to-use To Do, In Progress, and Done columns.",
     accentClass: "from-emerald-500 to-teal-600",
     defaultTitle: "Tableau Kanban",
+    defaultTitleEn: "Kanban Board",
     theme: "junie",
     background_pattern: "grid",
     wire_style: "straight",
@@ -268,9 +280,12 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   {
     id: "flowchart",
     name: "Flowchart",
+    nameEn: "Flowchart",
     description: "Diagramme de flux avec étapes, décision Oui/Non et flèches étiquetées.",
+    descriptionEn: "Process flow diagram with steps, Yes/No decision, and labeled arrows.",
     accentClass: "from-sky-500 to-blue-600",
     defaultTitle: "Flowchart",
+    defaultTitleEn: "Flowchart",
     theme: "junie",
     background_pattern: "grid",
     wire_style: "curved",

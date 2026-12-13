@@ -1,5 +1,6 @@
 import { ZoomIn, ZoomOut, Maximize2 } from "lucide-react"
 import type { Card } from "./types"
+import { useI18n } from "./i18nContext"
 
 interface MinimapProps {
   cards: Card[]
@@ -28,6 +29,7 @@ export default function Minimap({
   onZoomReset,
   onFitToView,
 }: MinimapProps) {
+  const { t } = useI18n()
   const viewHalfW = window.innerWidth / (2 * zoom)
   const viewHalfH = window.innerHeight / (2 * zoom)
   const viewCenterX = -camera.x / zoom
@@ -82,7 +84,7 @@ export default function Minimap({
     >
       <div
         onClick={handleClick}
-        title="Cliquer pour naviguer sur le canevas"
+        title={t("minimap.click")}
         style={{ width: `${MAP_W}px`, height: `${MAP_H}px` }}
         className="relative rounded-xl bg-base-100/90 backdrop-blur border border-base-300 shadow-lg overflow-hidden cursor-crosshair"
       >
@@ -153,7 +155,7 @@ export default function Minimap({
         <button
           type="button"
           onClick={onFitToView}
-          title="Centrer sur toutes les cartes (Fit to view)"
+          title={t("minimap.fit")}
           className="btn btn-ghost btn-xs btn-square"
         >
           <Maximize2 className="w-3.5 h-3.5" />
