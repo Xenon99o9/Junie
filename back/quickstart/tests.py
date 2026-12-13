@@ -453,8 +453,8 @@ class CustomizationTests(APITestCase):
         self.assertEqual(res_wire.data["label"], "Étape suivante")
         self.assertEqual(res_wire.data["arrow_mode"], "both")
 
-    def test_default_theme_is_nord_and_rich_card_styles_persist(self):
-        self.assertEqual(self.project.theme, "nord")
+    def test_default_theme_is_junie_and_rich_card_styles_persist(self):
+        self.assertEqual(self.project.theme, "junie")
         res = self.client.post(
             "/api/cards/",
             {
