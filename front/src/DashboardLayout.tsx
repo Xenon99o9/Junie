@@ -5,7 +5,12 @@ import PageMesProjets from './PageMesProjets';
 import type { Projet } from './types';
 
 interface DashboardLayoutProps {
-  onOuvrirCanevas: () => void;
+  projets: Projet[];
+  error: string | null;
+  onOuvrirProjet: (projectId: number) => void;
+  onCreerProjet: (title?: string) => Promise<void>;
+  onRenommerProjet: (projectId: number, title: string) => Promise<void>;
+  onSupprimerProjet: (projectId: number) => Promise<void>;
   onLogout: () => void;
 }
 
@@ -16,16 +21,22 @@ const NAV_ITEMS: { id: ActivePage; label: string; icon: typeof Home }[] = [
   { id: 'projets', label: 'Mes projets', icon: Folder },
 ];
 
-export default function DashboardLayout({ onOuvrirCanevas, onLogout }: DashboardLayoutProps) {
+export default function DashboardLayout({
+  projets,
+  error,
+  onOuvrirProjet,
+  onCreerProjet,
+  onRenommerProjet,
+  onSupprimerProjet,
+  onLogout,
+}: DashboardLayoutProps) {
   const [pageActive, setPageActive] = useState<ActivePage>('accueil');
-  const [projets] = useState<Projet[]>([]);
 
   return (
     <div className="flex h-screen bg-gray-50 text-gray-800">
-      {/* BARRE DE MENU (Sidebar) */}
       <aside className="w-64 bg-white border-r border-gray-200 flex flex-col">
         <div className="p-6">
-          <h1 className="text-2xl font-bold text-indigo-600">MonCanevas</h1>
+          <h1 className="text-2xl font-bold text-indigo-600">Junie</h1>
         </div>
 
         <nav className="flex-1 px-4 space-y-2">
@@ -54,19 +65,34 @@ export default function DashboardLayout({ onOuvrirCanevas, onLogout }: Dashboard
         </div>
       </aside>
 
-      {/* ZONE DE CONTENU DYNAMIQUE */}
       <main className="flex-1 flex flex-col overflow-hidden">
-        <header className="h-16 flex items-center px-8 bg-white border-b border-gray-200 shrink-0">
+        <header className="h-16 flex items-center justify-between px-8 bg-white border-b border-gray-200 shrink-0">
           <span className="font-medium text-gray-600">
             {pageActive === 'accueil' ? 'Tableau de bord' : 'Gestion des projets'}
           </span>
         </header>
 
+        {error && (
+          <div role="alert" className="mx-8 mt-4 rounded-lg bg-red-100 px-4 py-2 text-sm text-red-800">
+            {error}
+          </div>
+        )}
+
         <div className="flex-1 overflow-y-auto">
           {pageActive === 'accueil' ? (
-            <PageAccueil onOuvrirCanevas={onOuvrirCanevas} />
+            <PageAccueil
+              projets={projets}
+              onCreerProjet={onCreerProjet}
+              onOuvrirProjet={onOuvrirProjet}
+            />
           ) : (
-            <PageMesProjets projets={projets} onOuvrirCanevas={onOuvrirCanevas} />
+            <PageMesProjets
+              projets={projets}
+              onOuvrirProjet={onOuvrirProjet}
+              onCreerProjet={onCreerProjet}
+              onRenommerProjet={onRenommerProjet}
+              onSupprimerProjet={onSupprimerProjet}
+            />
           )}
         </div>
       </main>

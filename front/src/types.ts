@@ -10,10 +10,12 @@ export type Card = {
 }
 
 export type Projet = {
-  id: string;
-  titre: string;
-  dateModification: string;
-  couleur: string;
+  id: number
+  owner?: number
+  title: string
+  description: string | null
+  public: boolean
+  updated_at?: string
 }
 
 export type Side = "n" | "s" | "e" | "w"
