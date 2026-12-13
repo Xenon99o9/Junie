@@ -4,6 +4,7 @@ import ToolBar from "./ToolBar"
 import StylePanel from "./StylePanel"
 import ProjectPreloader from "./ProjectPreloader"
 import DashboardLayout from "./DashboardLayout"
+import { useCollabSocket, type CollabEvent } from "./useCollabSocket"
 import type { Card, CardType, Wire, Mode, Side, Projet, UserProfile } from "./types"
 import {
   API_BASE_URL,
@@ -16,6 +17,7 @@ import {
   apiFetchPatchFormData,
   clearAuthTokens,
   hasStoredSession,
+  setActiveCollabToken,
   setAuthExpiredListener,
 } from "./fetch"
 import AuthPage from "./AuthPage"
@@ -46,6 +48,10 @@ function getShareTokenFromUrl(): string | null {
   return new URLSearchParams(window.location.search).get("share")
 }
 
+function getCollabTokenFromUrl(): string | null {
+  return new URLSearchParams(window.location.search).get("collab")
+}
+
 type UndoAction =
   | { target: "card"; id: number; previous: Partial<Card> }
   | { target: "project"; id: number; previous: Partial<Projet> }
@@ -74,9 +80,13 @@ function App() {
   const [guestProject, setGuestProject] = useState<Projet>(() => createDefaultGuestProject())
   const [sharedToken, setSharedToken] = useState<string | null>(() => getShareTokenFromUrl())
   const [sharedProject, setSharedProject] = useState<Projet | null>(null)
+  const [collabToken, setCollabToken] = useState<string | null>(() => getCollabTokenFromUrl())
+  const [collabProject, setCollabProject] = useState<Projet | null>(null)
   const [pendingCloneAfterLogin, setPendingCloneAfterLogin] = useState(false)
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null)
-  const [isLoadingProject, setIsLoadingProject] = useState(() => Boolean(getShareTokenFromUrl()))
+  const [isLoadingProject, setIsLoadingProject] = useState(
+    () => Boolean(getShareTokenFromUrl() || getCollabTokenFromUrl()),
+  )
   const [projectError, setProjectError] = useState<string | null>(null)
 
   const [cards, setCards] = useState<Card[]>([])
@@ -99,7 +109,8 @@ function App() {
 
   const isGuest = !isAuthenticated
   const isSharedView = Boolean(sharedToken && sharedProject)
-  const isLocalOnly = isGuest || activeProjectId === GUEST_PROJECT_ID || isSharedView
+  const isCollabView = Boolean(collabToken && collabProject)
+  const isLocalOnly = !isCollabView && (isGuest || activeProjectId === GUEST_PROJECT_ID || isSharedView)
 
   const pushUndo = useCallback((action: UndoAction) => {
     setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), action])
@@ -204,7 +215,106 @@ function App() {
   }, [sharedToken])
 
   useEffect(() => {
-    if (!isAuthenticated || activeProjectId === null || activeProjectId < 0 || isSharedView) {
+    setActiveCollabToken(collabToken)
+    return () => setActiveCollabToken(null)
+  }, [collabToken])
+
+  useEffect(() => {
+    if (!collabToken) return
+    let active = true
+
+    fetch(`${API_BASE_URL}collab/${collabToken}/`)
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error("Lien collaboratif invalide ou projet introuvable.")
+        }
+        return (await res.json()) as { project: Projet; cards: Card[]; wires: Wire[] }
+      })
+      .then((data) => {
+        if (!active) return
+        setCollabProject(data.project)
+        setCards(data.cards)
+        setWires(data.wires)
+        setActiveProjectId(data.project.id)
+        setModeMenu("canevas")
+        setProjectError(null)
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setProjectError(getErrorMessage(error, "Impossible de rejoindre la session collaborative"))
+          setCollabToken(null)
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setIsLoadingProject(false)
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [collabToken])
+
+  const handleCollabEvent = useCallback((event: CollabEvent) => {
+    switch (event.type) {
+      case "card_created":
+        setCards((prev) =>
+          prev.some((c) => c.id === event.payload.id) ? prev : [event.payload, ...prev],
+        )
+        break
+      case "card_updated":
+        setCards((prev) =>
+          prev.map((c) => (c.id === event.payload.id ? event.payload : c)),
+        )
+        break
+      case "card_deleted":
+        setCards((prev) => prev.filter((c) => c.id !== event.payload.id))
+        break
+      case "wire_created":
+        setWires((prev) =>
+          prev.some((w) => w.id === event.payload.id) ? prev : [...prev, event.payload],
+        )
+        break
+      case "wire_updated":
+        setWires((prev) =>
+          prev.map((w) => (w.id === event.payload.id ? event.payload : w)),
+        )
+        break
+      case "wire_deleted":
+        setWires((prev) => prev.filter((w) => w.id !== event.payload.id))
+        break
+      case "project_updated":
+        setCollabProject((prev) => (prev && prev.id === event.payload.id ? event.payload : prev))
+        setProjects((prev) =>
+          prev.map((p) => (p.id === event.payload.id ? event.payload : p)),
+        )
+        break
+    }
+  }, [])
+
+  const liveSocketToken =
+    modeMenu === "canevas"
+      ? collabToken ||
+        (!isLocalOnly
+          ? projects.find((p) => p.id === activeProjectId)?.collab_token ?? null
+          : null)
+      : null
+
+  const { participants: collabParticipants, connected: collabConnected } = useCollabSocket(
+    liveSocketToken,
+    user?.username || "Invité",
+    handleCollabEvent,
+  )
+
+  useEffect(() => {
+    if (
+      !isAuthenticated ||
+      activeProjectId === null ||
+      activeProjectId < 0 ||
+      isSharedView ||
+      isCollabView
+    ) {
       return
     }
     let active = true
@@ -234,7 +344,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [isAuthenticated, activeProjectId, isSharedView])
+  }, [isAuthenticated, activeProjectId, isSharedView, isCollabView])
 
   const openProject = useCallback(
     (projectId: number) => {
@@ -950,11 +1060,13 @@ function App() {
     )
   }
 
-  const activeProject = isSharedView
-    ? sharedProject
-    : activeProjectId === GUEST_PROJECT_ID
-      ? guestProject
-      : (projects.find((p) => p.id === activeProjectId) ?? null)
+  const activeProject = isCollabView
+    ? collabProject
+    : isSharedView
+      ? sharedProject
+      : activeProjectId === GUEST_PROJECT_ID
+        ? guestProject
+        : (projects.find((p) => p.id === activeProjectId) ?? null)
   const activeSelectedCard = cards.find((c) => c.id === selected) ?? null
   const activeSelectedWire = wires.find((w) => w.id === selectedWire) ?? null
 
@@ -969,7 +1081,23 @@ function App() {
       className="relative w-screen h-screen overflow-hidden"
     >
       {isLoadingProject && <ProjectPreloader projectTitle={activeProject?.title} />}
-      {isSharedView ? (
+      {isCollabView || collabParticipants.length > 1 ? (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-300 px-4 py-1.5 text-xs font-medium text-emerald-900 shadow-lg">
+          <span
+            className={`w-2 h-2 rounded-full ${collabConnected ? "bg-emerald-500" : "bg-amber-400"}`}
+          />
+          <span>
+            Session collaborative ({collabParticipants.length} connecté
+            {collabParticipants.length > 1 ? "s" : ""})
+          </span>
+          {collabParticipants.length > 0 && (
+            <span className="opacity-75">
+              : {collabParticipants.slice(0, 4).join(", ")}
+              {collabParticipants.length > 4 ? ` +${collabParticipants.length - 4}` : ""}
+            </span>
+          )}
+        </div>
+      ) : isSharedView ? (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-indigo-100 border border-indigo-300 px-4 py-1.5 text-xs font-medium text-indigo-900 shadow-lg">
           <span>Projet partagé — modifications locales non sauvegardées sur l'original</span>
           <button
@@ -1036,10 +1164,12 @@ function App() {
         setMode={setMode}
         setSelected={setSelected}
         onRetourMenu={() => {
-          if (isSharedView) {
+          if (isSharedView || isCollabView) {
             window.history.replaceState({}, document.title, window.location.pathname)
             setSharedToken(null)
             setSharedProject(null)
+            setCollabToken(null)
+            setCollabProject(null)
             setActiveProjectId(null)
             setCards([])
             setWires([])
@@ -1057,6 +1187,7 @@ function App() {
         undoCount={undoStack.length}
         onUndo={handleUndo}
         shareToken={!isLocalOnly ? activeProject?.share_token : undefined}
+        collabToken={!isLocalOnly ? activeProject?.collab_token : undefined}
       />
       {stylePanelOpen && activeProject && (
         <StylePanel

@@ -1,4 +1,5 @@
 export const API_BASE_URL = "http://localhost:8000/api/"
+export const WS_BASE_URL = "ws://localhost:8000/ws/"
 
 const ACCESS_TOKEN_KEY = "access_token"
 const REFRESH_TOKEN_KEY = "refresh_token"
@@ -6,6 +7,11 @@ const REFRESH_TOKEN_KEY = "refresh_token"
 type AuthExpiredListener = () => void
 let authExpiredListener: AuthExpiredListener | null = null
 let refreshInFlight: Promise<string | null> | null = null
+let activeCollabToken: string | null = null
+
+export function setActiveCollabToken(token: string | null) {
+  activeCollabToken = token
+}
 
 export function setAuthExpiredListener(listener: AuthExpiredListener | null) {
   authExpiredListener = listener
@@ -84,6 +90,9 @@ function buildHeaders(headers: HeadersInit | undefined, token: string | null): H
   const merged = new Headers(headers)
   if (token) {
     merged.set("Authorization", `Bearer ${token}`)
+  }
+  if (activeCollabToken) {
+    merged.set("X-Collab-Token", activeCollabToken)
   }
   return merged
 }

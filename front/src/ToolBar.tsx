@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { PanelLeftClose, PanelLeftOpen, Undo2, Share2, Check } from "lucide-react"
+import { PanelLeftClose, PanelLeftOpen, Undo2, Share2, Check, Users } from "lucide-react"
 import type { CardType, Mode } from "./types"
 import { PROJECT_THEMES } from "./stickers"
 
@@ -16,6 +16,7 @@ type Props = {
   undoCount: number
   onUndo: () => void
   shareToken?: string
+  collabToken?: string
 }
 
 const ToolBar = ({
@@ -31,9 +32,11 @@ const ToolBar = ({
   undoCount,
   onUndo,
   shareToken,
+  collabToken,
 }: Props) => {
   const [collapsed, setCollapsed] = useState(false)
   const [shareCopied, setShareCopied] = useState(false)
+  const [collabCopied, setCollabCopied] = useState(false)
 
   const handleCopyShare = async () => {
     if (!shareToken) return
@@ -44,6 +47,18 @@ const ToolBar = ({
       window.setTimeout(() => setShareCopied(false), 2000)
     } catch {
       window.prompt("Lien de partage :", url)
+    }
+  }
+
+  const handleCopyCollab = async () => {
+    if (!collabToken) return
+    const url = `${window.location.origin}/?collab=${collabToken}`
+    try {
+      await navigator.clipboard.writeText(url)
+      setCollabCopied(true)
+      window.setTimeout(() => setCollabCopied(false), 2000)
+    } catch {
+      window.prompt("Lien collaboratif :", url)
     }
   }
 
@@ -137,6 +152,17 @@ const ToolBar = ({
         >
           {shareCopied ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
           {shareCopied ? "Lien copié !" : "Partager le projet"}
+        </button>
+      )}
+
+      {collabToken && (
+        <button
+          type="button"
+          onClick={() => void handleCopyCollab()}
+          className="btn btn-sm btn-outline btn-accent rounded-lg gap-1.5"
+        >
+          {collabCopied ? <Check className="w-4 h-4" /> : <Users className="w-4 h-4" />}
+          {collabCopied ? "Lien collab copié !" : "Inviter à collaborer"}
         </button>
       )}
 
