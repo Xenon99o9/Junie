@@ -1,14 +1,17 @@
 import io
 import tempfile
 from unittest.mock import patch
+from asgiref.sync import async_to_sync
+from channels.testing import WebsocketCommunicator
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import override_settings
+from django.test import TransactionTestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from back.asgi import application as asgi_application
 from .hashers import CustomSHA256Hasher
 from .models import Card, Project, Wire
 
@@ -650,3 +653,75 @@ class CommunityAndFriendsTests(APITestCase):
 
         res_del = self.client.delete(f"/api/friends/{friendship_id}/")
         self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)
+
+
+class CollaborativeEditingTests(APITestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="owner", email="owner@example.com", password="StrongPassword!2026"
+        )
+        self.project = Project.objects.create(owner=self.owner, title="Collab Board")
+
+    def test_collab_join_and_edit_via_token_without_friendship(self):
+        res_join = self.client.get(f"/api/collab/{self.project.collab_token}/")
+        self.assertEqual(res_join.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_join.data["project"]["title"], "Collab Board")
+
+        # Collaborator creates and updates a card using X-Collab-Token header
+        headers = {"HTTP_X_COLLAB_TOKEN": str(self.project.collab_token)}
+        res_create = self.client.post(
+            "/api/cards/",
+            {
+                "project": self.project.id,
+                "text": "Added by collaborator",
+                "x": 10,
+                "y": 20,
+                "width": 120,
+                "height": 100,
+                "index": 10,
+            },
+            format="json",
+            **headers,
+        )
+        self.assertEqual(res_create.status_code, status.HTTP_201_CREATED)
+        card_id = res_create.data["id"]
+
+        res_patch = self.client.patch(
+            f"/api/cards/{card_id}/",
+            {"text": "Updated live"},
+            format="json",
+            **headers,
+        )
+        self.assertEqual(res_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_patch.data["text"], "Updated live")
+
+        # Invalid token rejected
+        res_bad = self.client.get(
+            f"/api/cards/?project={self.project.id}",
+            HTTP_X_COLLAB_TOKEN="00000000-0000-0000-0000-000000000000",
+        )
+        self.assertEqual(res_bad.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class CollaborativeWebsocketTests(TransactionTestCase):
+    def test_websocket_presence_and_realtime_sync(self):
+        owner = User.objects.create_user(
+            username="ws_owner", email="ws@example.com", password="StrongPassword!2026"
+        )
+        project = Project.objects.create(owner=owner, title="Live Board")
+
+        async def scenario():
+            communicator = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project.collab_token}/?name=Alice",
+            )
+            connected, _ = await communicator.connect()
+            self.assertTrue(connected)
+
+            presence_msg = await communicator.receive_json_from()
+            self.assertEqual(presence_msg["type"], "presence")
+            self.assertIn("Alice", presence_msg["payload"]["participants"])
+
+            await communicator.disconnect()
+
+        async_to_sync(scenario)()

@@ -47,9 +47,10 @@ class ProjectSerializer(serializers.ModelSerializer):
             'background_color',
             'wire_color',
             'share_token',
+            'collab_token',
             'updated_at',
         ]
-        read_only_fields = ['owner', 'share_token', 'updated_at']
+        read_only_fields = ['owner', 'share_token', 'collab_token', 'updated_at']
 
 
 MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024
@@ -83,8 +84,12 @@ class CardSerializer(serializers.ModelSerializer):
 
     def validate_project(self, project):
         request = self.context.get("request")
-        if request and request.user.is_authenticated and project.owner != request.user:
-            raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
+        if request:
+            collab_token = request.headers.get("X-Collab-Token")
+            if collab_token and str(project.collab_token) == collab_token.strip():
+                return project
+            if not request.user.is_authenticated or project.owner != request.user:
+                raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
         return project
 
     def validate_image(self, image):
@@ -117,8 +122,12 @@ class WireSerializer(serializers.ModelSerializer):
 
     def validate_project(self, project):
         request = self.context.get("request")
-        if request and request.user.is_authenticated and project.owner != request.user:
-            raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
+        if request:
+            collab_token = request.headers.get("X-Collab-Token")
+            if collab_token and str(project.collab_token) == collab_token.strip():
+                return project
+            if not request.user.is_authenticated or project.owner != request.user:
+                raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
         return project
 
 
