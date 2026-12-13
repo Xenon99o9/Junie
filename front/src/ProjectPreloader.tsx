@@ -1,8 +1,12 @@
+import { useI18n } from "./i18n"
+
 interface ProjectPreloaderProps {
   projectTitle?: string
 }
 
 export default function ProjectPreloader({ projectTitle }: ProjectPreloaderProps) {
+  const { t } = useI18n()
+
   return (
     <div
       role="status"
@@ -17,11 +21,11 @@ export default function ProjectPreloader({ projectTitle }: ProjectPreloaderProps
 
         <div className="space-y-1.5">
           <p className="text-lg font-bold text-base-content">
-            {projectTitle ? `Ouverture de "${projectTitle}"` : "Ouverture du projet"}
+            {projectTitle
+              ? `${t("preloader.openingNamed")} "${projectTitle}"`
+              : t("preloader.opening")}
           </p>
-          <p className="text-sm text-base-content/60">
-            Chargement des cartes, connexions et styles du canevas...
-          </p>
+          <p className="text-sm text-base-content/60">{t("preloader.subtitle")}</p>
         </div>
 
         <div className="flex gap-3 opacity-60">

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Plus, Edit2, Play, Trash2, Check, X, Share2, Globe, Lock } from 'lucide-react';
 import type { Projet } from './types';
+import { useI18n } from './i18n';
 
 interface PageMesProjetsProps {
   projets: Projet[];
@@ -28,6 +29,7 @@ export default function PageMesProjets({
   onTogglePublic,
   onSupprimerProjet,
 }: PageMesProjetsProps) {
+  const { t, locale } = useI18n();
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -64,19 +66,19 @@ export default function PageMesProjets({
   return (
     <div className="p-8">
       <div className="flex items-center justify-between mb-8">
-        <h2 className="text-3xl font-bold text-gray-900">Tous mes projets</h2>
+        <h2 className="text-3xl font-bold text-gray-900">{t('projects.title')}</h2>
         <button
           onClick={() => void onCreerProjet()}
           className="flex items-center bg-indigo-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-indigo-700 transition-colors shadow-sm"
         >
           <Plus className="w-5 h-5 mr-2" />
-          Nouveau
+          {t('projects.new')}
         </button>
       </div>
 
       {projets.length === 0 ? (
         <div className="bg-white rounded-xl border border-dashed border-gray-300 p-12 text-center text-gray-500">
-          Aucun projet pour le moment. Cliquez sur "Nouveau" pour démarrer.
+          {t('projects.empty')}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -135,7 +137,10 @@ export default function PageMesProjets({
                     )}
                     {projet.updated_at && (
                       <p className="text-xs text-gray-500 mt-1">
-                        Modifié le {new Date(projet.updated_at).toLocaleDateString('fr-FR')}
+                        {t('projects.modified')}{' '}
+                        {new Date(projet.updated_at).toLocaleDateString(
+                          locale === 'fr' ? 'fr-FR' : 'en-US',
+                        )}
                       </p>
                     )}
                   </div>

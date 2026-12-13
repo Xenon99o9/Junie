@@ -8,6 +8,7 @@ import AccountModal from './AccountModal';
 import type { Projet, UserProfile } from './types';
 import type { TemplateId } from './templates';
 import { TAB_PATHS, type DashboardTab } from './router';
+import { LanguageToggle, useI18n } from './i18n';
 
 interface DashboardLayoutProps {
   activeTab: DashboardTab;
@@ -29,11 +30,11 @@ interface DashboardLayoutProps {
   onLogout: () => void;
 }
 
-const NAV_ITEMS: { id: DashboardTab; label: string; icon: typeof Home }[] = [
-  { id: 'accueil', label: 'Accueil', icon: Home },
-  { id: 'projets', label: 'Mes projets', icon: Folder },
-  { id: 'communaute', label: 'Communauté & Amis', icon: Users },
-  { id: 'apropos', label: 'À propos', icon: Info },
+const NAV_ITEMS: { id: DashboardTab; labelKey: string; icon: typeof Home }[] = [
+  { id: 'accueil', labelKey: 'nav.home', icon: Home },
+  { id: 'projets', labelKey: 'nav.projects', icon: Folder },
+  { id: 'communaute', labelKey: 'nav.community', icon: Users },
+  { id: 'apropos', labelKey: 'nav.about', icon: Info },
 ];
 
 function getInitials(username: string): string {
@@ -65,6 +66,7 @@ export default function DashboardLayout({
   onOpenAuth,
   onLogout,
 }: DashboardLayoutProps) {
+  const { t } = useI18n();
   const [accountOpen, setAccountOpen] = useState(false);
 
   return (
@@ -75,7 +77,7 @@ export default function DashboardLayout({
         </div>
 
         <nav className="flex-1 px-4 space-y-2">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
+          {NAV_ITEMS.map(({ id, labelKey, icon: Icon }) => (
             <a
               key={id}
               href={TAB_PATHS[id]}
@@ -89,7 +91,7 @@ export default function DashboardLayout({
                   : 'hover:bg-gray-100 text-gray-700'
               }`}
             >
-              <Icon className="w-5 h-5 mr-3" /> {label}
+              <Icon className="w-5 h-5 mr-3" /> {t(labelKey)}
             </a>
           ))}
         </nav>
@@ -100,14 +102,14 @@ export default function DashboardLayout({
               onClick={onOpenAuth}
               className="flex items-center w-full px-3 py-2 text-sm font-medium text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
             >
-              <LogIn className="w-5 h-5 mr-3" /> Se connecter
+              <LogIn className="w-5 h-5 mr-3" /> {t('nav.login')}
             </button>
           ) : (
             <button
               onClick={onLogout}
               className="flex items-center w-full px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 rounded-lg transition-colors"
             >
-              <LogOut className="w-5 h-5 mr-3" /> Déconnexion
+              <LogOut className="w-5 h-5 mr-3" /> {t('nav.logout')}
             </button>
           )}
         </div>
@@ -117,52 +119,53 @@ export default function DashboardLayout({
         <header className="h-16 flex items-center justify-between px-8 bg-white border-b border-gray-200 shrink-0">
           <span className="font-medium text-gray-600">
             {pageActive === 'accueil'
-              ? 'Tableau de bord'
+              ? t('header.dashboard')
               : pageActive === 'projets'
-                ? 'Gestion des projets'
+                ? t('header.projects')
                 : pageActive === 'communaute'
-                  ? 'Communauté & Amis'
-                  : 'À propos de Junie'}
+                  ? t('header.community')
+                  : t('header.about')}
           </span>
 
-          {isGuest ? (
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="px-4 py-2 text-sm font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-sm"
-            >
-              Se connecter / Créer un compte
-            </button>
-          ) : (
-            user && (
+          <div className="flex items-center gap-3">
+            <LanguageToggle />
+            {isGuest ? (
               <button
                 type="button"
-                onClick={() => setAccountOpen(true)}
-                title="Gérer mon compte"
-                className="flex items-center gap-3 rounded-full pl-1.5 pr-3 py-1 hover:bg-gray-100 transition-colors"
+                onClick={onOpenAuth}
+                className="px-4 py-2 text-sm font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-sm"
               >
-                <span className="w-9 h-9 rounded-full bg-indigo-600 text-white font-semibold text-sm flex items-center justify-center shadow-sm">
-                  {getInitials(user.username)}
-                </span>
-                <span className="text-sm font-medium text-gray-700 hidden sm:inline">
-                  {user.username}
-                </span>
+                {t('nav.loginOrSignup')}
               </button>
-            )
-          )}
+            ) : (
+              user && (
+                <button
+                  type="button"
+                  onClick={() => setAccountOpen(true)}
+                  title="Account"
+                  className="flex items-center gap-3 rounded-full pl-1.5 pr-3 py-1 hover:bg-gray-100 transition-colors"
+                >
+                  <span className="w-9 h-9 rounded-full bg-indigo-600 text-white font-semibold text-sm flex items-center justify-center shadow-sm">
+                    {getInitials(user.username)}
+                  </span>
+                  <span className="text-sm font-medium text-gray-700 hidden sm:inline">
+                    {user.username}
+                  </span>
+                </button>
+              )
+            )}
+          </div>
         </header>
 
         {isGuest && (
           <div className="bg-amber-50 border-b border-amber-200 px-8 py-2.5 flex items-center justify-between text-sm text-amber-900">
-            <span>
-              Mode invité : vous pouvez explorer et créer librement, vos modifications ne sont pas sauvegardées.
-            </span>
+            <span>{t('guest.banner')}</span>
             <button
               type="button"
               onClick={onOpenAuth}
               className="font-semibold text-indigo-700 hover:underline shrink-0 ml-4"
             >
-              Se connecter pour sauvegarder
+              {t('guest.loginToSave')}
             </button>
           </div>
         )}

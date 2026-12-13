@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react"
 import { Search, X } from "lucide-react"
 import type { Card } from "./types"
+import { useI18n } from "./i18n"
 
 interface SearchBarProps {
   cards: Card[]
@@ -9,6 +10,7 @@ interface SearchBarProps {
 }
 
 export default function SearchBar({ cards, onSelectCard, onClose }: SearchBarProps) {
+  const { t } = useI18n()
   const [query, setQuery] = useState("")
   const inputRef = useRef<HTMLInputElement | null>(null)
 
@@ -45,13 +47,13 @@ export default function SearchBar({ cards, onSelectCard, onClose }: SearchBarPro
               onClose()
             }
           }}
-          placeholder="Rechercher une carte par texte..."
+          placeholder={t("search.placeholder")}
           className="flex-1 bg-transparent text-sm outline-none"
         />
         <button
           type="button"
           onClick={onClose}
-          aria-label="Fermer la recherche"
+          aria-label={t("common.close")}
           className="btn btn-ghost btn-xs btn-circle"
         >
           <X className="w-3.5 h-3.5" />
@@ -60,7 +62,7 @@ export default function SearchBar({ cards, onSelectCard, onClose }: SearchBarPro
 
       <div className="max-h-64 overflow-y-auto divide-y divide-base-200">
         {matches.length === 0 ? (
-          <div className="px-4 py-3 text-xs opacity-60">Aucune carte correspondante.</div>
+          <div className="px-4 py-3 text-xs opacity-60">{t("search.empty")}</div>
         ) : (
           matches.map((card) => (
             <button

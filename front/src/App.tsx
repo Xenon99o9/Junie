@@ -17,6 +17,7 @@ import { useCollabSocket, type CollabEvent } from "./useCollabSocket"
 import { DEFAULT_THEME } from "./stickers"
 import { getTemplateById, type TemplateId } from "./templates"
 import { navigateTo, TAB_PATHS, useAppRoute, type DashboardTab } from "./router"
+import { useI18n } from "./i18n"
 import {
   exportBoardAsJson,
   exportBoardAsPng,
@@ -86,6 +87,7 @@ function pickPreviousFields<T extends Record<string, unknown>>(
 }
 
 function App() {
+  const { t } = useI18n()
   const route = useAppRoute()
   const [isAuthenticated, setIsAuthenticated] = useState(() => hasStoredSession())
   const [user, setUser] = useState<UserProfile | null>(null)
@@ -1600,8 +1602,7 @@ function App() {
             className={`w-2 h-2 rounded-full ${collabConnected ? "bg-emerald-500" : "bg-amber-400"}`}
           />
           <span>
-            Session collaborative ({collabParticipants.length} connecté
-            {collabParticipants.length > 1 ? "s" : ""})
+            {t("collab.session")} ({collabParticipants.length} {t("collab.connected")})
           </span>
           {collabParticipants.length > 0 && (
             <span className="opacity-75">
@@ -1612,38 +1613,38 @@ function App() {
         </div>
       ) : isSharedView ? (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-indigo-100 border border-indigo-300 px-4 py-1.5 text-xs font-medium text-indigo-900 shadow-lg">
-          <span>Projet partagé — modifications locales non sauvegardées sur l'original</span>
+          <span>{t("shared.banner")}</span>
           <button
             type="button"
             onClick={handleRequestCloneShared}
             className="rounded-full bg-indigo-600 px-3 py-1 text-white font-semibold hover:bg-indigo-700 transition-colors"
           >
-            Cloner dans mes projets
+            {t("shared.clone")}
           </button>
         </div>
       ) : (
         isGuest && (
           <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-amber-100 border border-amber-300 px-4 py-1.5 text-xs font-medium text-amber-900 shadow-lg">
-            <span>Mode invité (non sauvegardé)</span>
+            <span>{t("guest.bannerShort")}</span>
             <button
               type="button"
               onClick={() => navigateTo("/connexion")}
               className="rounded-full bg-indigo-600 px-3 py-1 text-white font-semibold hover:bg-indigo-700 transition-colors"
             >
-              Se connecter pour sauvegarder
+              {t("guest.loginToSave")}
             </button>
           </div>
         )
       )}
       {mode === "connect" && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full bg-accent text-accent-content px-4 py-1.5 text-xs font-semibold shadow-lg">
-          <span>Mode : Relier les cartes — glissez entre deux pastilles</span>
+          <span>{t("connect.pill")}</span>
           <button
             type="button"
             onClick={() => setMode("select")}
             className="underline opacity-90 hover:opacity-100 ml-1"
           >
-            Quitter (V / Échap)
+            {t("connect.quit")}
           </button>
         </div>
       )}
@@ -1698,19 +1699,19 @@ function App() {
           {saveStatus === "saving" && (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
-              <span>Sauvegarde...</span>
+              <span>{t("save.saving")}</span>
             </>
           )}
           {saveStatus === "saved" && (
             <>
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Enregistré</span>
+              <span>{t("save.saved")}</span>
             </>
           )}
           {saveStatus === "error" && (
             <>
               <AlertCircle className="w-3.5 h-3.5 text-red-600" />
-              <span className="text-red-600">Erreur de sauvegarde</span>
+              <span className="text-red-600">{t("save.error")}</span>
             </>
           )}
         </div>

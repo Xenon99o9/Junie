@@ -1,5 +1,6 @@
 import { useState, useEffect, type FormEvent } from 'react';
 import { API_BASE_URL, setAuthTokens } from './fetch';
+import { LanguageToggle, useI18n } from './i18n';
 
 interface AuthPageProps {
   initialMode?: 'login' | 'register';
@@ -47,6 +48,7 @@ export default function AuthPage({
   onLoginSuccess,
   onCancel,
 }: AuthPageProps) {
+  const { t } = useI18n();
   const [isLoginView, setIsLoginView] = useState(initialMode === 'login');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -187,15 +189,16 @@ export default function AuthPage({
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 p-4 font-sans text-gray-800">
-      <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-md">
+      <div className="bg-white p-8 rounded-2xl shadow-xl w-full max-w-md relative">
+        <div className="flex justify-end mb-2">
+          <LanguageToggle compact />
+        </div>
         <div className="text-center mb-8">
           <h2 className="text-3xl font-bold text-gray-900 tracking-tight">
-            {isLoginView ? 'Bon retour !' : 'Créer un compte'}
+            {isLoginView ? t('auth.welcomeBack') : t('auth.createAccount')}
           </h2>
           <p className="text-gray-500 mt-2 text-sm">
-            {isLoginView
-              ? 'Connectez-vous pour accéder à vos projets'
-              : 'Rejoignez-nous pour commencer à créer'}
+            {isLoginView ? t('auth.loginSubtitle') : t('auth.registerSubtitle')}
           </p>
         </div>
 
@@ -214,11 +217,11 @@ export default function AuthPage({
         <form onSubmit={handleSubmit} className="space-y-5">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
-              {isLoginView ? "Nom d'utilisateur ou email" : "Nom d'utilisateur"}
+              {isLoginView ? t('auth.usernameOrEmail') : t('auth.username')}
             </label>
             <input
               type="text"
-              placeholder={isLoginView ? "Pseudo ou vous@exemple.fr" : 'ex: designer_pro'}
+              placeholder={isLoginView ? 'username / you@example.com' : 'designer_pro'}
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -229,11 +232,11 @@ export default function AuthPage({
           {!isLoginView && (
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Adresse email
+                {t('auth.email')}
               </label>
               <input
                 type="email"
-                placeholder="vous@exemple.fr"
+                placeholder="you@example.com"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -245,7 +248,7 @@ export default function AuthPage({
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="block text-sm font-medium text-gray-700">
-                Mot de passe
+                {t('auth.password')}
               </label>
             </div>
             <input
@@ -263,7 +266,7 @@ export default function AuthPage({
             disabled={oauthLoading}
             className="w-full bg-indigo-600 text-white py-3 rounded-lg font-semibold hover:bg-indigo-700 transition-colors mt-4 shadow-sm disabled:opacity-60"
           >
-            {isLoginView ? 'Se connecter' : "S'inscrire"}
+            {isLoginView ? t('auth.signIn') : t('auth.signUp')}
           </button>
         </form>
 
@@ -271,7 +274,7 @@ export default function AuthPage({
           <div className="mt-6 space-y-3">
             <div className="relative flex items-center">
               <div className="flex-grow border-t border-gray-200" />
-              <span className="mx-3 text-xs text-gray-400 uppercase">ou</span>
+              <span className="mx-3 text-xs text-gray-400 uppercase">{t('auth.or')}</span>
               <div className="flex-grow border-t border-gray-200" />
             </div>
 
@@ -282,7 +285,7 @@ export default function AuthPage({
                 onClick={() => startOAuth('google')}
                 className="w-full flex items-center justify-center gap-2 border border-gray-300 bg-white text-gray-700 py-2.5 rounded-lg font-medium hover:bg-gray-50 transition-colors"
               >
-                {isLoginView ? 'Continuer avec Google' : "S'inscrire avec Google"}
+                {isLoginView ? t('auth.googleLogin') : t('auth.googleSignup')}
               </button>
             )}
 
@@ -293,14 +296,14 @@ export default function AuthPage({
                 onClick={() => startOAuth('github')}
                 className="w-full flex items-center justify-center gap-2 border border-gray-800 bg-gray-900 text-white py-2.5 rounded-lg font-medium hover:bg-gray-800 transition-colors"
               >
-                {isLoginView ? 'Continuer avec GitHub' : "S'inscrire avec GitHub"}
+                {isLoginView ? t('auth.githubLogin') : t('auth.githubSignup')}
               </button>
             )}
           </div>
         )}
 
         <div className="mt-8 text-center text-sm text-gray-600">
-          {isLoginView ? 'Pas encore de compte ?' : 'Déjà un compte ?'}
+          {isLoginView ? t('auth.noAccount') : t('auth.hasAccount')}
           <button
             type="button"
             onClick={() => {
@@ -311,7 +314,7 @@ export default function AuthPage({
             }}
             className="text-indigo-600 font-semibold ml-1.5 hover:underline focus:outline-none"
           >
-            {isLoginView ? "S'inscrire" : 'Se connecter'}
+            {isLoginView ? t('auth.signUp') : t('auth.signIn')}
           </button>
         </div>
 
@@ -322,7 +325,7 @@ export default function AuthPage({
               onClick={onCancel}
               className="text-xs text-gray-500 hover:text-gray-700 underline"
             >
-              Continuer sans compte (mode invité)
+              {t('auth.continueGuest')}
             </button>
           </div>
         )}
