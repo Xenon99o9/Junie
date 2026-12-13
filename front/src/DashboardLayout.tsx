@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Home, Folder, Users, LogOut, LogIn } from 'lucide-react';
+import { Home, Folder, Users, Info, LogOut, LogIn } from 'lucide-react';
 import PageAccueil from './PageAccueil';
 import PageMesProjets from './PageMesProjets';
 import PageCommunaute from './PageCommunaute';
+import PageAPropos from './PageAPropos';
 import AccountModal from './AccountModal';
 import type { Projet, UserProfile } from './types';
 import type { TemplateId } from './templates';
@@ -25,12 +26,13 @@ interface DashboardLayoutProps {
   onLogout: () => void;
 }
 
-type ActivePage = 'accueil' | 'projets' | 'communaute';
+type ActivePage = 'accueil' | 'projets' | 'communaute' | 'apropos';
 
 const NAV_ITEMS: { id: ActivePage; label: string; icon: typeof Home }[] = [
   { id: 'accueil', label: 'Accueil', icon: Home },
   { id: 'projets', label: 'Mes projets', icon: Folder },
   { id: 'communaute', label: 'Communauté & Amis', icon: Users },
+  { id: 'apropos', label: 'À propos', icon: Info },
 ];
 
 function getInitials(username: string): string {
@@ -112,7 +114,9 @@ export default function DashboardLayout({
               ? 'Tableau de bord'
               : pageActive === 'projets'
                 ? 'Gestion des projets'
-                : 'Communauté & Amis'}
+                : pageActive === 'communaute'
+                  ? 'Communauté & Amis'
+                  : 'À propos de Junie'}
           </span>
 
           {isGuest ? (
@@ -179,12 +183,18 @@ export default function DashboardLayout({
               onTogglePublic={onTogglePublic}
               onSupprimerProjet={onSupprimerProjet}
             />
-          ) : (
+          ) : pageActive === 'communaute' ? (
             <PageCommunaute
               isGuest={isGuest}
               currentUser={user}
               onOpenAuth={onOpenAuth}
               onCopyPublicProject={onCopyPublicProject}
+            />
+          ) : (
+            <PageAPropos
+              isGuest={isGuest}
+              onCreerProjet={onCreerProjet}
+              onOpenAuth={onOpenAuth}
             />
           )}
         </div>
