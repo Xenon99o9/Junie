@@ -1,6 +1,22 @@
 export type CardType = "text" | "image" | "image_text" | "sticker"
 
-export type FontFamily = "sans" | "serif" | "mono" | "cursive" | "display"
+export type FontFamily =
+  | "sans"
+  | "serif"
+  | "mono"
+  | "cursive"
+  | "display"
+  | "rounded"
+  | "elegant"
+  | "condensed"
+
+export type BackgroundPattern = "dots" | "grid" | "none"
+
+export type WireStyle = "curved" | "straight" | "dashed"
+
+export type CardShadow = "none" | "sm" | "md" | "lg" | "xl"
+
+export type TextAlign = "left" | "center" | "right"
 
 export type Card = {
   id: number
@@ -12,10 +28,16 @@ export type Card = {
   sticker_name?: string
   background_color?: string
   text_color?: string
+  border_color?: string
+  border_width?: number
+  border_radius?: number
+  shadow?: CardShadow
+  text_align?: TextAlign
   font_family?: FontFamily
   font_size?: number
   font_bold?: boolean
   font_italic?: boolean
+  font_underline?: boolean
   opacity?: number
   x: number
   y: number
@@ -32,7 +54,9 @@ export type Projet = {
   public: boolean
   theme?: string
   background_color?: string
+  background_pattern?: BackgroundPattern
   wire_color?: string
+  wire_style?: WireStyle
   share_token?: string
   collab_token?: string
   updated_at?: string
@@ -50,6 +74,8 @@ export type Wire = {
   fromSide: Side
   toSide: Side
   color?: string
+  style?: WireStyle | ""
+  stroke_width?: number
 }
 
 export type UserProfile = {

@@ -181,7 +181,7 @@ const ToolBar = ({
         </div>
         <ul
           tabIndex={-1}
-          className="rounded-lg dropdown-content bg-base-300 rounded-box z-10 w-52 p-2 shadow-2xl mt-1"
+          className="rounded-lg dropdown-content bg-base-300 rounded-box z-10 w-52 max-h-64 overflow-y-auto p-2 shadow-2xl mt-1"
         >
           {PROJECT_THEMES.map(({ label, value }) => (
             <li key={value}>

@@ -5,6 +5,7 @@ import StylePanel from "./StylePanel"
 import ProjectPreloader from "./ProjectPreloader"
 import DashboardLayout from "./DashboardLayout"
 import { useCollabSocket, type CollabEvent } from "./useCollabSocket"
+import { DEFAULT_THEME } from "./stickers"
 import type { Card, CardType, Wire, Mode, Side, Projet, UserProfile } from "./types"
 import {
   API_BASE_URL,
@@ -33,9 +34,11 @@ const createDefaultGuestProject = (): Projet => ({
   title: "Canevas invité (non sauvegardé)",
   description: "",
   public: false,
-  theme: "default",
+  theme: DEFAULT_THEME,
   background_color: "",
+  background_pattern: "dots",
   wire_color: "",
+  wire_style: "curved",
 })
 
 function hasOAuthRedirectParams(): boolean {
@@ -1077,7 +1080,7 @@ function App() {
 
   return (
     <div
-      data-theme={activeProject?.theme || "default"}
+      data-theme={activeProject?.theme || DEFAULT_THEME}
       className="relative w-screen h-screen overflow-hidden"
     >
       {isLoadingProject && <ProjectPreloader projectTitle={activeProject?.title} />}
@@ -1144,7 +1147,9 @@ function App() {
         selectedWire={selectedWire}
         setSelectedWire={setSelectedWire}
         backgroundColor={activeProject?.background_color}
+        backgroundPattern={activeProject?.background_pattern}
         defaultWireColor={activeProject?.wire_color}
+        defaultWireStyle={activeProject?.wire_style}
       />
       {errorAlerts.map(
         ({ key, message, topClass }) =>
@@ -1180,7 +1185,7 @@ function App() {
             void loadProjects()
           }
         }}
-        theme={activeProject?.theme || "default"}
+        theme={activeProject?.theme || DEFAULT_THEME}
         onChangeTheme={(theme) => updateProjectStyle({ theme })}
         stylePanelOpen={stylePanelOpen}
         onToggleStylePanel={() => setStylePanelOpen((open) => !open)}
