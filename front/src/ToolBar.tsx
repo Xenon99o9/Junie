@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useState, useRef } from "react"
 import {
   PanelLeftClose,
   PanelLeftOpen,
@@ -9,6 +9,9 @@ import {
   Users,
   Magnet,
   Copy,
+  Search,
+  Download,
+  Upload,
 } from "lucide-react"
 import type { CardType, Mode } from "./types"
 import { PROJECT_THEMES } from "./stickers"
@@ -22,6 +25,11 @@ type Props = {
   onDuplicateSelected: () => void
   snapToGrid: boolean
   onToggleSnapToGrid: () => void
+  onOpenSearch: () => void
+  onExportPng: () => void
+  onExportSvg: () => void
+  onExportJson: () => void
+  onImportJson: (file: File) => void
   onRetourMenu: () => void
   theme: string
   onChangeTheme: (theme: string) => void
@@ -44,6 +52,11 @@ const ToolBar = ({
   onDuplicateSelected,
   snapToGrid,
   onToggleSnapToGrid,
+  onOpenSearch,
+  onExportPng,
+  onExportSvg,
+  onExportJson,
+  onImportJson,
   onRetourMenu,
   theme,
   onChangeTheme,
@@ -59,6 +72,7 @@ const ToolBar = ({
   const [collapsed, setCollapsed] = useState(false)
   const [shareCopied, setShareCopied] = useState(false)
   const [collabCopied, setCollabCopied] = useState(false)
+  const importInputRef = useRef<HTMLInputElement | null>(null)
 
   const handleCopyShare = async () => {
     if (!shareToken) return
@@ -256,9 +270,69 @@ const ToolBar = ({
         </ul>
       </div>
 
+      <button
+        type="button"
+        onClick={onOpenSearch}
+        className="btn btn-sm btn-outline btn-secondary rounded-lg gap-1.5"
+      >
+        <Search className="w-3.5 h-3.5" />
+        Rechercher (Ctrl+F)
+      </button>
+
+      <div className="dropdown">
+        <div tabIndex={0} role="button" className="btn btn-sm btn-outline btn-secondary w-full rounded-lg gap-1.5">
+          <Download className="w-3.5 h-3.5" />
+          Export / Import
+        </div>
+        <ul
+          tabIndex={-1}
+          className="rounded-lg dropdown-content bg-base-300 rounded-box z-20 w-52 p-2 shadow-2xl mt-1 space-y-1"
+        >
+          <li>
+            <button type="button" onClick={onExportPng} className="btn btn-ghost btn-xs w-full justify-start">
+              Exporter en PNG
+            </button>
+          </li>
+          <li>
+            <button type="button" onClick={onExportSvg} className="btn btn-ghost btn-xs w-full justify-start">
+              Exporter en SVG
+            </button>
+          </li>
+          <li>
+            <button type="button" onClick={onExportJson} className="btn btn-ghost btn-xs w-full justify-start">
+              Exporter en JSON
+            </button>
+          </li>
+          <li className="border-t border-base-content/10 pt-1">
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className="btn btn-ghost btn-xs w-full justify-start gap-1.5"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Importer un JSON
+            </button>
+          </li>
+        </ul>
+      </div>
+      <input
+        ref={importInputRef}
+        type="file"
+        accept="application/json,.json"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          if (file) {
+            onImportJson(file)
+          }
+          e.target.value = ""
+        }}
+      />
+
       <div className="mt-auto text-xs text-primary-content/80 space-y-1 pt-4">
         <div>Zoom : Ctrl + molette</div>
         <div>Lasso : Shift + glisser</div>
+        <div>Rechercher : Ctrl + F</div>
         <div>Dupliquer : Ctrl + D</div>
         <div>Annuler / Rétablir : Ctrl+Z / Ctrl+Y</div>
         <div>Options : Clic droit</div>

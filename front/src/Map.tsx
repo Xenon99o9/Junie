@@ -53,6 +53,7 @@ type Props = {
   backgroundPattern?: BackgroundPattern
   defaultWireColor?: string
   defaultWireStyle?: WireStyle
+  focusTarget?: { x: number; y: number; seq: number } | null
 }
 
 type LassoRect = {
@@ -142,6 +143,7 @@ const Map = ({
   backgroundPattern = "dots",
   defaultWireColor,
   defaultWireStyle = "curved",
+  focusTarget,
 }: Props) => {
   const [camera, setCamera] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
@@ -160,6 +162,16 @@ const Map = ({
   useEffect(() => {
     zoomRef.current = zoom
   }, [zoom])
+
+  useEffect(() => {
+    if (!focusTarget) return
+    const nextCamera = {
+      x: -focusTarget.x * zoomRef.current,
+      y: -focusTarget.y * zoomRef.current,
+    }
+    cameraRef.current = nextCamera
+    setCamera(nextCamera)
+  }, [focusTarget])
 
   // Gestion du zoom (Ctrl+molette ou pincement trackpad)
   useEffect(() => {
