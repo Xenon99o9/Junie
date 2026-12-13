@@ -27,7 +27,17 @@ class GroupSerializer(serializers.HyperlinkedModelSerializer):
 class ProjectSerializer(serializers.ModelSerializer):
     class Meta:
         model = Project
-        fields = ['id', 'owner', 'title', 'description', 'public', 'updated_at']
+        fields = [
+            'id',
+            'owner',
+            'title',
+            'description',
+            'public',
+            'theme',
+            'background_color',
+            'wire_color',
+            'updated_at',
+        ]
         read_only_fields = ['owner', 'updated_at']
 
 
@@ -45,6 +55,14 @@ class CardSerializer(serializers.ModelSerializer):
             'text',
             'image',
             'image_url',
+            'sticker_name',
+            'background_color',
+            'text_color',
+            'font_family',
+            'font_size',
+            'font_bold',
+            'font_italic',
+            'opacity',
             'x',
             'y',
             'width',
@@ -70,11 +88,21 @@ class CardSerializer(serializers.ModelSerializer):
             )
         return image
 
+    def validate_opacity(self, value):
+        if not 0.1 <= value <= 1.0:
+            raise serializers.ValidationError("La transparence doit être comprise entre 0.1 et 1.0.")
+        return value
+
+    def validate_font_size(self, value):
+        if not 10 <= value <= 72:
+            raise serializers.ValidationError("La taille du texte doit être comprise entre 10 et 72.")
+        return value
+
 
 class WireSerializer(serializers.ModelSerializer):
     class Meta:
         model = Wire
-        fields = ['id', 'project', 'fromId', 'fromSide', 'toId', 'toSide']
+        fields = ['id', 'project', 'fromId', 'fromSide', 'toId', 'toSide', 'color']
 
     def validate_project(self, project):
         request = self.context.get("request")

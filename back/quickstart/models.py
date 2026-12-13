@@ -14,16 +14,21 @@ class Project(models.Model):
     title = models.TextField()
     description = models.TextField(null=True, blank=True)
     public = models.BooleanField(default=False)
+    theme = models.CharField(max_length=40, default='default')
+    background_color = models.CharField(max_length=32, blank=True, default='')
+    wire_color = models.CharField(max_length=32, blank=True, default='')
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return self.title
+
 
 class Card(models.Model):
     class CardType(models.TextChoices):
         TEXT = 'text', 'Text'
         IMAGE = 'image', 'Image'
         IMAGE_TEXT = 'image_text', 'Image + Text'
+        STICKER = 'sticker', 'Sticker'
 
     project = models.ForeignKey(
         Project,
@@ -39,6 +44,14 @@ class Card(models.Model):
     text = models.TextField(null=True, blank=True)
     image = models.ImageField(upload_to='cards/', null=True, blank=True)
     image_url = models.URLField(max_length=1000, null=True, blank=True)
+    sticker_name = models.CharField(max_length=40, blank=True, default='')
+    background_color = models.CharField(max_length=32, blank=True, default='')
+    text_color = models.CharField(max_length=32, blank=True, default='')
+    font_family = models.CharField(max_length=60, default='sans')
+    font_size = models.IntegerField(default=16)
+    font_bold = models.BooleanField(default=False)
+    font_italic = models.BooleanField(default=False)
+    opacity = models.FloatField(default=1.0)
     x = models.FloatField()
     y = models.FloatField()
     width = models.FloatField()
@@ -47,23 +60,24 @@ class Card(models.Model):
 
     def __str__(self):
         return self.text or f"Card #{self.pk} ({self.card_type})"
-    
+
+
 class Wire(models.Model):
-    
     class Side(models.TextChoices):
         NORTH = 'n', 'North'
         SOUTH = 's', 'South'
         EAST = 'e', 'East'
         WEST = 'w', 'West'
-    
+
     project = models.ForeignKey(
-        Project, 
-        on_delete=models.CASCADE, 
-        related_name='wires'
+        Project,
+        on_delete=models.CASCADE,
+        related_name='wires',
     )
-    
+
     fromId = models.IntegerField(null=True)
     toId = models.IntegerField(null=True)
-    
+
     fromSide = models.CharField(max_length=1, choices=Side.choices, default=Side.NORTH)
     toSide = models.CharField(max_length=1, choices=Side.choices, default=Side.NORTH)
+    color = models.CharField(max_length=32, blank=True, default='')
