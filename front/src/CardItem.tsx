@@ -12,11 +12,18 @@ type Props = {
   setSelected: (id: number | null) => void
   onPointerDown: (id: number, e: React.PointerEvent) => void
   updateCardText: (id: number, text: string) => void
-  saveCardText: (id: number, text: string) => void
+  saveCardText: (id: number, text: string, previousText?: string) => void
   uploadCardImage: (id: number, file: File) => void
   saveCardImageUrl: (id: number, imageUrl: string) => void
   updateCardPositionAndSize: (id: number, x: number, y: number, width: number, height: number) => void
-  saveCardPositionAndSize: (id: number, x: number, y: number, width: number, height: number) => void
+  saveCardPositionAndSize: (
+    id: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    previous?: { x: number; y: number; width: number; height: number },
+  ) => void
   removeCard: (id: number) => void
   mode: Mode
   onStartConnect: (cardId: number, side: Side, e: React.PointerEvent) => void
@@ -132,7 +139,12 @@ const CardItem = ({
       },
       () => {
         if (resized) {
-          saveCardPositionAndSize(card.id, finalX, finalY, finalWidth, finalHeight)
+          saveCardPositionAndSize(card.id, finalX, finalY, finalWidth, finalHeight, {
+            x: startX,
+            y: startY,
+            width: startW,
+            height: startH,
+          })
         }
       },
     )
@@ -271,7 +283,7 @@ const CardItem = ({
                 }}
                 onBlur={(e) => {
                   if (e.currentTarget.value !== initialTextRef.current) {
-                    saveCardText(card.id, e.currentTarget.value)
+                    saveCardText(card.id, e.currentTarget.value, initialTextRef.current)
                   }
                   setIsEditing(false)
                 }}
