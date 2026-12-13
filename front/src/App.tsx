@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react"
 import Map from "./Map"
 import ToolBar from "./ToolBar"
 import StylePanel from "./StylePanel"
+import ProjectPreloader from "./ProjectPreloader"
 import DashboardLayout from "./DashboardLayout"
 import type { Card, CardType, Wire, Mode, Side, Projet, UserProfile } from "./types"
 import {
@@ -75,6 +76,7 @@ function App() {
   const [sharedProject, setSharedProject] = useState<Projet | null>(null)
   const [pendingCloneAfterLogin, setPendingCloneAfterLogin] = useState(false)
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null)
+  const [isLoadingProject, setIsLoadingProject] = useState(() => Boolean(getShareTokenFromUrl()))
   const [projectError, setProjectError] = useState<string | null>(null)
 
   const [cards, setCards] = useState<Card[]>([])
@@ -190,6 +192,11 @@ function App() {
           setSharedToken(null)
         }
       })
+      .finally(() => {
+        if (active) {
+          setIsLoadingProject(false)
+        }
+      })
 
     return () => {
       active = false
@@ -202,29 +209,25 @@ function App() {
     }
     let active = true
 
-    apiFetchGet(`wires/?project=${activeProjectId}`)
-      .then((data: Wire[]) => {
-        if (active) {
-          setWires(data)
-          setWireError(null)
-        }
+    Promise.all([
+      apiFetchGet(`wires/?project=${activeProjectId}`),
+      apiFetchGet(`cards/?project=${activeProjectId}`),
+    ])
+      .then(([wiresData, cardsData]: [Wire[], Card[]]) => {
+        if (!active) return
+        setWires(wiresData)
+        setCards(cardsData)
+        setWireError(null)
+        setCardError(null)
       })
       .catch((error: unknown) => {
         if (active) {
-          setWireError(getErrorMessage(error, "Erreur lors du chargement des wires"))
+          setCardError(getErrorMessage(error, "Erreur lors du chargement du projet"))
         }
       })
-
-    apiFetchGet(`cards/?project=${activeProjectId}`)
-      .then((data: Card[]) => {
+      .finally(() => {
         if (active) {
-          setCards(data)
-          setCardError(null)
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setCardError(getErrorMessage(error, "Erreur lors du chargement des cards"))
+          setIsLoadingProject(false)
         }
       })
 
@@ -237,6 +240,7 @@ function App() {
     (projectId: number) => {
       if (projectId !== activeProjectId) {
         if (projectId >= 0) {
+          setIsLoadingProject(true)
           setCards([])
           setWires([])
         }
@@ -919,6 +923,10 @@ function App() {
     )
   }
 
+  if (isLoadingProject && modeMenu === "menu") {
+    return <ProjectPreloader />
+  }
+
   if (modeMenu === "menu" || activeProjectId === null) {
     const displayedProjects = isGuest ? (cards.length > 0 ? [guestProject] : []) : projects
     return (
@@ -960,6 +968,7 @@ function App() {
       data-theme={activeProject?.theme || "default"}
       className="relative w-screen h-screen overflow-hidden"
     >
+      {isLoadingProject && <ProjectPreloader projectTitle={activeProject?.title} />}
       {isSharedView ? (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-indigo-100 border border-indigo-300 px-4 py-1.5 text-xs font-medium text-indigo-900 shadow-lg">
           <span>Projet partagé — modifications locales non sauvegardées sur l'original</span>
