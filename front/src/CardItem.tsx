@@ -1,9 +1,7 @@
 import { useState, useRef } from "react"
 import type React from "react"
-import type { Card, Mode, Side } from "./types"
+import type { Card, Direction, Mode, Side } from "./types"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
-
-type Direction = "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se"
 
 type Props = {
   card: Card
