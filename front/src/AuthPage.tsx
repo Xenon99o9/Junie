@@ -1,6 +1,7 @@
 import { useState, useEffect, type FormEvent } from 'react';
 import { API_BASE_URL, setAuthTokens } from './fetch';
-import { LanguageToggle, useI18n } from './i18n';
+import { LanguageToggle } from './i18n';
+import { useI18n } from './i18nContext';
 
 interface AuthPageProps {
   initialMode?: 'login' | 'register';

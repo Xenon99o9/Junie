@@ -11,6 +11,7 @@ import {
   Palette,
 } from "lucide-react"
 import type { CardType } from "./types"
+import { useI18n } from "./i18nContext"
 
 export type ContextMenuState =
   | {
@@ -55,6 +56,8 @@ export default function ContextMenu({
   onChangeZIndex,
   onCustomizeCard,
 }: ContextMenuProps) {
+  const { t } = useI18n()
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -90,7 +93,7 @@ export default function ContextMenu({
             }}
           >
             <Plus className="w-4 h-4 text-primary" />
-            Nouvelle card texte
+            {t("ctx.newText")}
           </button>
           <button
             type="button"
@@ -101,7 +104,7 @@ export default function ContextMenu({
             }}
           >
             <ImageIcon className="w-4 h-4 text-primary" />
-            Nouvelle card image
+            {t("ctx.newImage")}
           </button>
           <button
             type="button"
@@ -112,7 +115,7 @@ export default function ContextMenu({
             }}
           >
             <ImageIcon className="w-4 h-4 text-secondary" />
-            Nouvelle card image + texte
+            {t("ctx.newImageText")}
           </button>
 
           <div className="my-1 border-t border-base-300" />
@@ -129,7 +132,7 @@ export default function ContextMenu({
             }}
           >
             <ZoomIn className="w-4 h-4" />
-            Zoomer (+20%)
+            {t("ctx.zoomIn")}
           </button>
           <button
             type="button"
@@ -140,7 +143,7 @@ export default function ContextMenu({
             }}
           >
             <ZoomOut className="w-4 h-4" />
-            Dézoomer (-20%)
+            {t("ctx.zoomOut")}
           </button>
           <button
             type="button"
@@ -151,7 +154,7 @@ export default function ContextMenu({
             }}
           >
             <RotateCcw className="w-4 h-4" />
-            Réinitialiser (100%)
+            {t("ctx.zoomReset")}
           </button>
         </>
       ) : (
@@ -165,7 +168,7 @@ export default function ContextMenu({
             }}
           >
             <Palette className="w-4 h-4 text-primary" />
-            Personnalisation
+            {t("ctx.customize")}
           </button>
           <button
             type="button"
@@ -176,7 +179,7 @@ export default function ContextMenu({
             }}
           >
             <ArrowUp className="w-4 h-4" />
-            Augmenter le z-index
+            {t("ctx.zUp")}
           </button>
           <button
             type="button"
@@ -187,7 +190,7 @@ export default function ContextMenu({
             }}
           >
             <ArrowDown className="w-4 h-4" />
-            Diminuer le z-index
+            {t("ctx.zDown")}
           </button>
 
           <div className="my-1 border-t border-base-300" />
@@ -201,7 +204,7 @@ export default function ContextMenu({
             }}
           >
             <Trash2 className="w-4 h-4" />
-            Supprimer la card
+            {t("ctx.deleteCard")}
           </button>
         </>
       )}

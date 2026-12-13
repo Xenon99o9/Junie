@@ -5,6 +5,7 @@ import ToolBar from "./ToolBar"
 import StylePanel from "./StylePanel"
 import SearchBar from "./SearchBar"
 import ShortcutsModal from "./ShortcutsModal"
+import NotFoundPage from "./NotFoundPage"
 import ProjectPreloader from "./ProjectPreloader"
 import DashboardLayout from "./DashboardLayout"
 import {
@@ -16,8 +17,12 @@ import {
 import { useCollabSocket, type CollabEvent } from "./useCollabSocket"
 import { DEFAULT_THEME } from "./stickers"
 import { getTemplateById, type TemplateId } from "./templates"
-import { navigateTo, TAB_PATHS, useAppRoute, type DashboardTab } from "./router"
-import { useI18n } from "./i18n"
+import {
+  navigateRoute,
+  useAppRoute,
+  type DashboardTab,
+} from "./router"
+import { useI18n } from "./i18nContext"
 import {
   exportBoardAsJson,
   exportBoardAsPng,
@@ -87,8 +92,8 @@ function pickPreviousFields<T extends Record<string, unknown>>(
 }
 
 function App() {
-  const { t } = useI18n()
-  const route = useAppRoute()
+  const { t, locale } = useI18n()
+  const route = useAppRoute(locale)
   const [isAuthenticated, setIsAuthenticated] = useState(() => hasStoredSession())
   const [user, setUser] = useState<UserProfile | null>(null)
 
@@ -223,8 +228,8 @@ function App() {
     setSelectedWire(null)
     setUndoStack([])
     setRedoStack([])
-    navigateTo("/")
-  }, [])
+    navigateRoute({ kind: "dashboard", tab: "accueil" }, locale)
+  }, [locale])
 
   useEffect(() => {
     setAuthExpiredListener(handleLogout)
@@ -295,14 +300,14 @@ function App() {
       .catch((error: unknown) => {
         if (active) {
           setProjectError(getErrorMessage(error, "Impossible de charger le projet partagé"))
-          navigateTo("/", true)
+          navigateRoute({ kind: "dashboard", tab: "accueil" }, locale, true)
         }
       })
 
     return () => {
       active = false
     }
-  }, [sharedToken])
+  }, [sharedToken, locale])
 
   useEffect(() => {
     setActiveCollabToken(collabToken)
@@ -331,14 +336,14 @@ function App() {
       .catch((error: unknown) => {
         if (active) {
           setProjectError(getErrorMessage(error, "Impossible de rejoindre la session collaborative"))
-          navigateTo("/", true)
+          navigateRoute({ kind: "dashboard", tab: "accueil" }, locale, true)
         }
       })
 
     return () => {
       active = false
     }
-  }, [collabToken])
+  }, [collabToken, locale])
 
   const handleCollabEvent = useCallback((event: CollabEvent) => {
     switch (event.type) {
@@ -438,9 +443,14 @@ function App() {
         setUndoStack([])
         setRedoStack([])
       }
-      navigateTo(projectId === GUEST_PROJECT_ID ? "/canevas" : `/projet/${projectId}`)
+      navigateRoute(
+        projectId === GUEST_PROJECT_ID
+          ? { kind: "guest_canvas" }
+          : { kind: "project", projectId },
+        locale,
+      )
     },
-    [activeProjectId],
+    [activeProjectId, locale],
   )
 
   const createProject = useCallback(
@@ -490,7 +500,7 @@ function App() {
         setSelectedWire(null)
         setUndoStack([])
         setRedoStack([])
-        navigateTo("/canevas")
+        navigateRoute({ kind: "guest_canvas" }, locale)
         return
       }
 
@@ -551,7 +561,7 @@ function App() {
         setProjectError(getErrorMessage(error, "Erreur lors de la création du projet"))
       }
     },
-    [isGuest, projects.length, openProject],
+    [isGuest, projects.length, openProject, locale],
   )
 
   const renameProject = useCallback(
@@ -602,12 +612,12 @@ function App() {
       setCards(copied.cards)
       setWires(copied.wires)
       setLoadedRouteKey(`project:${copied.project.id}`)
-      navigateTo(`/projet/${copied.project.id}`)
+      navigateRoute({ kind: "project", projectId: copied.project.id }, locale)
       setProjectError(null)
     } catch (error) {
       setProjectError(getErrorMessage(error, "Erreur lors de la copie du projet public"))
     }
-  }, [])
+  }, [locale])
 
   const deleteProject = useCallback(
     async (projectId: number) => {
@@ -624,14 +634,14 @@ function App() {
         if (activeProjectId === projectId) {
           setCards([])
           setWires([])
-          navigateTo("/projets")
+          navigateRoute({ kind: "dashboard", tab: "projets" }, locale)
         }
         setProjectError(null)
       } catch (error) {
         setProjectError(getErrorMessage(error, "Erreur lors de la suppression du projet"))
       }
     },
-    [isGuest, activeProjectId],
+    [isGuest, activeProjectId, locale],
   )
 
   const removeWire = useCallback(
@@ -1341,7 +1351,7 @@ function App() {
       setCards(savedCards)
       setWires(savedWires)
       setLoadedRouteKey(`project:${created.id}`)
-      navigateTo(`/projet/${created.id}`, true)
+      navigateRoute({ kind: "project", projectId: created.id }, locale, true)
     } catch (error) {
       setProjectError(getErrorMessage(error, "Erreur lors de l'import du canevas invité"))
     }
@@ -1373,7 +1383,7 @@ function App() {
       setCards(cloned.cards)
       setWires(cloned.wires)
       setLoadedRouteKey(`project:${cloned.project.id}`)
-      navigateTo(`/projet/${cloned.project.id}`, true)
+      navigateRoute({ kind: "project", projectId: cloned.project.id }, locale, true)
       setProjectError(null)
     } catch (error) {
       setProjectError(getErrorMessage(error, "Erreur lors du clonage du projet partagé"))
@@ -1389,7 +1399,7 @@ function App() {
         cards,
         wires,
       })
-      navigateTo("/connexion")
+      navigateRoute({ kind: "auth", mode: "login" }, locale)
       return
     }
     void cloneSharedProject(sharedToken, sharedProject, cards, wires)
@@ -1410,7 +1420,7 @@ function App() {
     }
 
     if (hadGuestWork) {
-      navigateTo("/projets", true)
+      navigateRoute({ kind: "dashboard", tab: "projets" }, locale, true)
       setDialog({
         kind: "confirm",
         title: "Importer votre canevas invité ?",
@@ -1424,7 +1434,7 @@ function App() {
         },
       })
     } else {
-      navigateTo("/projets", true)
+      navigateRoute({ kind: "dashboard", tab: "projets" }, locale, true)
     }
   }
 
@@ -1507,15 +1517,54 @@ function App() {
     }
   }
 
+  const activeProject = isCollabView
+    ? collabProject
+    : isSharedView
+      ? sharedProject
+      : activeProjectId === GUEST_PROJECT_ID
+        ? guestProject
+        : (projects.find((p) => p.id === activeProjectId) ?? null)
+
+  useEffect(() => {
+    let pageTitle = "Junie"
+    if (route.kind === "not_found") {
+      pageTitle = `404 — Junie`
+    } else if (route.kind === "auth") {
+      pageTitle = `${route.mode === "login" ? t("auth.signIn") : t("auth.signUp")} — Junie`
+    } else if (route.kind === "dashboard") {
+      const label =
+        route.tab === "accueil"
+          ? t("nav.home")
+          : route.tab === "projets"
+            ? t("nav.projects")
+            : route.tab === "communaute"
+              ? t("nav.community")
+              : t("nav.about")
+      pageTitle = `${label} — Junie`
+    } else if (activeProject?.title) {
+      pageTitle = `${activeProject.title} — Junie`
+    }
+    document.title = pageTitle
+  }, [route, activeProject?.title, t])
+
+  if (route.kind === "not_found") {
+    return (
+      <NotFoundPage
+        path={route.path}
+        onBackHome={() => navigateRoute({ kind: "dashboard", tab: "accueil" }, locale)}
+      />
+    )
+  }
+
   if (showAuthView) {
     return (
       <AuthPage
         initialMode={route.kind === "auth" ? route.mode : "login"}
         onModeChange={(nextMode) =>
-          navigateTo(nextMode === "login" ? "/connexion" : "/inscription", true)
+          navigateRoute({ kind: "auth", mode: nextMode }, locale, true)
         }
         onLoginSuccess={handleLoginSuccess}
-        onCancel={() => navigateTo("/")}
+        onCancel={() => navigateRoute({ kind: "dashboard", tab: "accueil" }, locale)}
       />
     )
   }
@@ -1525,12 +1574,12 @@ function App() {
       <AuthPage
         initialMode="login"
         onModeChange={(nextMode) =>
-          navigateTo(nextMode === "login" ? "/connexion" : "/inscription", true)
+          navigateRoute({ kind: "auth", mode: nextMode }, locale, true)
         }
         onLoginSuccess={() => {
           setIsAuthenticated(true)
         }}
-        onCancel={() => navigateTo("/")}
+        onCancel={() => navigateRoute({ kind: "dashboard", tab: "accueil" }, locale)}
       />
     )
   }
@@ -1548,7 +1597,7 @@ function App() {
       <>
         <DashboardLayout
           activeTab={activeTab}
-          onChangeTab={(tab) => navigateTo(TAB_PATHS[tab])}
+          onChangeTab={(tab) => navigateRoute({ kind: "dashboard", tab }, locale)}
           isGuest={isGuest}
           user={user}
           projets={displayedProjects}
@@ -1562,25 +1611,17 @@ function App() {
           onUpdateProfile={updateProfile}
           onChangePassword={changePassword}
           onDeleteAccount={deleteAccount}
-          onOpenAuth={() => navigateTo("/connexion")}
+          onOpenAuth={() => navigateRoute({ kind: "auth", mode: "login" }, locale)}
           onLogout={handleLogout}
         />
         <ToastStack
           toasts={toasts}
-          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+          onDismiss={(id) => setToasts((prev) => prev.filter((item) => item.id !== id))}
         />
         {dialog && <DialogModal dialog={dialog} onClose={() => setDialog(null)} />}
       </>
     )
   }
-
-  const activeProject = isCollabView
-    ? collabProject
-    : isSharedView
-      ? sharedProject
-      : activeProjectId === GUEST_PROJECT_ID
-        ? guestProject
-        : (projects.find((p) => p.id === activeProjectId) ?? null)
   const activeSelectedCard =
     selectedIds.length === 1 ? (cards.find((c) => c.id === selectedIds[0]) ?? null) : null
   const activeSelectedWire = wires.find((w) => w.id === selectedWire) ?? null
@@ -1628,7 +1669,7 @@ function App() {
             <span>{t("guest.bannerShort")}</span>
             <button
               type="button"
-              onClick={() => navigateTo("/connexion")}
+              onClick={() => navigateRoute({ kind: "auth", mode: "login" }, locale)}
               className="rounded-full bg-indigo-600 px-3 py-1 text-white font-semibold hover:bg-indigo-700 transition-colors"
             >
               {t("guest.loginToSave")}
@@ -1771,7 +1812,10 @@ function App() {
             setWires([])
           }
           setStylePanelOpen(false)
-          navigateTo(isGuest ? "/" : "/projets")
+          navigateRoute(
+            { kind: "dashboard", tab: isGuest ? "accueil" : "projets" },
+            locale,
+          )
           if (!isGuest) {
             void loadProjects()
           }

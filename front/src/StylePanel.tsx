@@ -26,6 +26,7 @@ import {
   PROJECT_THEMES,
   STICKERS,
 } from "./stickers"
+import { useI18n } from "./i18nContext"
 
 interface StylePanelProps {
   project: Projet
@@ -102,8 +103,9 @@ export default function StylePanel({
   onUpdateWire,
   onAddSticker,
 }: StylePanelProps) {
-  const lightThemes = PROJECT_THEMES.filter((t) => t.group === "Clair")
-  const darkThemes = PROJECT_THEMES.filter((t) => t.group === "Sombre")
+  const { t } = useI18n()
+  const lightThemes = PROJECT_THEMES.filter((th) => th.group === "Clair")
+  const darkThemes = PROJECT_THEMES.filter((th) => th.group === "Sombre")
 
   return (
     <aside
@@ -112,11 +114,11 @@ export default function StylePanel({
       onClick={(e) => e.stopPropagation()}
     >
       <div className="flex items-center justify-between border-b border-base-300 pb-2">
-        <h3 className="font-bold text-sm">Personnalisation</h3>
+        <h3 className="font-bold text-sm">{t("style.title")}</h3>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Fermer le panneau de personnalisation"
+          aria-label={t("common.close")}
           className="btn btn-ghost btn-xs btn-circle"
         >
           <X className="w-4 h-4" />
@@ -125,26 +127,28 @@ export default function StylePanel({
 
       {/* Style du projet */}
       <section className="space-y-3">
-        <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">Projet</h4>
+        <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">
+          {t("style.project")}
+        </h4>
 
         <div>
-          <label className="block text-xs font-medium mb-1">Thème</label>
+          <label className="block text-xs font-medium mb-1">{t("toolbar.theme")}</label>
           <select
             className="select select-bordered select-sm w-full"
             value={project.theme || DEFAULT_THEME}
             onChange={(e) => onUpdateProject({ theme: e.target.value })}
           >
-            <optgroup label="Thèmes clairs">
-              {lightThemes.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
+            <optgroup label={t("style.lightThemes")}>
+              {lightThemes.map((th) => (
+                <option key={th.value} value={th.value}>
+                  {th.label}
                 </option>
               ))}
             </optgroup>
-            <optgroup label="Thèmes sombres">
-              {darkThemes.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
+            <optgroup label={t("style.darkThemes")}>
+              {darkThemes.map((th) => (
+                <option key={th.value} value={th.value}>
+                  {th.label}
                 </option>
               ))}
             </optgroup>
@@ -152,13 +156,13 @@ export default function StylePanel({
         </div>
 
         <div>
-          <label className="block text-xs font-medium mb-1">Motif du fond</label>
+          <label className="block text-xs font-medium mb-1">{t("style.bgPattern")}</label>
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
-                { value: "dots", label: "Points" },
-                { value: "grid", label: "Grille" },
-                { value: "none", label: "Uni" },
+                { value: "dots", label: t("style.patternDots") },
+                { value: "grid", label: t("style.patternGrid") },
+                { value: "none", label: t("style.patternNone") },
               ] as { value: BackgroundPattern; label: string }[]
             ).map(({ value, label }) => (
               <button
@@ -178,7 +182,7 @@ export default function StylePanel({
         </div>
 
         <ColorSwatchPicker
-          label="Couleur du fond"
+          label={t("style.bgColor")}
           value={project.background_color}
           fallback="#eceff4"
           onChange={(background_color) => onUpdateProject({ background_color })}
@@ -186,13 +190,13 @@ export default function StylePanel({
         />
 
         <div>
-          <label className="block text-xs font-medium mb-1">Style des fils (défaut)</label>
+          <label className="block text-xs font-medium mb-1">{t("style.wireStyleDefault")}</label>
           <div className="grid grid-cols-3 gap-1.5">
             {(
               [
-                { value: "curved", label: "Courbé" },
-                { value: "straight", label: "Droit" },
-                { value: "dashed", label: "Pointillé" },
+                { value: "curved", label: t("style.wireCurved") },
+                { value: "straight", label: t("style.wireStraight") },
+                { value: "dashed", label: t("style.wireDashed") },
               ] as { value: WireStyle; label: string }[]
             ).map(({ value, label }) => (
               <button
@@ -210,7 +214,7 @@ export default function StylePanel({
         </div>
 
         <ColorSwatchPicker
-          label="Couleur des fils (défaut)"
+          label={t("style.wireColorDefault")}
           value={project.wire_color}
           fallback="#5e81ac"
           onChange={(wire_color) => onUpdateProject({ wire_color })}
@@ -223,7 +227,7 @@ export default function StylePanel({
         <section className="space-y-3 border-t border-base-300 pt-4">
           <div className="flex items-center justify-between">
             <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">
-              Card sélectionnée
+              {t("style.selectedCard")}
             </h4>
             <button
               type="button"
@@ -246,12 +250,12 @@ export default function StylePanel({
               }
               className="btn btn-ghost btn-xs text-xs gap-1"
             >
-              <RotateCcw className="w-3 h-3" /> Réinitialiser
+              <RotateCcw className="w-3 h-3" /> {t("common.reset")}
             </button>
           </div>
 
           <ColorSwatchPicker
-            label={selectedCard.card_type === "sticker" ? "Couleur du sticker" : "Couleur de fond"}
+            label={selectedCard.card_type === "sticker" ? t("style.stickerColor") : t("style.cardBgColor")}
             value={selectedCard.background_color}
             fallback="#e5e9f0"
             onChange={(background_color) =>
@@ -263,7 +267,7 @@ export default function StylePanel({
           {selectedCard.card_type !== "sticker" && (
             <>
               <ColorSwatchPicker
-                label="Couleur de bordure"
+                label={t("style.borderColor")}
                 value={selectedCard.border_color}
                 fallback="#5e81ac"
                 onChange={(border_color) => onUpdateCard(selectedCard.id, { border_color })}
@@ -273,7 +277,7 @@ export default function StylePanel({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span>Bordure</span>
+                    <span>{t("style.border")}</span>
                     <span>{selectedCard.border_width ?? 2}px</span>
                   </div>
                   <input
@@ -290,7 +294,7 @@ export default function StylePanel({
                 </div>
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span>Arrondi</span>
+                    <span>{t("style.radius")}</span>
                     <span>{selectedCard.border_radius ?? 12}px</span>
                   </div>
                   <input
@@ -308,7 +312,7 @@ export default function StylePanel({
               </div>
 
               <div>
-                <label className="block text-xs font-medium mb-1">Ombre portée</label>
+                <label className="block text-xs font-medium mb-1">{t("style.shadow")}</label>
                 <div className="grid grid-cols-5 gap-1">
                   {(["none", "sm", "md", "lg", "xl"] as CardShadow[]).map((sh) => (
                     <button
@@ -329,7 +333,7 @@ export default function StylePanel({
 
           <div>
             <div className="flex justify-between text-xs mb-1">
-              <span>Transparence</span>
+              <span>{t("style.opacity")}</span>
               <span>{Math.round((selectedCard.opacity ?? 1) * 100)}%</span>
             </div>
             <input
@@ -348,7 +352,7 @@ export default function StylePanel({
           {(selectedCard.card_type === "text" || selectedCard.card_type === "image_text") && (
             <>
               <ColorSwatchPicker
-                label="Couleur du texte"
+                label={t("style.textColor")}
                 value={selectedCard.text_color}
                 fallback="#2e3440"
                 onChange={(text_color) => onUpdateCard(selectedCard.id, { text_color })}
@@ -356,7 +360,7 @@ export default function StylePanel({
               />
 
               <div>
-                <label className="block text-xs font-medium mb-1">Calligraphie / Police</label>
+                <label className="block text-xs font-medium mb-1">{t("style.font")}</label>
                 <select
                   className="select select-bordered select-sm w-full"
                   value={selectedCard.font_family || "sans"}
@@ -376,7 +380,7 @@ export default function StylePanel({
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span>Taille du texte</span>
+                  <span>{t("style.fontSize")}</span>
                   <span>{selectedCard.font_size ?? 16}px</span>
                 </div>
                 <input
@@ -465,26 +469,26 @@ export default function StylePanel({
       {selectedWire && (
         <section className="space-y-3 border-t border-base-300 pt-4">
           <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">
-            Fil sélectionné
+            {t("style.selectedWire")}
           </h4>
           <div>
-            <label className="block text-xs font-medium mb-1">Étiquette du fil</label>
+            <label className="block text-xs font-medium mb-1">{t("style.wireLabel")}</label>
             <input
               type="text"
-              placeholder="ex: Oui, Étape 2..."
+              placeholder="ex: Yes, Step 2..."
               value={selectedWire.label || ""}
               onChange={(e) => onUpdateWire(selectedWire.id, { label: e.target.value })}
               className="input input-bordered input-sm w-full"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">Flèches</label>
+            <label className="block text-xs font-medium mb-1">{t("style.wireArrows")}</label>
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
-                  { value: "none", label: "Aucune" },
-                  { value: "end", label: "Fin" },
-                  { value: "both", label: "Double" },
+                  { value: "none", label: t("style.arrowNone") },
+                  { value: "end", label: t("style.arrowEnd") },
+                  { value: "both", label: t("style.arrowBoth") },
                 ] as { value: ArrowMode; label: string }[]
               ).map(({ value, label }) => (
                 <button
@@ -501,20 +505,20 @@ export default function StylePanel({
             </div>
           </div>
           <ColorSwatchPicker
-            label="Couleur du fil"
+            label={t("style.wireColor")}
             value={selectedWire.color}
             fallback={project.wire_color || "#5e81ac"}
             onChange={(color) => onUpdateWire(selectedWire.id, { color })}
             onReset={() => onUpdateWire(selectedWire.id, { color: "" })}
           />
           <div>
-            <label className="block text-xs font-medium mb-1">Style du fil</label>
+            <label className="block text-xs font-medium mb-1">{t("style.wireStyle")}</label>
             <div className="grid grid-cols-3 gap-1.5">
               {(
                 [
-                  { value: "curved", label: "Courbé" },
-                  { value: "straight", label: "Droit" },
-                  { value: "dashed", label: "Pointillé" },
+                  { value: "curved", label: t("style.wireCurved") },
+                  { value: "straight", label: t("style.wireStraight") },
+                  { value: "dashed", label: t("style.wireDashed") },
                 ] as { value: WireStyle; label: string }[]
               ).map(({ value, label }) => (
                 <button
@@ -534,7 +538,7 @@ export default function StylePanel({
           </div>
           <div>
             <div className="flex justify-between text-xs mb-1">
-              <span>Épaisseur</span>
+              <span>{t("style.thickness")}</span>
               <span>{selectedWire.stroke_width ?? 3}px</span>
             </div>
             <input
@@ -555,7 +559,7 @@ export default function StylePanel({
       {/* Stickers */}
       <section className="space-y-2 border-t border-base-300 pt-4">
         <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">
-          Stickers ({STICKERS.length})
+          {t("style.stickers")} ({STICKERS.length})
         </h4>
         <div className="grid grid-cols-5 gap-1.5">
           {STICKERS.map(({ id, label, icon: Icon, defaultColor }) => (

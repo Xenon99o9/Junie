@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react"
+import type { Locale } from "./i18nContext"
 
 export type DashboardTab = "accueil" | "projets" | "communaute" | "apropos"
 
@@ -9,55 +10,170 @@ export type AppRoute =
   | { kind: "project"; projectId: number }
   | { kind: "shared"; token: string }
   | { kind: "collab"; token: string }
+  | { kind: "not_found"; path: string }
 
-export const TAB_PATHS: Record<DashboardTab, string> = {
-  accueil: "/accueil",
-  projets: "/projets",
-  communaute: "/communaute",
-  apropos: "/a-propos",
+export function buildRoutePath(route: AppRoute, locale: Locale): string {
+  const prefix = `/${locale}`
+  switch (route.kind) {
+    case "dashboard":
+      if (locale === "en") {
+        if (route.tab === "accueil") return `${prefix}/home`
+        if (route.tab === "projets") return `${prefix}/projects`
+        if (route.tab === "communaute") return `${prefix}/community`
+        return `${prefix}/about`
+      }
+      if (route.tab === "accueil") return `${prefix}/accueil`
+      if (route.tab === "projets") return `${prefix}/projets`
+      if (route.tab === "communaute") return `${prefix}/communaute`
+      return `${prefix}/a-propos`
+    case "auth":
+      if (locale === "en") {
+        return route.mode === "login" ? `${prefix}/login` : `${prefix}/signup`
+      }
+      return route.mode === "login" ? `${prefix}/connexion` : `${prefix}/inscription`
+    case "guest_canvas":
+      return locale === "en" ? `${prefix}/canvas` : `${prefix}/canevas`
+    case "project":
+      return locale === "en"
+        ? `${prefix}/project/${route.projectId}`
+        : `${prefix}/projet/${route.projectId}`
+    case "shared":
+      return locale === "en"
+        ? `${prefix}/share/${route.token}`
+        : `${prefix}/partage/${route.token}`
+    case "collab":
+      return `${prefix}/collab/${route.token}`
+    case "not_found":
+      return route.path
+  }
 }
 
-export function parseLocation(pathname: string, search: string): AppRoute {
+export function getTabPath(tab: DashboardTab, locale: Locale): string {
+  return buildRoutePath({ kind: "dashboard", tab }, locale)
+}
+
+export function parseLocation(
+  pathname: string,
+  search: string,
+): { route: AppRoute; urlLocale: Locale | null; needsCanonicalRedirect: boolean } {
   const params = new URLSearchParams(search)
 
-  // Backward compatibility with legacy ?share= and ?collab= query links
   const queryShare = params.get("share")
   if (queryShare) {
-    return { kind: "shared", token: queryShare }
+    return {
+      route: { kind: "shared", token: queryShare },
+      urlLocale: null,
+      needsCanonicalRedirect: true,
+    }
   }
   const queryCollab = params.get("collab")
   if (queryCollab) {
-    return { kind: "collab", token: queryCollab }
+    return {
+      route: { kind: "collab", token: queryCollab },
+      urlLocale: null,
+      needsCanonicalRedirect: true,
+    }
   }
 
-  const normalized = pathname.replace(/\/+$/, "") || "/"
-
-  if (normalized === "/" || normalized === "/accueil") {
-    return { kind: "dashboard", tab: "accueil" }
+  const trimmed = pathname.replace(/\/+$/, "") || "/"
+  if (trimmed === "/") {
+    return {
+      route: { kind: "dashboard", tab: "accueil" },
+      urlLocale: null,
+      needsCanonicalRedirect: true,
+    }
   }
-  if (normalized === "/projets") return { kind: "dashboard", tab: "projets" }
-  if (normalized === "/communaute") return { kind: "dashboard", tab: "communaute" }
-  if (normalized === "/a-propos") return { kind: "dashboard", tab: "apropos" }
-  if (normalized === "/connexion") return { kind: "auth", mode: "login" }
-  if (normalized === "/inscription") return { kind: "auth", mode: "register" }
-  if (normalized === "/canevas") return { kind: "guest_canvas" }
 
-  const projectMatch = normalized.match(/^\/projet\/(\d+)$/)
+  let urlLocale: Locale | null = null
+  let rest = trimmed
+  const localePrefix = trimmed.match(/^\/(fr|en)(\/.*)?$/)
+  if (localePrefix) {
+    urlLocale = localePrefix[1] as Locale
+    rest = localePrefix[2] || "/"
+  }
+
+  if (rest === "/" || rest === "/accueil" || rest === "/home") {
+    return {
+      route: { kind: "dashboard", tab: "accueil" },
+      urlLocale,
+      needsCanonicalRedirect: !urlLocale || rest === "/",
+    }
+  }
+  if (rest === "/projets" || rest === "/projects") {
+    return {
+      route: { kind: "dashboard", tab: "projets" },
+      urlLocale,
+      needsCanonicalRedirect: !urlLocale,
+    }
+  }
+  if (rest === "/communaute" || rest === "/community") {
+    return {
+      route: { kind: "dashboard", tab: "communaute" },
+      urlLocale,
+      needsCanonicalRedirect: !urlLocale,
+    }
+  }
+  if (rest === "/a-propos" || rest === "/about") {
+    return {
+      route: { kind: "dashboard", tab: "apropos" },
+      urlLocale,
+      needsCanonicalRedirect: !urlLocale,
+    }
+  }
+  if (rest === "/connexion" || rest === "/login") {
+    return {
+      route: { kind: "auth", mode: "login" },
+      urlLocale,
+      needsCanonicalRedirect: !urlLocale,
+    }
+  }
+  if (rest === "/inscription" || rest === "/signup") {
+    return {
+      route: { kind: "auth", mode: "register" },
+      urlLocale,
+      needsCanonicalRedirect: !urlLocale,
+    }
+  }
+  if (rest === "/canevas" || rest === "/canvas") {
+    return {
+      route: { kind: "guest_canvas" },
+      urlLocale,
+      needsCanonicalRedirect: !urlLocale,
+    }
+  }
+
+  const projectMatch = rest.match(/^\/(?:projet|project)\/(\d+)$/)
   if (projectMatch) {
-    return { kind: "project", projectId: Number(projectMatch[1]) }
+    return {
+      route: { kind: "project", projectId: Number(projectMatch[1]) },
+      urlLocale,
+      needsCanonicalRedirect: !urlLocale,
+    }
   }
 
-  const sharedMatch = normalized.match(/^\/partage\/([^/]+)$/)
+  const sharedMatch = rest.match(/^\/(?:partage|share)\/([^/]+)$/)
   if (sharedMatch) {
-    return { kind: "shared", token: sharedMatch[1] }
+    return {
+      route: { kind: "shared", token: sharedMatch[1] },
+      urlLocale,
+      needsCanonicalRedirect: !urlLocale,
+    }
   }
 
-  const collabMatch = normalized.match(/^\/collab\/([^/]+)$/)
+  const collabMatch = rest.match(/^\/collab\/([^/]+)$/)
   if (collabMatch) {
-    return { kind: "collab", token: collabMatch[1] }
+    return {
+      route: { kind: "collab", token: collabMatch[1] },
+      urlLocale,
+      needsCanonicalRedirect: !urlLocale,
+    }
   }
 
-  return { kind: "dashboard", tab: "accueil" }
+  return {
+    route: { kind: "not_found", path: trimmed },
+    urlLocale,
+    needsCanonicalRedirect: false,
+  }
 }
 
 export function navigateTo(path: string, replace = false) {
@@ -73,28 +189,34 @@ export function navigateTo(path: string, replace = false) {
   window.dispatchEvent(new PopStateEvent("popstate"))
 }
 
-export function useAppRoute(): AppRoute {
-  const [route, setRoute] = useState<AppRoute>(() =>
-    parseLocation(window.location.pathname, window.location.search),
+export function navigateRoute(route: AppRoute, locale: Locale, replace = false) {
+  navigateTo(buildRoutePath(route, locale), replace)
+}
+
+export function useAppRoute(locale: Locale): AppRoute {
+  const [route, setRoute] = useState<AppRoute>(
+    () => parseLocation(window.location.pathname, window.location.search).route,
   )
 
   useEffect(() => {
-    // Normalize legacy ?share= or ?collab= URLs into clean path URLs
-    const params = new URLSearchParams(window.location.search)
-    const share = params.get("share")
-    const collab = params.get("collab")
-    if (share) {
-      window.history.replaceState({}, document.title, `/partage/${share}`)
-    } else if (collab) {
-      window.history.replaceState({}, document.title, `/collab/${collab}`)
+    const sync = () => {
+      const parsed = parseLocation(window.location.pathname, window.location.search)
+      setRoute(parsed.route)
+      if (parsed.needsCanonicalRedirect && parsed.route.kind !== "not_found") {
+        const canonical = buildRoutePath(parsed.route, parsed.urlLocale ?? locale)
+        if (window.location.pathname !== canonical || window.location.search !== "") {
+          // Preserve OAuth callback query params if present
+          const params = new URLSearchParams(window.location.search)
+          if (!params.get("code")) {
+            window.history.replaceState({}, document.title, canonical)
+          }
+        }
+      }
     }
-
-    const onPopState = () => {
-      setRoute(parseLocation(window.location.pathname, window.location.search))
-    }
-    window.addEventListener("popstate", onPopState)
-    return () => window.removeEventListener("popstate", onPopState)
-  }, [])
+    sync()
+    window.addEventListener("popstate", sync)
+    return () => window.removeEventListener("popstate", sync)
+  }, [locale])
 
   return route
 }

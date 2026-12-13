@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react"
 import { Search, X } from "lucide-react"
 import type { Card } from "./types"
-import { useI18n } from "./i18n"
+import { useI18n } from "./i18nContext"
 
 interface SearchBarProps {
   cards: Card[]
