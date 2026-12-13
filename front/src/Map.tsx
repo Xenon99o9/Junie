@@ -55,6 +55,7 @@ type Props = {
   defaultWireColor?: string
   defaultWireStyle?: WireStyle
   focusTarget?: { x: number; y: number; seq: number } | null
+  cameraCommand?: { kind: "zoom_in" | "zoom_out" | "zoom_reset" | "fit"; seq: number } | null
   remoteCursors?: RemoteCursor[]
   onPointerMoveWorld?: (x: number, y: number) => void
   onRequestImageUrl?: (cardId: number, currentUrl: string) => void
@@ -148,6 +149,7 @@ const Map = ({
   defaultWireColor,
   defaultWireStyle = "curved",
   focusTarget,
+  cameraCommand,
   remoteCursors = [],
   onPointerMoveWorld,
   onRequestImageUrl,
@@ -179,6 +181,60 @@ const Map = ({
     cameraRef.current = nextCamera
     setCamera(nextCamera)
   }, [focusTarget])
+
+  const cardsRef = useRef(cards)
+  useEffect(() => {
+    cardsRef.current = cards
+  }, [cards])
+
+  useEffect(() => {
+    if (!cameraCommand) return
+    if (cameraCommand.kind === "zoom_in") {
+      const nextZoom = Math.min(Math.max(zoomRef.current * 1.2, 0.1), 5)
+      zoomRef.current = nextZoom
+      setZoom(nextZoom)
+    } else if (cameraCommand.kind === "zoom_out") {
+      const nextZoom = Math.min(Math.max(zoomRef.current / 1.2, 0.1), 5)
+      zoomRef.current = nextZoom
+      setZoom(nextZoom)
+    } else if (cameraCommand.kind === "zoom_reset") {
+      zoomRef.current = 1
+      setZoom(1)
+    } else if (cameraCommand.kind === "fit") {
+      const currentCards = cardsRef.current
+      if (currentCards.length === 0) {
+        zoomRef.current = 1
+        cameraRef.current = { x: 0, y: 0 }
+        setZoom(1)
+        setCamera({ x: 0, y: 0 })
+        return
+      }
+      let minX = Infinity
+      let maxX = -Infinity
+      let minY = Infinity
+      let maxY = -Infinity
+      for (const card of currentCards) {
+        minX = Math.min(minX, card.x - card.width / 2)
+        maxX = Math.max(maxX, card.x + card.width / 2)
+        minY = Math.min(minY, card.y - card.height / 2)
+        maxY = Math.max(maxY, card.y + card.height / 2)
+      }
+      const contentW = Math.max(120, maxX - minX + 160)
+      const contentH = Math.max(120, maxY - minY + 160)
+      const nextZoom = Math.min(
+        1.5,
+        Math.max(0.15, Math.min(window.innerWidth / contentW, window.innerHeight / contentH)),
+      )
+      const nextCamera = {
+        x: -((minX + maxX) / 2) * nextZoom,
+        y: -((minY + maxY) / 2) * nextZoom,
+      }
+      zoomRef.current = nextZoom
+      cameraRef.current = nextCamera
+      setZoom(nextZoom)
+      setCamera(nextCamera)
+    }
+  }, [cameraCommand])
 
   // Gestion du zoom (Ctrl+molette ou pincement trackpad)
   useEffect(() => {

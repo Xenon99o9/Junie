@@ -12,6 +12,7 @@ import {
   Search,
   Download,
   Upload,
+  Keyboard,
 } from "lucide-react"
 import type { CardType, Mode } from "./types"
 import { PROJECT_THEMES } from "./stickers"
@@ -25,6 +26,9 @@ type Props = {
   onDuplicateSelected: () => void
   snapToGrid: boolean
   onToggleSnapToGrid: () => void
+  collapsed: boolean
+  onToggleCollapsed: () => void
+  onOpenShortcuts: () => void
   onOpenSearch: () => void
   onExportPng: () => void
   onExportSvg: () => void
@@ -52,6 +56,9 @@ const ToolBar = ({
   onDuplicateSelected,
   snapToGrid,
   onToggleSnapToGrid,
+  collapsed,
+  onToggleCollapsed,
+  onOpenShortcuts,
   onOpenSearch,
   onExportPng,
   onExportSvg,
@@ -69,7 +76,6 @@ const ToolBar = ({
   shareToken,
   collabToken,
 }: Props) => {
-  const [collapsed, setCollapsed] = useState(false)
   const [shareCopied, setShareCopied] = useState(false)
   const [collabCopied, setCollabCopied] = useState(false)
   const importInputRef = useRef<HTMLInputElement | null>(null)
@@ -111,8 +117,8 @@ const ToolBar = ({
     return (
       <button
         type="button"
-        onClick={() => setCollapsed(false)}
-        title="Afficher la barre d'outils"
+        onClick={onToggleCollapsed}
+        title="Afficher la barre d'outils (H)"
         aria-label="Afficher la barre d'outils"
         className="btn btn-primary btn-sm fixed top-4 left-4 z-30 shadow-lg rounded-lg gap-1.5"
       >
@@ -130,8 +136,8 @@ const ToolBar = ({
         </button>
         <button
           type="button"
-          onClick={() => setCollapsed(true)}
-          title="Masquer la barre d'outils"
+          onClick={onToggleCollapsed}
+          title="Masquer la barre d'outils (H)"
           aria-label="Masquer la barre d'outils"
           className="btn btn-ghost btn-sm btn-square"
         >
@@ -177,17 +183,26 @@ const ToolBar = ({
       <button
         type="button"
         onClick={onToggleSnapToGrid}
-        className={`btn btn-sm rounded-lg gap-1.5 ${
+        title="Aimantation grille 20px (G)"
+        className={`btn btn-sm rounded-lg gap-1.5 justify-between ${
           snapToGrid ? "btn-primary" : "btn-ghost border border-base-300"
         }`}
       >
-        <Magnet className="w-3.5 h-3.5" />
-        Grille : {snapToGrid ? "ON (20px)" : "OFF"}
+        <span className="flex items-center gap-1.5">
+          <Magnet className="w-3.5 h-3.5" />
+          Grille : {snapToGrid ? "ON" : "OFF"}
+        </span>
+        <kbd className="kbd kbd-xs opacity-70">G</kbd>
       </button>
 
       <div className="flex flex-col gap-1.5">
-        <button className="btn btn-primary btn-sm rounded-lg" onClick={() => addCard("text")}>
-          + Card Texte
+        <button
+          className="btn btn-primary btn-sm rounded-lg justify-between"
+          title="Nouvelle carte texte (N)"
+          onClick={() => addCard("text")}
+        >
+          <span>+ Card Texte</span>
+          <kbd className="kbd kbd-xs bg-primary-content/20 border-0 text-primary-content">N</kbd>
         </button>
         <button className="btn btn-outline btn-primary btn-sm rounded-lg" onClick={() => addCard("image")}>
           + Card Image
@@ -198,21 +213,25 @@ const ToolBar = ({
       </div>
 
       <button
-        className={`btn btn-sm rounded-lg ${
+        title="Basculer mode Relier / Classique (C / V)"
+        className={`btn btn-sm rounded-lg justify-between ${
           mode === "connect" ? "btn-accent" : "btn-ghost border border-base-300"
         }`}
         onClick={changeMode}
       >
-        {mode === "connect" ? "Mode : Lier (actif)" : "Relier des cartes"}
+        <span>{mode === "connect" ? "Mode : Relier" : "Relier des cartes"}</span>
+        <kbd className="kbd kbd-xs opacity-75">C</kbd>
       </button>
 
       <button
-        className={`btn btn-sm rounded-lg ${
+        title="Ouvrir Personnalisation & Stickers (P)"
+        className={`btn btn-sm rounded-lg justify-between ${
           stylePanelOpen ? "btn-accent" : "btn-ghost border border-base-300"
         }`}
         onClick={onToggleStylePanel}
       >
-        Personnalisation & Stickers
+        <span>Personnalisation</span>
+        <kbd className="kbd kbd-xs opacity-75">P</kbd>
       </button>
 
       {shareToken && (
@@ -329,13 +348,18 @@ const ToolBar = ({
         }}
       />
 
-      <div className="mt-auto text-xs opacity-60 space-y-1 pt-4">
-        <div>Zoom : Ctrl + molette</div>
-        <div>Lasso : Shift + glisser</div>
-        <div>Rechercher : Ctrl + F</div>
-        <div>Dupliquer : Ctrl + D</div>
-        <div>Annuler / Rétablir : Ctrl+Z / Ctrl+Y</div>
-        <div>Options : Clic droit</div>
+      <div className="mt-auto pt-4 space-y-2">
+        <button
+          type="button"
+          onClick={onOpenShortcuts}
+          className="btn btn-xs btn-ghost border border-base-300 w-full justify-between rounded-lg"
+        >
+          <span className="flex items-center gap-1.5">
+            <Keyboard className="w-3.5 h-3.5" />
+            Raccourcis clavier
+          </span>
+          <kbd className="kbd kbd-xs">?</kbd>
+        </button>
       </div>
     </div>
   )

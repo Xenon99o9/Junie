@@ -4,6 +4,7 @@ import Map from "./Map"
 import ToolBar from "./ToolBar"
 import StylePanel from "./StylePanel"
 import SearchBar from "./SearchBar"
+import ShortcutsModal from "./ShortcutsModal"
 import ProjectPreloader from "./ProjectPreloader"
 import DashboardLayout from "./DashboardLayout"
 import {
@@ -120,10 +121,16 @@ function App() {
   const [selectedWire, setSelectedWire] = useState<number | null>(null)
   const [snapToGrid, setSnapToGrid] = useState(false)
   const [stylePanelOpen, setStylePanelOpen] = useState(false)
+  const [toolbarCollapsed, setToolbarCollapsed] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [focusTarget, setFocusTarget] = useState<{ x: number; y: number; seq: number } | null>(
     null,
   )
+  const [cameraCommand, setCameraCommand] = useState<{
+    kind: "zoom_in" | "zoom_out" | "zoom_reset" | "fit"
+    seq: number
+  } | null>(null)
   const [undoStack, setUndoStack] = useState<HistoryAction[]>([])
   const [redoStack, setRedoStack] = useState<HistoryAction[]>([])
   const [wireError, setWireError] = useState<string | null>(null)
@@ -1061,15 +1068,23 @@ function App() {
     [isLocalOnly, wires, removeWire],
   )
 
-  useEffect(() => {
-    if (modeMenu !== "canevas") return
+  const triggerCameraCommand = useCallback(
+    (kind: "zoom_in" | "zoom_out" | "zoom_reset" | "fit") => {
+      setCameraCommand((prev) => ({ kind, seq: (prev?.seq ?? 0) + 1 }))
+    },
+    [],
+  )
 
-    const onKeyDown = (event: KeyboardEvent) => {
+  const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
+
+  useEffect(() => {
+    keyHandlerRef.current = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       if (
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
           target.isContentEditable)
       ) {
         return
@@ -1081,6 +1096,10 @@ function App() {
       if (mod && key === "f") {
         event.preventDefault()
         setSearchOpen(true)
+      } else if (mod && key === "a") {
+        event.preventDefault()
+        setSelectedIds(cards.map((c) => c.id))
+        setSelectedWire(null)
       } else if (mod && key === "z" && !event.shiftKey) {
         event.preventDefault()
         handleUndo()
@@ -1100,12 +1119,103 @@ function App() {
         for (const id of toDelete) {
           void removeCard(id)
         }
+      } else if (event.key === "Escape") {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false)
+        } else if (searchOpen) {
+          setSearchOpen(false)
+        } else if (mode === "connect") {
+          setMode("select")
+          pushToast("Mode classique (sélection) activé.", "info")
+        } else if (selectedIds.length > 0 || selectedWire !== null) {
+          setSelectedIds([])
+          setSelectedWire(null)
+        } else if (stylePanelOpen) {
+          setStylePanelOpen(false)
+        }
+      } else if (!mod && !event.altKey) {
+        if (key === "c") {
+          event.preventDefault()
+          setMode((prev) => {
+            const next = prev === "connect" ? "select" : "connect"
+            if (next === "connect") {
+              setSelectedIds([])
+              pushToast("Mode : Relier les cartes (V ou Échap pour revenir).", "info")
+            } else {
+              pushToast("Mode classique (sélection) activé.", "info")
+            }
+            return next
+          })
+        } else if (key === "v") {
+          event.preventDefault()
+          if (mode !== "select") {
+            setMode("select")
+            pushToast("Mode classique (sélection) activé.", "info")
+          }
+        } else if (key === "n") {
+          event.preventDefault()
+          void addCard("text")
+        } else if (key === "g") {
+          event.preventDefault()
+          setSnapToGrid((prev) => {
+            const next = !prev
+            pushToast(
+              next ? "Aimantation grille activée (20px)." : "Aimantation grille désactivée.",
+              "info",
+            )
+            return next
+          })
+        } else if (key === "p") {
+          event.preventDefault()
+          setStylePanelOpen((prev) => !prev)
+        } else if (key === "h") {
+          event.preventDefault()
+          setToolbarCollapsed((prev) => !prev)
+        } else if (event.key === "?") {
+          event.preventDefault()
+          setShortcutsOpen((prev) => !prev)
+        } else if (key === "f") {
+          event.preventDefault()
+          triggerCameraCommand("fit")
+        } else if (event.key === "+" || event.key === "=") {
+          event.preventDefault()
+          triggerCameraCommand("zoom_in")
+        } else if (event.key === "-") {
+          event.preventDefault()
+          triggerCameraCommand("zoom_out")
+        } else if (event.key === "0") {
+          event.preventDefault()
+          triggerCameraCommand("zoom_reset")
+        } else if (
+          selectedIds.length > 0 &&
+          ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)
+        ) {
+          event.preventDefault()
+          const step = snapToGrid ? 20 : event.shiftKey ? 1 : 10
+          const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0
+          const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0
+          const moving = cards.filter((c) => selectedIds.includes(c.id))
+          if (moving.length > 0) {
+            const prevPositions = moving.map((c) => ({ id: c.id, x: c.x, y: c.y }))
+            const nextPositions = moving.map((c) => ({
+              id: c.id,
+              x: c.x + dx,
+              y: c.y + dy,
+            }))
+            updateCardsPositions(nextPositions)
+            saveCardsPositions(nextPositions, prevPositions)
+          }
+        }
       }
     }
+  })
 
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [modeMenu, handleUndo, handleRedo, duplicateSelectedCards, selectedIds, selectedWire, removeCard])
+  useEffect(() => {
+    if (modeMenu !== "canevas") return
+    const listener = (event: KeyboardEvent) => keyHandlerRef.current(event)
+    window.addEventListener("keydown", listener)
+    return () => window.removeEventListener("keydown", listener)
+  }, [modeMenu])
 
   const addWire = async (fromId: number, fromSide: Side, toId: number, toSide: Side) => {
     if (activeProjectId === null) return
@@ -1503,6 +1613,18 @@ function App() {
           </div>
         )
       )}
+      {mode === "connect" && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full bg-accent text-accent-content px-4 py-1.5 text-xs font-semibold shadow-lg">
+          <span>Mode : Relier les cartes — glissez entre deux pastilles</span>
+          <button
+            type="button"
+            onClick={() => setMode("select")}
+            className="underline opacity-90 hover:opacity-100 ml-1"
+          >
+            Quitter (V / Échap)
+          </button>
+        </div>
+      )}
       <Map
         cards={cards}
         selectedIds={selectedIds}
@@ -1531,6 +1653,7 @@ function App() {
         defaultWireColor={activeProject?.wire_color}
         defaultWireStyle={activeProject?.wire_style}
         focusTarget={focusTarget}
+        cameraCommand={cameraCommand}
         remoteCursors={Object.values(remoteCursors)}
         onPointerMoveWorld={liveSocketToken ? sendCursor : undefined}
         onRequestImageUrl={(cardId, currentUrl) => {
@@ -1591,6 +1714,9 @@ function App() {
         onDuplicateSelected={() => void duplicateSelectedCards()}
         snapToGrid={snapToGrid}
         onToggleSnapToGrid={() => setSnapToGrid((prev) => !prev)}
+        collapsed={toolbarCollapsed}
+        onToggleCollapsed={() => setToolbarCollapsed((prev) => !prev)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
         onExportPng={() => {
           if (activeProject) {
@@ -1673,6 +1799,7 @@ function App() {
         toasts={toasts}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
+      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
       {dialog && <DialogModal dialog={dialog} onClose={() => setDialog(null)} />}
     </div>
   )
