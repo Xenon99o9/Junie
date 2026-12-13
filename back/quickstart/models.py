@@ -19,6 +19,7 @@ class Project(models.Model):
     background_color = models.CharField(max_length=32, blank=True, default='')
     wire_color = models.CharField(max_length=32, blank=True, default='')
     share_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    collab_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):

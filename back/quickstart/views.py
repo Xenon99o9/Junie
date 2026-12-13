@@ -1,3 +1,5 @@
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from django.conf import settings
 from django.contrib.auth.models import Group, User
 from django.db.models import Q
@@ -8,6 +10,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+from .consumers import collab_group_name
 from .models import Card, Friendship, Project, Wire
 from .oauth import (
     OAuthError,
@@ -51,24 +54,73 @@ class GroupViewSet(viewsets.ModelViewSet):
     
 
 
+def _get_collab_project(request) -> Project | None:
+    token = (request.headers.get("X-Collab-Token") or "").strip()
+    if not token:
+        return None
+    try:
+        return Project.objects.filter(collab_token=token).first()
+    except Exception:
+        return None
+
+
+def broadcast_project_event(project: Project, event_type: str, payload: dict):
+    channel_layer = get_channel_layer()
+    if channel_layer is None:
+        return
+    async_to_sync(channel_layer.group_send)(
+        collab_group_name(str(project.collab_token)),
+        {
+            "type": "collab.event",
+            "event_type": event_type,
+            "payload": payload,
+        },
+    )
+
+
+class IsAuthenticatedOrCollabToken(permissions.BasePermission):
+    def has_permission(self, request, view):
+        if request.user and request.user.is_authenticated:
+            return True
+        return _get_collab_project(request) is not None
+
+
 class ProjectViewSet(viewsets.ModelViewSet):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsAuthenticatedOrCollabToken]
     pagination_class = None
 
     def get_queryset(self):
+        collab_project = _get_collab_project(self.request)
+        if collab_project is not None:
+            return Project.objects.filter(pk=collab_project.pk)
+        if not self.request.user.is_authenticated:
+            return Project.objects.none()
         return Project.objects.filter(owner=self.request.user).order_by("-updated_at", "-id")
 
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
 
+    def perform_update(self, serializer):
+        project = serializer.save()
+        broadcast_project_event(
+            project,
+            "project_updated",
+            ProjectSerializer(project, context={"request": self.request}).data,
+        )
+
 
 class ProjectScopedMixin:
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsAuthenticatedOrCollabToken]
     pagination_class = None
 
     def get_queryset(self):
+        collab_project = _get_collab_project(self.request)
+        if collab_project is not None:
+            return super().get_queryset().filter(project=collab_project)
+        if not self.request.user.is_authenticated:
+            return super().get_queryset().none()
         qs = super().get_queryset().filter(project__owner=self.request.user)
         project_id = self.request.query_params.get("project")
         if project_id is not None:
@@ -81,10 +133,54 @@ class CardViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
     serializer_class = CardSerializer
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
 
+    def perform_create(self, serializer):
+        card = serializer.save()
+        broadcast_project_event(
+            card.project,
+            "card_created",
+            CardSerializer(card, context={"request": self.request}).data,
+        )
+
+    def perform_update(self, serializer):
+        card = serializer.save()
+        broadcast_project_event(
+            card.project,
+            "card_updated",
+            CardSerializer(card, context={"request": self.request}).data,
+        )
+
+    def perform_destroy(self, instance):
+        project = instance.project
+        card_id = instance.id
+        instance.delete()
+        broadcast_project_event(project, "card_deleted", {"id": card_id})
+
 
 class WireViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
     queryset = Wire.objects.all()
     serializer_class = WireSerializer
+
+    def perform_create(self, serializer):
+        wire = serializer.save()
+        broadcast_project_event(
+            wire.project,
+            "wire_created",
+            WireSerializer(wire, context={"request": self.request}).data,
+        )
+
+    def perform_update(self, serializer):
+        wire = serializer.save()
+        broadcast_project_event(
+            wire.project,
+            "wire_updated",
+            WireSerializer(wire, context={"request": self.request}).data,
+        )
+
+    def perform_destroy(self, instance):
+        project = instance.project
+        wire_id = instance.id
+        instance.delete()
+        broadcast_project_event(project, "wire_deleted", {"id": wire_id})
 
 class RegisterView(generics.CreateAPIView):
     queryset = User.objects.all()
@@ -335,6 +431,25 @@ class SharedProjectDetailView(APIView):
 
     def get(self, request, share_token):
         project = get_object_or_404(Project, share_token=share_token)
+        return Response(
+            {
+                "project": ProjectSerializer(project, context={"request": request}).data,
+                "cards": CardSerializer(
+                    project.cards.all(), many=True, context={"request": request}
+                ).data,
+                "wires": WireSerializer(
+                    project.wires.all(), many=True, context={"request": request}
+                ).data,
+            }
+        )
+
+
+class CollabProjectDetailView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def get(self, request, collab_token):
+        project = get_object_or_404(Project, collab_token=collab_token)
         return Response(
             {
                 "project": ProjectSerializer(project, context={"request": request}).data,
