@@ -160,3 +160,29 @@ export function apiFetchDelete(resource: string, id: number) {
     () => `Erreur lors de la suppression de ${resource} (ID: ${id})`,
   )
 }
+
+export function apiFetchPatch(endpoint: string, data: unknown) {
+  return apiRequest(
+    endpoint,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+    (response, details) => {
+      const base = `Erreur lors de la mise à jour (HTTP ${response.status})`
+      return details ? `${base}: ${details}` : base
+    },
+  )
+}
+
+export function apiFetchDeletePath(endpoint: string) {
+  return apiRequest(
+    endpoint,
+    { method: "DELETE" },
+    (response, details) => {
+      const base = `Erreur lors de la suppression (HTTP ${response.status})`
+      return details ? `${base}: ${details}` : base
+    },
+  )
+}

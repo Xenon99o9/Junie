@@ -2,26 +2,31 @@ import { useState, useEffect, useCallback } from "react"
 import Map from "./Map"
 import ToolBar from "./ToolBar"
 import DashboardLayout from "./DashboardLayout"
-import type { Card, Wire, Mode, Side } from "./types"
+import type { Card, Wire, Mode, Side, Projet, UserProfile } from "./types"
 import {
   apiFetchGet,
   apiFetchPost,
   apiFetchDelete,
   apiFetchUpdate,
+  apiFetchPatch,
+  apiFetchDeletePath,
   clearAuthTokens,
   hasStoredSession,
   setAuthExpiredListener,
 } from "./fetch"
 import AuthPage from "./AuthPage"
 
-const DEFAULT_PROJECT_ID = 1
-
 const getErrorMessage = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback
 
 function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(() => hasStoredSession())
+  const [user, setUser] = useState<UserProfile | null>(null)
   const [modeMenu, setModeMenu] = useState<"menu" | "canevas">("menu")
+
+  const [projects, setProjects] = useState<Projet[]>([])
+  const [activeProjectId, setActiveProjectId] = useState<number | null>(null)
+  const [projectError, setProjectError] = useState<string | null>(null)
 
   const [cards, setCards] = useState<Card[]>([])
   const [wires, setWires] = useState<Wire[]>([])
@@ -35,7 +40,10 @@ function App() {
   const handleLogout = useCallback(() => {
     clearAuthTokens()
     setIsAuthenticated(false)
+    setUser(null)
     setModeMenu("menu")
+    setProjects([])
+    setActiveProjectId(null)
     setCards([])
     setWires([])
     setSelected(null)
@@ -47,14 +55,59 @@ function App() {
     return () => setAuthExpiredListener(null)
   }, [handleLogout])
 
+  const loadProjects = useCallback(async () => {
+    try {
+      const data: Projet[] = await apiFetchGet("projects/")
+      setProjects(data)
+      setProjectError(null)
+    } catch (error) {
+      setProjectError(getErrorMessage(error, "Erreur lors du chargement des projets"))
+    }
+  }, [])
+
   useEffect(() => {
     if (!isAuthenticated) return
     let active = true
 
-    apiFetchGet("wires/")
-      .then((response: { results: Wire[] }) => {
+    apiFetchGet("me/")
+      .then((profile: UserProfile) => {
         if (active) {
-          setWires(response.results.filter((wire) => wire.project === DEFAULT_PROJECT_ID))
+          setUser(profile)
+        }
+      })
+      .catch(() => {
+        // Handled by auth expiration listener if 401
+      })
+
+    apiFetchGet("projects/")
+      .then((data: Projet[]) => {
+        if (active) {
+          setProjects(data)
+          setProjectError(null)
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setProjectError(getErrorMessage(error, "Erreur lors du chargement des projets"))
+        }
+      })
+
+    return () => {
+      active = false
+    }
+  }, [isAuthenticated])
+
+  useEffect(() => {
+    if (!isAuthenticated || activeProjectId === null) {
+      return
+    }
+    let active = true
+
+    apiFetchGet(`wires/?project=${activeProjectId}`)
+      .then((data: Wire[]) => {
+        if (active) {
+          setWires(data)
+          setWireError(null)
         }
       })
       .catch((error: unknown) => {
@@ -63,10 +116,11 @@ function App() {
         }
       })
 
-    apiFetchGet("cards/")
-      .then((response: { results: Card[] }) => {
+    apiFetchGet(`cards/?project=${activeProjectId}`)
+      .then((data: Card[]) => {
         if (active) {
-          setCards(response.results.filter((card) => card.project === DEFAULT_PROJECT_ID))
+          setCards(data)
+          setCardError(null)
         }
       })
       .catch((error: unknown) => {
@@ -78,7 +132,66 @@ function App() {
     return () => {
       active = false
     }
-  }, [isAuthenticated])
+  }, [isAuthenticated, activeProjectId])
+
+  const openProject = useCallback((projectId: number) => {
+    setCards([])
+    setWires([])
+    setSelected(null)
+    setSelectedWire(null)
+    setActiveProjectId(projectId)
+    setModeMenu("canevas")
+  }, [])
+
+  const createProject = useCallback(
+    async (title?: string) => {
+      const nextTitle = (title ?? "").trim() || `Nouveau projet ${projects.length + 1}`
+      try {
+        const created: Projet = await apiFetchPost("projects/", {
+          title: nextTitle,
+          description: "",
+          public: false,
+        })
+        setProjects((prev) => [created, ...prev])
+        setProjectError(null)
+        openProject(created.id)
+      } catch (error) {
+        setProjectError(getErrorMessage(error, "Erreur lors de la création du projet"))
+      }
+    },
+    [projects.length, openProject],
+  )
+
+  const renameProject = useCallback(async (projectId: number, title: string) => {
+    const trimmed = title.trim()
+    if (!trimmed) return
+    try {
+      const updated: Projet = await apiFetchUpdate("projects", projectId, { title: trimmed })
+      setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)))
+      setProjectError(null)
+    } catch (error) {
+      setProjectError(getErrorMessage(error, "Erreur lors du renommage du projet"))
+    }
+  }, [])
+
+  const deleteProject = useCallback(
+    async (projectId: number) => {
+      try {
+        await apiFetchDelete("projects", projectId)
+        setProjects((prev) => prev.filter((p) => p.id !== projectId))
+        if (activeProjectId === projectId) {
+          setActiveProjectId(null)
+          setCards([])
+          setWires([])
+          setModeMenu("menu")
+        }
+        setProjectError(null)
+      } catch (error) {
+        setProjectError(getErrorMessage(error, "Erreur lors de la suppression du projet"))
+      }
+    },
+    [activeProjectId],
+  )
 
   const removeWire = useCallback(async (id: number) => {
     try {
@@ -134,8 +247,9 @@ function App() {
   ) => saveCardPatch(id, { x, y, width, height })
 
   const addCard = async () => {
+    if (activeProjectId === null) return
     const defaultCard = {
-      project: DEFAULT_PROJECT_ID,
+      project: activeProjectId,
       text: "Text",
       x: 0,
       y: 0,
@@ -169,6 +283,7 @@ function App() {
   }
 
   const addWire = async (fromId: number, fromSide: Side, toId: number, toSide: Side) => {
+    if (activeProjectId === null) return
     const duplicate = wires.some(
       (wire) =>
         (wire.fromId === fromId &&
@@ -184,7 +299,7 @@ function App() {
 
     try {
       const savedWire: Wire = await apiFetchPost("wires/", {
-        project: DEFAULT_PROJECT_ID,
+        project: activeProjectId,
         fromId,
         fromSide,
         toId,
@@ -212,14 +327,40 @@ function App() {
     return () => window.removeEventListener("keydown", handleKeyDown, true)
   }, [selectedWire, removeWire])
 
+  const updateProfile = useCallback(async (data: { username: string; email: string }) => {
+    const updated: UserProfile = await apiFetchPatch("me/", data)
+    setUser(updated)
+  }, [])
+
+  const changePassword = useCallback(async (oldPassword: string, newPassword: string) => {
+    await apiFetchPost("me/password/", {
+      old_password: oldPassword,
+      new_password: newPassword,
+    })
+  }, [])
+
+  const deleteAccount = useCallback(async () => {
+    await apiFetchDeletePath("me/")
+    handleLogout()
+  }, [handleLogout])
+
   if (!isAuthenticated) {
     return <AuthPage onLoginSuccess={() => setIsAuthenticated(true)} />
   }
 
-  if (modeMenu === "menu") {
+  if (modeMenu === "menu" || activeProjectId === null) {
     return (
       <DashboardLayout
-        onOuvrirCanevas={() => setModeMenu("canevas")}
+        user={user}
+        projets={projects}
+        error={projectError}
+        onOuvrirProjet={openProject}
+        onCreerProjet={createProject}
+        onRenommerProjet={renameProject}
+        onSupprimerProjet={deleteProject}
+        onUpdateProfile={updateProfile}
+        onChangePassword={changePassword}
+        onDeleteAccount={deleteAccount}
         onLogout={handleLogout}
       />
     )
@@ -266,7 +407,10 @@ function App() {
         mode={mode}
         setMode={setMode}
         setSelected={setSelected}
-        onRetourMenu={() => setModeMenu("menu")}
+        onRetourMenu={() => {
+          setModeMenu("menu")
+          void loadProjects()
+        }}
       />
     </div>
   )

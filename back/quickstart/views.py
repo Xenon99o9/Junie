@@ -1,12 +1,16 @@
 from django.contrib.auth.models import Group, User
-from rest_framework import generics, permissions, viewsets
+from rest_framework import generics, permissions, status, viewsets
+from rest_framework.response import Response
+from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .models import Card, Project, Wire
 from .serializers import (
     CardSerializer,
+    ChangePasswordSerializer,
     EmailOrUsernameTokenObtainPairSerializer,
     GroupSerializer,
+    ProfileSerializer,
     ProjectSerializer,
     RegisterSerializer,
     UserSerializer,
@@ -36,16 +40,38 @@ class GroupViewSet(viewsets.ModelViewSet):
 
 
 class ProjectViewSet(viewsets.ModelViewSet):
-    queryset = Project.objects.all() # Quelles données on manipule ?
-    serializer_class = ProjectSerializer # Comment on les traduit ?
-    
-class CardViewSet(viewsets.ModelViewSet):
-    queryset = Card.objects.all() 
-    serializer_class = CardSerializer 
-    
-class WireViewSet(viewsets.ModelViewSet):
-    queryset = Wire.objects.all() 
-    serializer_class = WireSerializer 
+    queryset = Project.objects.all()
+    serializer_class = ProjectSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    pagination_class = None
+
+    def get_queryset(self):
+        return Project.objects.filter(owner=self.request.user).order_by("-updated_at", "-id")
+
+    def perform_create(self, serializer):
+        serializer.save(owner=self.request.user)
+
+
+class ProjectScopedMixin:
+    permission_classes = [permissions.IsAuthenticated]
+    pagination_class = None
+
+    def get_queryset(self):
+        qs = super().get_queryset().filter(project__owner=self.request.user)
+        project_id = self.request.query_params.get("project")
+        if project_id is not None:
+            qs = qs.filter(project_id=project_id)
+        return qs
+
+
+class CardViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
+    queryset = Card.objects.all()
+    serializer_class = CardSerializer
+
+
+class WireViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
+    queryset = Wire.objects.all()
+    serializer_class = WireSerializer
 
 class RegisterView(generics.CreateAPIView):
     queryset = User.objects.all()
@@ -58,3 +84,22 @@ class LoginView(TokenObtainPairView):
     serializer_class = EmailOrUsernameTokenObtainPairSerializer
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+
+
+class MeView(generics.RetrieveUpdateDestroyAPIView):
+    serializer_class = ProfileSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_object(self):
+        return self.request.user
+
+
+class ChangePasswordView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        request.user.set_password(serializer.validated_data["new_password"])
+        request.user.save()
+        return Response({"detail": "Mot de passe mis à jour."}, status=status.HTTP_200_OK)

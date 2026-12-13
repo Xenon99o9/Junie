@@ -2,10 +2,20 @@ import { useState } from 'react';
 import { Home, Folder, LogOut } from 'lucide-react';
 import PageAccueil from './PageAccueil';
 import PageMesProjets from './PageMesProjets';
-import type { Projet } from './types';
+import AccountModal from './AccountModal';
+import type { Projet, UserProfile } from './types';
 
 interface DashboardLayoutProps {
-  onOuvrirCanevas: () => void;
+  user: UserProfile | null;
+  projets: Projet[];
+  error: string | null;
+  onOuvrirProjet: (projectId: number) => void;
+  onCreerProjet: (title?: string) => Promise<void>;
+  onRenommerProjet: (projectId: number, title: string) => Promise<void>;
+  onSupprimerProjet: (projectId: number) => Promise<void>;
+  onUpdateProfile: (data: { username: string; email: string }) => Promise<void>;
+  onChangePassword: (oldPassword: string, newPassword: string) => Promise<void>;
+  onDeleteAccount: () => Promise<void>;
   onLogout: () => void;
 }
 
@@ -16,16 +26,37 @@ const NAV_ITEMS: { id: ActivePage; label: string; icon: typeof Home }[] = [
   { id: 'projets', label: 'Mes projets', icon: Folder },
 ];
 
-export default function DashboardLayout({ onOuvrirCanevas, onLogout }: DashboardLayoutProps) {
+function getInitials(username: string): string {
+  const cleaned = username.trim();
+  if (!cleaned) return '?';
+  const parts = cleaned.split(/[\s._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase();
+}
+
+export default function DashboardLayout({
+  user,
+  projets,
+  error,
+  onOuvrirProjet,
+  onCreerProjet,
+  onRenommerProjet,
+  onSupprimerProjet,
+  onUpdateProfile,
+  onChangePassword,
+  onDeleteAccount,
+  onLogout,
+}: DashboardLayoutProps) {
   const [pageActive, setPageActive] = useState<ActivePage>('accueil');
-  const [projets] = useState<Projet[]>([]);
+  const [accountOpen, setAccountOpen] = useState(false);
 
   return (
     <div className="flex h-screen bg-gray-50 text-gray-800">
-      {/* BARRE DE MENU (Sidebar) */}
       <aside className="w-64 bg-white border-r border-gray-200 flex flex-col">
         <div className="p-6">
-          <h1 className="text-2xl font-bold text-indigo-600">MonCanevas</h1>
+          <h1 className="text-2xl font-bold text-indigo-600">Junie</h1>
         </div>
 
         <nav className="flex-1 px-4 space-y-2">
@@ -54,22 +85,63 @@ export default function DashboardLayout({ onOuvrirCanevas, onLogout }: Dashboard
         </div>
       </aside>
 
-      {/* ZONE DE CONTENU DYNAMIQUE */}
       <main className="flex-1 flex flex-col overflow-hidden">
-        <header className="h-16 flex items-center px-8 bg-white border-b border-gray-200 shrink-0">
+        <header className="h-16 flex items-center justify-between px-8 bg-white border-b border-gray-200 shrink-0">
           <span className="font-medium text-gray-600">
             {pageActive === 'accueil' ? 'Tableau de bord' : 'Gestion des projets'}
           </span>
+
+          {user && (
+            <button
+              type="button"
+              onClick={() => setAccountOpen(true)}
+              title="Gérer mon compte"
+              className="flex items-center gap-3 rounded-full pl-1.5 pr-3 py-1 hover:bg-gray-100 transition-colors"
+            >
+              <span className="w-9 h-9 rounded-full bg-indigo-600 text-white font-semibold text-sm flex items-center justify-center shadow-sm">
+                {getInitials(user.username)}
+              </span>
+              <span className="text-sm font-medium text-gray-700 hidden sm:inline">
+                {user.username}
+              </span>
+            </button>
+          )}
         </header>
+
+        {error && (
+          <div role="alert" className="mx-8 mt-4 rounded-lg bg-red-100 px-4 py-2 text-sm text-red-800">
+            {error}
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto">
           {pageActive === 'accueil' ? (
-            <PageAccueil onOuvrirCanevas={onOuvrirCanevas} />
+            <PageAccueil
+              projets={projets}
+              onCreerProjet={onCreerProjet}
+              onOuvrirProjet={onOuvrirProjet}
+            />
           ) : (
-            <PageMesProjets projets={projets} onOuvrirCanevas={onOuvrirCanevas} />
+            <PageMesProjets
+              projets={projets}
+              onOuvrirProjet={onOuvrirProjet}
+              onCreerProjet={onCreerProjet}
+              onRenommerProjet={onRenommerProjet}
+              onSupprimerProjet={onSupprimerProjet}
+            />
           )}
         </div>
       </main>
+
+      {accountOpen && user && (
+        <AccountModal
+          user={user}
+          onClose={() => setAccountOpen(false)}
+          onUpdateProfile={onUpdateProfile}
+          onChangePassword={onChangePassword}
+          onDeleteAccount={onDeleteAccount}
+        />
+      )}
     </div>
   );
 }
