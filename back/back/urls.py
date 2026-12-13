@@ -31,6 +31,7 @@ router.register(r'cards', views.CardViewSet)
 router.register(r'wires', views.WireViewSet)
 
 urlpatterns = [
+    path("api/users/search/", views.UserSearchView.as_view(), name="user_search"),
     path("api/", include(router.urls)),
     path("api-auth/", include("rest_framework.urls", namespace="rest_framework")),
     path('api/register/', views.RegisterView.as_view(), name='register'),

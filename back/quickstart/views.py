@@ -13,6 +13,7 @@ from .serializers import (
     ProfileSerializer,
     ProjectSerializer,
     RegisterSerializer,
+    SoftUserSerializer,
     UserSerializer,
     WireSerializer,
 )
@@ -103,3 +104,20 @@ class ChangePasswordView(APIView):
         request.user.set_password(serializer.validated_data["new_password"])
         request.user.save()
         return Response({"detail": "Mot de passe mis à jour."}, status=status.HTTP_200_OK)
+
+
+class UserSearchView(generics.ListAPIView):
+    serializer_class = SoftUserSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    pagination_class = None
+
+    def get_queryset(self):
+        query = (
+            self.request.query_params.get("q")
+            or self.request.query_params.get("search")
+            or ""
+        ).strip()
+        qs = User.objects.all().order_by("username")
+        if query:
+            qs = qs.filter(username__icontains=query)
+        return qs[:20]

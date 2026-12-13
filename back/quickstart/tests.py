@@ -254,3 +254,27 @@ class AccountManagementTests(APITestCase):
         res_del = self.client.delete(self.me_url)
         self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+
+
+class UserSearchTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(
+            username="alice_dev", email="alice@example.com", password="StrongPassword!2026"
+        )
+        self.bob = User.objects.create_user(
+            username="bob_design", email="bob@example.com", password="StrongPassword!2026"
+        )
+        self.url = reverse("user_search")
+
+    def test_user_search_requires_authentication(self):
+        res = self.client.get(self.url)
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_user_search_returns_only_id_and_username(self):
+        self.client.force_authenticate(user=self.alice)
+        res = self.client.get(f"{self.url}?q=bob")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res.data), 1)
+        self.assertEqual(set(res.data[0].keys()), {"id", "username"})
+        self.assertEqual(res.data[0]["id"], self.bob.id)
+        self.assertEqual(res.data[0]["username"], "bob_design")
