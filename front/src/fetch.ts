@@ -1,5 +1,32 @@
-export const API_BASE_URL = "http://localhost:8000/api/"
-export const WS_BASE_URL = "ws://localhost:8000/ws/"
+function ensureTrailingSlash(url: string): string {
+  return url.endsWith("/") ? url : `${url}/`
+}
+
+function resolveApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim()
+  if (configured) {
+    return ensureTrailingSlash(configured)
+  }
+  if (import.meta.env.PROD && typeof window !== "undefined") {
+    return `${window.location.origin}/api/`
+  }
+  return "http://localhost:8000/api/"
+}
+
+function resolveWsBaseUrl(): string {
+  const configured = (import.meta.env.VITE_WS_BASE_URL as string | undefined)?.trim()
+  if (configured) {
+    return ensureTrailingSlash(configured)
+  }
+  if (import.meta.env.PROD && typeof window !== "undefined") {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
+    return `${protocol}//${window.location.host}/ws/`
+  }
+  return "ws://localhost:8000/ws/"
+}
+
+export const API_BASE_URL = resolveApiBaseUrl()
+export const WS_BASE_URL = resolveWsBaseUrl()
 
 const ACCESS_TOKEN_KEY = "access_token"
 const REFRESH_TOKEN_KEY = "refresh_token"

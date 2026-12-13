@@ -12,6 +12,7 @@ db.sqlite3
 __pycache__/
 *.py[cod]
 .pytest_cache/
+staticfiles/
 
 # Fichiers d'environnement (sécurité)
 .env
