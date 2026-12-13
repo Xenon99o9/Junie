@@ -1,11 +1,15 @@
 from django.contrib.auth.models import Group, User
-from rest_framework import permissions, viewsets, generics
-from .serializers import RegisterSerializer
+from rest_framework import generics, permissions, viewsets
 
-from quickstart.serializers import GroupSerializer, UserSerializer
-
-from .models import Project, Card, Wire
-from .serializers import ProjectSerializer, CardSerializer, WireSerializer
+from .models import Card, Project, Wire
+from .serializers import (
+    CardSerializer,
+    GroupSerializer,
+    ProjectSerializer,
+    RegisterSerializer,
+    UserSerializer,
+    WireSerializer,
+)
 
 
 class UserViewSet(viewsets.ModelViewSet):

@@ -18,6 +18,8 @@ export type Projet = {
 
 export type Side = "n" | "s" | "e" | "w"
 
+export type Direction = Side | "nw" | "ne" | "sw" | "se"
+
 export type Wire = {
   id: number
   project: number
