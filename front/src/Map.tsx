@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react"
 import CardItem from "./CardItem"
 import ContextMenu, { type ContextMenuState } from "./ContextMenu"
 import Minimap from "./Minimap"
+import type { RemoteCursor } from "./useCollabSocket"
 import type {
   ArrowMode,
   BackgroundPattern,
@@ -54,6 +55,9 @@ type Props = {
   defaultWireColor?: string
   defaultWireStyle?: WireStyle
   focusTarget?: { x: number; y: number; seq: number } | null
+  remoteCursors?: RemoteCursor[]
+  onPointerMoveWorld?: (x: number, y: number) => void
+  onRequestImageUrl?: (cardId: number, currentUrl: string) => void
 }
 
 type LassoRect = {
@@ -144,6 +148,9 @@ const Map = ({
   defaultWireColor,
   defaultWireStyle = "curved",
   focusTarget,
+  remoteCursors = [],
+  onPointerMoveWorld,
+  onRequestImageUrl,
 }: Props) => {
   const [camera, setCamera] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
@@ -440,6 +447,12 @@ const Map = ({
         setContextMenu(null)
         quandPointeurEnfonceSurFond(e)
       }}
+      onPointerMove={(e) => {
+        if (onPointerMoveWorld) {
+          const pos = screenToWorld(e.clientX, e.clientY)
+          onPointerMoveWorld(pos.x, pos.y)
+        }
+      }}
       onContextMenu={handleMapContextMenu}
       onClick={(e) => {
         setContextMenu(null)
@@ -612,6 +625,7 @@ const Map = ({
             saveCardText={saveCardText}
             uploadCardImage={uploadCardImage}
             saveCardImageUrl={saveCardImageUrl}
+            onRequestImageUrl={onRequestImageUrl}
             updateCardPositionAndSize={updateCardPositionAndSize}
             saveCardPositionAndSize={saveCardPositionAndSize}
             removeCard={removeCard}
@@ -619,6 +633,33 @@ const Map = ({
             onStartConnect={handleStartConnect}
             onContextMenu={handleCardContextMenu}
           />
+        ))}
+
+        {/* Curseurs temps réel des collaborateurs */}
+        {remoteCursors.map((cursor) => (
+          <div
+            key={cursor.id}
+            style={{
+              left: `${cursor.x}px`,
+              top: `${cursor.y}px`,
+            }}
+            className="absolute z-50 pointer-events-none transition-all duration-75"
+          >
+            <svg width="20" height="20" viewBox="0 0 20 20" className="-translate-x-0.5 -translate-y-0.5 drop-shadow">
+              <path
+                d="M2 2 L16 9 L10 11 L8 17 Z"
+                fill={cursor.color}
+                stroke="#ffffff"
+                strokeWidth="1.5"
+              />
+            </svg>
+            <span
+              style={{ backgroundColor: cursor.color }}
+              className="inline-block ml-3 -mt-1 px-2 py-0.5 rounded-full text-[11px] font-semibold text-white shadow whitespace-nowrap"
+            >
+              {cursor.name}
+            </span>
+          </div>
         ))}
       </div>
 

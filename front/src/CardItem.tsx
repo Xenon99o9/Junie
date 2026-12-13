@@ -16,6 +16,7 @@ type Props = {
   saveCardText: (id: number, text: string, previousText?: string) => void
   uploadCardImage: (id: number, file: File) => void
   saveCardImageUrl: (id: number, imageUrl: string) => void
+  onRequestImageUrl?: (id: number, currentUrl: string) => void
   updateCardPositionAndSize: (id: number, x: number, y: number, width: number, height: number) => void
   saveCardPositionAndSize: (
     id: number,
@@ -65,6 +66,7 @@ const CardItem = ({
   saveCardText,
   uploadCardImage,
   saveCardImageUrl,
+  onRequestImageUrl,
   updateCardPositionAndSize,
   saveCardPositionAndSize,
   removeCard,
@@ -276,9 +278,13 @@ const CardItem = ({
                   type="button"
                   title="Définir une URL d'image"
                   onClick={() => {
-                    const url = window.prompt("URL de l'image :", card.image_url || "")
-                    if (url !== null) {
-                      saveCardImageUrl(card.id, url.trim())
+                    if (onRequestImageUrl) {
+                      onRequestImageUrl(card.id, card.image_url || "")
+                    } else {
+                      const url = window.prompt("URL de l'image :", card.image_url || "")
+                      if (url !== null) {
+                        saveCardImageUrl(card.id, url.trim())
+                      }
                     }
                   }}
                   className="p-1.5 rounded bg-base-100/90 text-base-content hover:bg-base-100 shadow"

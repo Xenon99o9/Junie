@@ -1,10 +1,17 @@
 import { useState, useEffect, useCallback, useRef } from "react"
+import { CheckCircle2, Loader2, AlertCircle } from "lucide-react"
 import Map from "./Map"
 import ToolBar from "./ToolBar"
 import StylePanel from "./StylePanel"
 import SearchBar from "./SearchBar"
 import ProjectPreloader from "./ProjectPreloader"
 import DashboardLayout from "./DashboardLayout"
+import {
+  DialogModal,
+  ToastStack,
+  type DialogRequest,
+  type ToastItem,
+} from "./ToastAndDialog"
 import { useCollabSocket, type CollabEvent } from "./useCollabSocket"
 import { DEFAULT_THEME } from "./stickers"
 import { getTemplateById, type TemplateId } from "./templates"
@@ -121,6 +128,30 @@ function App() {
   const [redoStack, setRedoStack] = useState<HistoryAction[]>([])
   const [wireError, setWireError] = useState<string | null>(null)
   const [cardError, setCardError] = useState<string | null>(null)
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle")
+  const [toasts, setToasts] = useState<ToastItem[]>([])
+  const [dialog, setDialog] = useState<DialogRequest | null>(null)
+  const toastIdRef = useRef(1)
+
+  const pushToast = useCallback((message: string, kind: ToastItem["kind"] = "info") => {
+    const id = toastIdRef.current++
+    setToasts((prev) => [...prev.slice(-3), { id, kind, message }])
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id))
+    }, 3200)
+  }, [])
+
+  const trackSave = useCallback(async <T,>(promise: Promise<T>): Promise<T> => {
+    setSaveStatus("saving")
+    try {
+      const result = await promise
+      setSaveStatus("saved")
+      return result
+    } catch (error) {
+      setSaveStatus("error")
+      throw error
+    }
+  }, [])
 
   const toggleCardSelection = useCallback((id: number, shiftKey: boolean) => {
     setSelectedWire(null)
@@ -336,11 +367,12 @@ function App() {
           : null)
       : null
 
-  const { participants: collabParticipants, connected: collabConnected } = useCollabSocket(
-    liveSocketToken,
-    user?.username || "Invité",
-    handleCollabEvent,
-  )
+  const {
+    participants: collabParticipants,
+    remoteCursors,
+    connected: collabConnected,
+    sendCursor,
+  } = useCollabSocket(liveSocketToken, user?.username || "Invité", handleCollabEvent)
 
   useEffect(() => {
     if (
@@ -620,7 +652,7 @@ function App() {
 
   const saveCardPatch = (id: number, patch: Partial<Card>) => {
     if (isLocalOnly) return
-    apiFetchUpdate("cards", id, patch)
+    void trackSave(apiFetchUpdate("cards", id, patch))
       .then(() => setCardError(null))
       .catch((error: unknown) => {
         setCardError(getErrorMessage(error, "Erreur lors de la mise à jour de la card"))
@@ -1272,13 +1304,19 @@ function App() {
       return
     }
 
-    if (
-      hadGuestWork &&
-      window.confirm(
-        "Vous avez des éléments dans votre canevas invité. Voulez-vous les importer dans un nouveau projet sauvegardé ?",
-      )
-    ) {
-      void importGuestCanvas(guestSnap, guestCards, guestWires)
+    if (hadGuestWork) {
+      setDialog({
+        kind: "confirm",
+        title: "Importer votre canevas invité ?",
+        message:
+          "Vous avez des éléments dans votre canevas invité. Voulez-vous les importer dans un nouveau projet sauvegardé ?",
+        confirmLabel: "Importer",
+        onConfirm: () => {
+          void importGuestCanvas(guestSnap, guestCards, guestWires).then(() =>
+            pushToast("Canevas invité importé dans votre compte.", "success"),
+          )
+        },
+      })
     } else if (activeProjectId === GUEST_PROJECT_ID) {
       setActiveProjectId(null)
       setModeMenu("menu")
@@ -1360,6 +1398,7 @@ function App() {
       setCards((prev) => [...createdCards, ...prev])
       setWires((prev) => [...prev, ...createdWires])
       setCardError(null)
+      pushToast(`${createdCards.length} carte(s) importée(s) depuis JSON.`, "success")
     } catch (error) {
       setCardError(getErrorMessage(error, "Erreur lors de l'import JSON"))
     }
@@ -1492,7 +1531,45 @@ function App() {
         defaultWireColor={activeProject?.wire_color}
         defaultWireStyle={activeProject?.wire_style}
         focusTarget={focusTarget}
+        remoteCursors={Object.values(remoteCursors)}
+        onPointerMoveWorld={liveSocketToken ? sendCursor : undefined}
+        onRequestImageUrl={(cardId, currentUrl) => {
+          setDialog({
+            kind: "prompt",
+            title: "URL de l'image",
+            message: "Saisissez l'adresse d'une image publique (PNG, JPEG, WebP, GIF).",
+            initialValue: currentUrl,
+            placeholder: "https://...",
+            confirmLabel: "Appliquer",
+            onConfirm: (value) => {
+              saveCardImageUrl(cardId, value.trim())
+              pushToast("Image mise à jour.", "success")
+            },
+          })
+        }}
       />
+      {!isLocalOnly && saveStatus !== "idle" && (
+        <div className="fixed bottom-4 left-4 z-30 flex items-center gap-1.5 rounded-full bg-base-100/95 backdrop-blur border border-base-300 px-3 py-1.5 text-xs font-medium shadow-md">
+          {saveStatus === "saving" && (
+            <>
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+              <span>Sauvegarde...</span>
+            </>
+          )}
+          {saveStatus === "saved" && (
+            <>
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Enregistré</span>
+            </>
+          )}
+          {saveStatus === "error" && (
+            <>
+              <AlertCircle className="w-3.5 h-3.5 text-red-600" />
+              <span className="text-red-600">Erreur de sauvegarde</span>
+            </>
+          )}
+        </div>
+      )}
       {errorAlerts.map(
         ({ key, message, topClass }) =>
           message && (
@@ -1517,16 +1594,24 @@ function App() {
         onOpenSearch={() => setSearchOpen(true)}
         onExportPng={() => {
           if (activeProject) {
-            void exportBoardAsPng(activeProject, cards, wires).catch((err: unknown) =>
-              setCardError(getErrorMessage(err, "Erreur lors de l'export PNG")),
-            )
+            void exportBoardAsPng(activeProject, cards, wires)
+              .then(() => pushToast("Export PNG téléchargé.", "success"))
+              .catch((err: unknown) =>
+                setCardError(getErrorMessage(err, "Erreur lors de l'export PNG")),
+              )
           }
         }}
         onExportSvg={() => {
-          if (activeProject) exportBoardAsSvg(activeProject, cards, wires)
+          if (activeProject) {
+            exportBoardAsSvg(activeProject, cards, wires)
+            pushToast("Export SVG téléchargé.", "success")
+          }
         }}
         onExportJson={() => {
-          if (activeProject) exportBoardAsJson(activeProject, cards, wires)
+          if (activeProject) {
+            exportBoardAsJson(activeProject, cards, wires)
+            pushToast("Export JSON téléchargé.", "success")
+          }
         }}
         onImportJson={(file) => void importBoardJson(file)}
         onRetourMenu={() => {
@@ -1584,6 +1669,11 @@ function App() {
           onAddSticker={(stickerId, defaultColor) => void addSticker(stickerId, defaultColor)}
         />
       )}
+      <ToastStack
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
+      {dialog && <DialogModal dialog={dialog} onClose={() => setDialog(null)} />}
     </div>
   )
 }

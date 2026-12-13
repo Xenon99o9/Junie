@@ -31,6 +31,7 @@ export default function PageMesProjets({
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [confirmDeleteProject, setConfirmDeleteProject] = useState<Projet | null>(null);
 
   const handleShare = async (projet: Projet) => {
     if (!projet.share_token) return;
@@ -57,9 +58,7 @@ export default function PageMesProjets({
   };
 
   const handleDelete = (projet: Projet) => {
-    if (window.confirm(`Supprimer le projet "${projet.title}" ?`)) {
-      void onSupprimerProjet(projet.id);
-    }
+    setConfirmDeleteProject(projet);
   };
 
   return (
@@ -203,6 +202,43 @@ export default function PageMesProjets({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {confirmDeleteProject && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setConfirmDeleteProject(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-bold text-gray-900">Supprimer le projet</h3>
+            <p className="text-sm text-gray-600">
+              Voulez-vous supprimer définitivement "{confirmDeleteProject.title}" ?
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteProject(null)}
+                className="px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = confirmDeleteProject.id;
+                  setConfirmDeleteProject(null);
+                  void onSupprimerProjet(id);
+                }}
+                className="px-4 py-2 text-sm font-semibold bg-red-600 text-white hover:bg-red-700 rounded-lg"
+              >
+                Supprimer
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
