@@ -1,16 +1,24 @@
 import { useState, useRef, useEffect } from "react"
 import CardItem from "./CardItem"
 import ContextMenu, { type ContextMenuState } from "./ContextMenu"
+import Minimap from "./Minimap"
 import type { BackgroundPattern, Card, CardType, Side, Mode, Wire, WireStyle } from "./types"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
 
+type CardPositionSnapshot = { id: number; x: number; y: number }
+
 type Props = {
   cards: Card[]
-  selected: number | null
-  setSelected: (id: number | null) => void
+  selectedIds: number[]
+  setSelectedIds: (ids: number[]) => void
+  toggleCardSelection: (id: number, shiftKey: boolean) => void
+  snapToGrid: boolean
   addCardAt: (cardType: CardType, x: number, y: number) => void
-  updateCardPosition: (id: number, x: number, y: number) => void
-  saveCardPosition: (id: number, x: number, y: number, previous?: { x: number; y: number }) => void
+  updateCardsPositions: (positions: CardPositionSnapshot[]) => void
+  saveCardsPositions: (
+    nextPositions: CardPositionSnapshot[],
+    previousPositions: CardPositionSnapshot[],
+  ) => void
   updateCardText: (id: number, text: string) => void
   saveCardText: (id: number, text: string, previousText?: string) => void
   uploadCardImage: (id: number, file: File) => void
@@ -37,6 +45,17 @@ type Props = {
   defaultWireColor?: string
   defaultWireStyle?: WireStyle
 }
+
+type LassoRect = {
+  startX: number
+  startY: number
+  currentX: number
+  currentY: number
+} | null
+
+const GRID_STEP = 20
+const snapCoord = (value: number, enabled: boolean) =>
+  enabled ? Math.round(value / GRID_STEP) * GRID_STEP : value
 
 type DraftWire = {
   fromId: number
@@ -89,11 +108,13 @@ const buildWirePath = (
 
 const Map = ({
   cards,
-  selected,
-  setSelected,
+  selectedIds,
+  setSelectedIds,
+  toggleCardSelection,
+  snapToGrid,
   addCardAt,
-  updateCardPosition,
-  saveCardPosition,
+  updateCardsPositions,
+  saveCardsPositions,
   updateCardText,
   saveCardText,
   uploadCardImage,
@@ -117,6 +138,7 @@ const Map = ({
   const [zoom, setZoom] = useState(1)
   const [draftWire, setDraftWire] = useState<DraftWire>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
+  const [lasso, setLasso] = useState<LassoRect>(null)
 
   // Références miroir pour accéder aux valeurs à jour dans les écouteurs fenêtre
   const cameraRef = useRef(camera)
@@ -168,31 +190,45 @@ const Map = ({
     e.stopPropagation()
     if (e.button !== 0 || mode === "connect") return
 
-    if (selected !== cardId) {
-      setSelected(cardId)
+    let dragIds: number[]
+    if (e.shiftKey) {
+      return
+    } else if (selectedIds.includes(cardId)) {
+      dragIds = selectedIds
+    } else {
+      dragIds = [cardId]
+      setSelectedIds([cardId])
     }
+    setSelectedWire(null)
 
-    const currentCard = cards.find((card) => card.id === cardId)
-    if (!currentCard) return
+    const movingCards = cards.filter((card) => dragIds.includes(card.id))
+    if (movingCards.length === 0) return
 
     const startSourisX = e.clientX
     const startSourisY = e.clientY
-    const startObjetX = currentCard.x
-    const startObjetY = currentCard.y
-    let finalX = startObjetX
-    let finalY = startObjetY
+    const startPositions: CardPositionSnapshot[] = movingCards.map((c) => ({
+      id: c.id,
+      x: c.x,
+      y: c.y,
+    }))
+    let latestPositions = startPositions
     let moved = false
 
     attachWindowPointerDrag(
       (moveEvent) => {
-        finalX = startObjetX + (moveEvent.clientX - startSourisX) / zoomRef.current
-        finalY = startObjetY + (moveEvent.clientY - startSourisY) / zoomRef.current
+        const dx = (moveEvent.clientX - startSourisX) / zoomRef.current
+        const dy = (moveEvent.clientY - startSourisY) / zoomRef.current
+        latestPositions = startPositions.map((pos) => ({
+          id: pos.id,
+          x: snapCoord(pos.x + dx, snapToGrid),
+          y: snapCoord(pos.y + dy, snapToGrid),
+        }))
         moved = true
-        updateCardPosition(cardId, finalX, finalY)
+        updateCardsPositions(latestPositions)
       },
       () => {
         if (moved) {
-          saveCardPosition(cardId, finalX, finalY, { x: startObjetX, y: startObjetY })
+          saveCardsPositions(latestPositions, startPositions)
         }
       },
     )
@@ -201,8 +237,42 @@ const Map = ({
   const quandPointeurEnfonceSurFond = (e: React.PointerEvent) => {
     if (e.button !== 0) return
 
-    setSelected(null)
     setSelectedWire(null)
+
+    // Shift + drag sur le fond : sélection au lasso
+    if (e.shiftKey) {
+      const startX = e.clientX
+      const startY = e.clientY
+      let endX = startX
+      let endY = startY
+      setLasso({ startX, startY, currentX: startX, currentY: startY })
+
+      attachWindowPointerDrag(
+        (moveEv) => {
+          endX = moveEv.clientX
+          endY = moveEv.clientY
+          setLasso({ startX, startY, currentX: endX, currentY: endY })
+        },
+        () => {
+          const p1 = screenToWorld(Math.min(startX, endX), Math.min(startY, endY))
+          const p2 = screenToWorld(Math.max(startX, endX), Math.max(startY, endY))
+          const hitIds = cards
+            .filter((card) => {
+              const left = card.x - card.width / 2
+              const right = card.x + card.width / 2
+              const top = card.y - card.height / 2
+              const bottom = card.y + card.height / 2
+              return right >= p1.x && left <= p2.x && bottom >= p1.y && top <= p2.y
+            })
+            .map((card) => card.id)
+          setSelectedIds(hitIds)
+          setLasso(null)
+        },
+      )
+      return
+    }
+
+    setSelectedIds([])
 
     const sourisDepartX = e.clientX
     const sourisDepartY = e.clientY
@@ -266,7 +336,9 @@ const Map = ({
   const handleCardContextMenu = (cardId: number, e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    setSelected(cardId)
+    if (!selectedIds.includes(cardId)) {
+      setSelectedIds([cardId])
+    }
     setSelectedWire(null)
     setContextMenu({
       kind: "card",
@@ -285,6 +357,45 @@ const Map = ({
   const resetZoom = () => {
     zoomRef.current = 1
     setZoom(1)
+  }
+
+  const navigateToWorld = (worldX: number, worldY: number) => {
+    const nextCamera = { x: -worldX * zoomRef.current, y: -worldY * zoomRef.current }
+    cameraRef.current = nextCamera
+    setCamera(nextCamera)
+  }
+
+  const fitToView = () => {
+    if (cards.length === 0) {
+      zoomRef.current = 1
+      cameraRef.current = { x: 0, y: 0 }
+      setZoom(1)
+      setCamera({ x: 0, y: 0 })
+      return
+    }
+    let minX = Infinity
+    let maxX = -Infinity
+    let minY = Infinity
+    let maxY = -Infinity
+    for (const card of cards) {
+      minX = Math.min(minX, card.x - card.width / 2)
+      maxX = Math.max(maxX, card.x + card.width / 2)
+      minY = Math.min(minY, card.y - card.height / 2)
+      maxY = Math.max(maxY, card.y + card.height / 2)
+    }
+    const contentW = Math.max(120, maxX - minX + 160)
+    const contentH = Math.max(120, maxY - minY + 160)
+    const nextZoom = Math.min(
+      1.5,
+      Math.max(0.15, Math.min(window.innerWidth / contentW, window.innerHeight / contentH)),
+    )
+    const centerX = (minX + maxX) / 2
+    const centerY = (minY + maxY) / 2
+    const nextCamera = { x: -centerX * nextZoom, y: -centerY * nextZoom }
+    zoomRef.current = nextZoom
+    cameraRef.current = nextCamera
+    setZoom(nextZoom)
+    setCamera(nextCamera)
   }
 
   const cardsById = new globalThis.Map(cards.map((card) => [card.id, card]))
@@ -309,9 +420,11 @@ const Map = ({
         quandPointeurEnfonceSurFond(e)
       }}
       onContextMenu={handleMapContextMenu}
-      onClick={() => {
+      onClick={(e) => {
         setContextMenu(null)
-        setSelected(null)
+        if (!e.shiftKey) {
+          setSelectedIds([])
+        }
         setSelectedWire(null)
       }}
       onClickCapture={() => setSelectedWire(null)}
@@ -347,7 +460,7 @@ const Map = ({
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
                   event.stopPropagation()
-                  setSelected(null)
+                  setSelectedIds([])
                   setSelectedWire(wire.id)
                 }}
               >
@@ -398,8 +511,9 @@ const Map = ({
             key={card.id}
             card={card}
             zoom={zoom}
-            selected={selected}
-            setSelected={setSelected}
+            snapToGrid={snapToGrid}
+            isSelected={selectedIds.includes(card.id)}
+            onSelect={toggleCardSelection}
             onPointerDown={handlePointerDown}
             updateCardText={updateCardText}
             saveCardText={saveCardText}
@@ -414,6 +528,30 @@ const Map = ({
           />
         ))}
       </div>
+
+      {lasso && (
+        <div
+          style={{
+            left: `${Math.min(lasso.startX, lasso.currentX)}px`,
+            top: `${Math.min(lasso.startY, lasso.currentY)}px`,
+            width: `${Math.abs(lasso.currentX - lasso.startX)}px`,
+            height: `${Math.abs(lasso.currentY - lasso.startY)}px`,
+          }}
+          className="fixed z-40 border-2 border-primary bg-primary/15 rounded pointer-events-none"
+        />
+      )}
+
+      <Minimap
+        cards={cards}
+        selectedIds={selectedIds}
+        camera={camera}
+        zoom={zoom}
+        onNavigateToWorld={navigateToWorld}
+        onZoomIn={() => adjustZoom(1.2)}
+        onZoomOut={() => adjustZoom(1 / 1.2)}
+        onZoomReset={resetZoom}
+        onFitToView={fitToView}
+      />
 
       {contextMenu && (
         <ContextMenu

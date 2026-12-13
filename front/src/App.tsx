@@ -55,10 +55,15 @@ function getCollabTokenFromUrl(): string | null {
   return new URLSearchParams(window.location.search).get("collab")
 }
 
-type UndoAction =
-  | { target: "card"; id: number; previous: Partial<Card> }
-  | { target: "project"; id: number; previous: Partial<Projet> }
-  | { target: "wire"; id: number; previous: Partial<Wire> }
+type HistoryAction =
+  | { target: "card"; id: number; previous: Partial<Card>; next: Partial<Card> }
+  | {
+      target: "cards_move"
+      previous: { id: number; x: number; y: number }[]
+      next: { id: number; x: number; y: number }[]
+    }
+  | { target: "project"; id: number; previous: Partial<Projet>; next: Partial<Projet> }
+  | { target: "wire"; id: number; previous: Partial<Wire>; next: Partial<Wire> }
 
 function pickPreviousFields<T extends Record<string, unknown>>(
   current: T,
@@ -96,12 +101,25 @@ function App() {
   const [wires, setWires] = useState<Wire[]>([])
   const [mode, setMode] = useState<Mode>("select")
 
-  const [selected, setSelected] = useState<number | null>(null)
+  const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [selectedWire, setSelectedWire] = useState<number | null>(null)
+  const [snapToGrid, setSnapToGrid] = useState(false)
   const [stylePanelOpen, setStylePanelOpen] = useState(false)
-  const [undoStack, setUndoStack] = useState<UndoAction[]>([])
+  const [undoStack, setUndoStack] = useState<HistoryAction[]>([])
+  const [redoStack, setRedoStack] = useState<HistoryAction[]>([])
   const [wireError, setWireError] = useState<string | null>(null)
   const [cardError, setCardError] = useState<string | null>(null)
+
+  const toggleCardSelection = useCallback((id: number, shiftKey: boolean) => {
+    setSelectedWire(null)
+    if (shiftKey) {
+      setSelectedIds((prev) =>
+        prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+      )
+    } else {
+      setSelectedIds([id])
+    }
+  }, [])
 
   const localIdCounterRef = useRef(-1)
   const nextLocalId = () => {
@@ -115,8 +133,9 @@ function App() {
   const isCollabView = Boolean(collabToken && collabProject)
   const isLocalOnly = !isCollabView && (isGuest || activeProjectId === GUEST_PROJECT_ID || isSharedView)
 
-  const pushUndo = useCallback((action: UndoAction) => {
+  const pushHistory = useCallback((action: HistoryAction) => {
     setUndoStack((prev) => [...prev.slice(-(MAX_UNDO_HISTORY - 1)), action])
+    setRedoStack([])
   }, [])
 
   const handleLogout = useCallback(() => {
@@ -128,9 +147,10 @@ function App() {
     setActiveProjectId(null)
     setCards([])
     setWires([])
-    setSelected(null)
+    setSelectedIds([])
     setSelectedWire(null)
     setUndoStack([])
+    setRedoStack([])
   }, [])
 
   useEffect(() => {
@@ -357,9 +377,10 @@ function App() {
           setCards([])
           setWires([])
         }
-        setSelected(null)
+        setSelectedIds([])
         setSelectedWire(null)
         setUndoStack([])
+        setRedoStack([])
       }
       setActiveProjectId(projectId)
       setModeMenu("canevas")
@@ -509,19 +530,28 @@ function App() {
       })
   }
 
-  const updateCardPosition = (id: number, x: number, y: number) =>
-    patchCardLocal(id, { x, y })
+  const updateCardsPositions = (positions: { id: number; x: number; y: number }[]) => {
+    const byId = new globalThis.Map(positions.map((p) => [p.id, p]))
+    setCards((prevCards) =>
+      prevCards.map((card) => {
+        const next = byId.get(card.id)
+        return next ? { ...card, x: next.x, y: next.y } : card
+      }),
+    )
+  }
 
-  const saveCardPosition = (
-    id: number,
-    x: number,
-    y: number,
-    previous?: { x: number; y: number },
+  const saveCardsPositions = (
+    nextPositions: { id: number; x: number; y: number }[],
+    previousPositions: { id: number; x: number; y: number }[],
   ) => {
-    if (previous) {
-      pushUndo({ target: "card", id, previous })
+    pushHistory({
+      target: "cards_move",
+      previous: previousPositions,
+      next: nextPositions,
+    })
+    for (const pos of nextPositions) {
+      saveCardPatch(pos.id, { x: pos.x, y: pos.y })
     }
-    saveCardPatch(id, { x, y })
   }
 
   const updateCardText = (id: number, text: string) =>
@@ -529,7 +559,7 @@ function App() {
 
   const saveCardText = (id: number, text: string, previousText?: string) => {
     if (previousText !== undefined) {
-      pushUndo({ target: "card", id, previous: { text: previousText } })
+      pushHistory({ target: "card", id, previous: { text: previousText }, next: { text } })
     }
     saveCardPatch(id, { text })
   }
@@ -559,7 +589,12 @@ function App() {
   const updateCardStyle = (id: number, patch: Partial<Card>) => {
     const current = cards.find((c) => c.id === id)
     if (current) {
-      pushUndo({ target: "card", id, previous: pickPreviousFields(current, patch) })
+      pushHistory({
+        target: "card",
+        id,
+        previous: pickPreviousFields(current, patch),
+        next: patch,
+      })
     }
     patchCardLocal(id, patch)
     saveCardPatch(id, patch)
@@ -568,34 +603,44 @@ function App() {
   const updateProjectStyle = (patch: Partial<Projet>) => {
     if (activeProjectId === null) return
     if (isSharedView && sharedProject) {
-      pushUndo({
+      pushHistory({
         target: "project",
         id: sharedProject.id,
         previous: pickPreviousFields(sharedProject, patch),
+        next: patch,
       })
       setSharedProject((prev) => (prev ? { ...prev, ...patch } : prev))
       return
     }
     if (isLocalOnly) {
-      pushUndo({
+      pushHistory({
         target: "project",
         id: activeProjectId,
         previous: pickPreviousFields(guestProject, patch),
+        next: patch,
       })
       setGuestProject((prev) => ({ ...prev, ...patch }))
       return
     }
-    const current = projects.find((p) => p.id === activeProjectId)
+    const current =
+      isCollabView && collabProject
+        ? collabProject
+        : projects.find((p) => p.id === activeProjectId)
     if (current) {
-      pushUndo({
+      pushHistory({
         target: "project",
         id: activeProjectId,
         previous: pickPreviousFields(current, patch),
+        next: patch,
       })
     }
-    setProjects((prev) =>
-      prev.map((p) => (p.id === activeProjectId ? { ...p, ...patch } : p)),
-    )
+    if (isCollabView) {
+      setCollabProject((prev) => (prev ? { ...prev, ...patch } : prev))
+    } else {
+      setProjects((prev) =>
+        prev.map((p) => (p.id === activeProjectId ? { ...p, ...patch } : p)),
+      )
+    }
     apiFetchUpdate("projects", activeProjectId, patch)
       .then(() => setProjectError(null))
       .catch((error: unknown) => {
@@ -606,7 +651,12 @@ function App() {
   const updateWireStyle = (id: number, patch: Partial<Wire>) => {
     const current = wires.find((w) => w.id === id)
     if (current) {
-      pushUndo({ target: "wire", id, previous: pickPreviousFields(current, patch) })
+      pushHistory({
+        target: "wire",
+        id,
+        previous: pickPreviousFields(current, patch),
+        next: patch,
+      })
     }
     setWires((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)))
     if (isLocalOnly) return
@@ -634,13 +684,13 @@ function App() {
     if (isLocalOnly) {
       const localCard: Card = { id: nextLocalId(), ...payload }
       setCards((prevCards) => [localCard, ...prevCards])
-      setSelected(localCard.id)
+      setSelectedIds([localCard.id])
       return
     }
     try {
       const savedCard: Card = await apiFetchPost("cards/", payload)
       setCards((prevCards) => [savedCard, ...prevCards])
-      setSelected(savedCard.id)
+      setSelectedIds([savedCard.id])
       setCardError(null)
     } catch (error) {
       setCardError(getErrorMessage(error, "Erreur lors de l'ajout du sticker"))
@@ -664,7 +714,7 @@ function App() {
     previous?: { x: number; y: number; width: number; height: number },
   ) => {
     if (previous) {
-      pushUndo({ target: "card", id, previous })
+      pushHistory({ target: "card", id, previous, next: { x, y, width, height } })
     }
     saveCardPatch(id, { x, y, width, height })
   }
@@ -703,73 +753,189 @@ function App() {
     if (!target) return
     const nextIndex = Math.max(1, target.index + delta)
     if (nextIndex === target.index) return
-    pushUndo({ target: "card", id, previous: { index: target.index } })
+    pushHistory({
+      target: "card",
+      id,
+      previous: { index: target.index },
+      next: { index: nextIndex },
+    })
     patchCardLocal(id, { index: nextIndex })
     saveCardPatch(id, { index: nextIndex })
   }
+
+  const applyHistoryAction = useCallback(
+    (action: HistoryAction, direction: "undo" | "redo") => {
+      if (action.target === "card") {
+        const patch = direction === "undo" ? action.previous : action.next
+        setCards((currentCards) =>
+          currentCards.map((card) => (card.id === action.id ? { ...card, ...patch } : card)),
+        )
+        if (!isLocalOnly) {
+          apiFetchUpdate("cards", action.id, patch)
+            .then(() => setCardError(null))
+            .catch((error: unknown) => {
+              setCardError(getErrorMessage(error, "Erreur lors de la synchronisation"))
+            })
+        }
+      } else if (action.target === "cards_move") {
+        const list = direction === "undo" ? action.previous : action.next
+        const byId = new globalThis.Map(list.map((p) => [p.id, p]))
+        setCards((currentCards) =>
+          currentCards.map((card) => {
+            const next = byId.get(card.id)
+            return next ? { ...card, x: next.x, y: next.y } : card
+          }),
+        )
+        if (!isLocalOnly) {
+          for (const pos of list) {
+            apiFetchUpdate("cards", pos.id, { x: pos.x, y: pos.y }).catch(() => {})
+          }
+        }
+      } else if (action.target === "project") {
+        const patch = direction === "undo" ? action.previous : action.next
+        if (isSharedView) {
+          setSharedProject((current) => (current ? { ...current, ...patch } : current))
+        } else if (isLocalOnly) {
+          setGuestProject((current) => ({ ...current, ...patch }))
+        } else {
+          if (isCollabView) {
+            setCollabProject((current) => (current ? { ...current, ...patch } : current))
+          } else {
+            setProjects((currentProjects) =>
+              currentProjects.map((project) =>
+                project.id === action.id ? { ...project, ...patch } : project,
+              ),
+            )
+          }
+          apiFetchUpdate("projects", action.id, patch)
+            .then(() => setProjectError(null))
+            .catch((error: unknown) => {
+              setProjectError(getErrorMessage(error, "Erreur lors de la synchronisation"))
+            })
+        }
+      } else if (action.target === "wire") {
+        const patch = direction === "undo" ? action.previous : action.next
+        setWires((currentWires) =>
+          currentWires.map((wire) => (wire.id === action.id ? { ...wire, ...patch } : wire)),
+        )
+        if (!isLocalOnly) {
+          apiFetchUpdate("wires", action.id, patch)
+            .then(() => setWireError(null))
+            .catch((error: unknown) => {
+              setWireError(getErrorMessage(error, "Erreur lors de la synchronisation"))
+            })
+        }
+      }
+    },
+    [isLocalOnly, isSharedView, isCollabView],
+  )
 
   const handleUndo = useCallback(() => {
     setUndoStack((prev) => {
       if (prev.length === 0) return prev
       const action = prev[prev.length - 1]
-      const rest = prev.slice(0, -1)
+      applyHistoryAction(action, "undo")
+      setRedoStack((redoPrev) => [...redoPrev.slice(-(MAX_UNDO_HISTORY - 1)), action])
+      return prev.slice(0, -1)
+    })
+  }, [applyHistoryAction])
 
-      if (action.target === "card") {
-        setCards((currentCards) =>
-          currentCards.map((card) =>
-            card.id === action.id ? { ...card, ...action.previous } : card,
-          ),
-        )
-        if (!isLocalOnly) {
-          apiFetchUpdate("cards", action.id, action.previous)
-            .then(() => setCardError(null))
-            .catch((error: unknown) => {
-              setCardError(getErrorMessage(error, "Erreur lors de l'annulation sur la card"))
-            })
-        }
-      } else if (action.target === "project") {
-        if (isSharedView) {
-          setSharedProject((current) => (current ? { ...current, ...action.previous } : current))
-        } else if (isLocalOnly) {
-          setGuestProject((current) => ({ ...current, ...action.previous }))
-        } else {
-          setProjects((currentProjects) =>
-            currentProjects.map((project) =>
-              project.id === action.id ? { ...project, ...action.previous } : project,
-            ),
-          )
-          apiFetchUpdate("projects", action.id, action.previous)
-            .then(() => setProjectError(null))
-            .catch((error: unknown) => {
-              setProjectError(getErrorMessage(error, "Erreur lors de l'annulation sur le projet"))
-            })
-        }
-      } else if (action.target === "wire") {
-        setWires((currentWires) =>
-          currentWires.map((wire) =>
-            wire.id === action.id ? { ...wire, ...action.previous } : wire,
-          ),
-        )
-        if (!isLocalOnly) {
-          apiFetchUpdate("wires", action.id, action.previous)
-            .then(() => setWireError(null))
-            .catch((error: unknown) => {
-              setWireError(getErrorMessage(error, "Erreur lors de l'annulation sur le wire"))
-            })
+  const handleRedo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev
+      const action = prev[prev.length - 1]
+      applyHistoryAction(action, "redo")
+      setUndoStack((undoPrev) => [...undoPrev.slice(-(MAX_UNDO_HISTORY - 1)), action])
+      return prev.slice(0, -1)
+    })
+  }, [applyHistoryAction])
+
+  const duplicateSelectedCards = useCallback(async () => {
+    if (activeProjectId === null || selectedIds.length === 0) return
+    const sources = cards.filter((c) => selectedIds.includes(c.id))
+    if (sources.length === 0) return
+
+    const createdIds: number[] = []
+    for (const src of sources) {
+      const payload = {
+        project: activeProjectId,
+        card_type: src.card_type || "text",
+        text: src.text || "",
+        image_url: src.image_url || null,
+        sticker_name: src.sticker_name || "",
+        background_color: src.background_color || "",
+        text_color: src.text_color || "",
+        border_color: src.border_color || "",
+        border_width: src.border_width ?? 2,
+        border_radius: src.border_radius ?? 12,
+        shadow: src.shadow || "md",
+        text_align: src.text_align || "center",
+        font_family: src.font_family || "sans",
+        font_size: src.font_size ?? 16,
+        font_bold: Boolean(src.font_bold),
+        font_italic: Boolean(src.font_italic),
+        font_underline: Boolean(src.font_underline),
+        opacity: src.opacity ?? 1,
+        x: src.x + 24,
+        y: src.y + 24,
+        width: src.width,
+        height: src.height,
+        index: src.index + 1,
+      }
+      if (isLocalOnly) {
+        const localCard: Card = { id: nextLocalId(), ...payload }
+        setCards((prev) => [localCard, ...prev])
+        createdIds.push(localCard.id)
+      } else {
+        try {
+          const saved: Card = await apiFetchPost("cards/", payload)
+          setCards((prev) => (prev.some((c) => c.id === saved.id) ? prev : [saved, ...prev]))
+          createdIds.push(saved.id)
+        } catch (error) {
+          setCardError(getErrorMessage(error, "Erreur lors de la duplication"))
         }
       }
+    }
+    if (createdIds.length > 0) {
+      setSelectedIds(createdIds)
+    }
+  }, [activeProjectId, selectedIds, cards, isLocalOnly])
 
-      return rest
-    })
-  }, [isLocalOnly, isSharedView])
+  const openCardCustomization = (id: number) => {
+    setSelectedIds([id])
+    setSelectedWire(null)
+    setStylePanelOpen(true)
+  }
+
+  const removeCard = useCallback(
+    async (id: number) => {
+      if (isLocalOnly) {
+        setCards((prevCards) => prevCards.filter((card) => card.id !== id))
+        setSelectedIds((ids) => ids.filter((item) => item !== id))
+        setSelectedWire(null)
+        setWires((prevWires) => prevWires.filter((wire) => wire.fromId !== id && wire.toId !== id))
+        return
+      }
+      try {
+        await apiFetchDelete("cards", id)
+        setCards((prevCards) => prevCards.filter((card) => card.id !== id))
+        setSelectedIds((ids) => ids.filter((item) => item !== id))
+        setSelectedWire(null)
+        wires
+          .filter((wire) => wire.fromId === id || wire.toId === id)
+          .forEach((wire) => void removeWire(wire.id))
+        setCardError(null)
+      } catch (error) {
+        setCardError(getErrorMessage(error, "Erreur lors de la suppression de la card"))
+      }
+    },
+    [isLocalOnly, wires, removeWire],
+  )
 
   useEffect(() => {
     if (modeMenu !== "canevas") return
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z" || event.shiftKey) {
-        return
-      }
       const target = event.target as HTMLElement | null
       if (
         target &&
@@ -779,41 +945,35 @@ function App() {
       ) {
         return
       }
-      event.preventDefault()
-      handleUndo()
+
+      const mod = event.ctrlKey || event.metaKey
+      const key = event.key.toLowerCase()
+
+      if (mod && key === "z" && !event.shiftKey) {
+        event.preventDefault()
+        handleUndo()
+      } else if ((mod && key === "y") || (mod && key === "z" && event.shiftKey)) {
+        event.preventDefault()
+        handleRedo()
+      } else if (mod && key === "d" && selectedIds.length > 0) {
+        event.preventDefault()
+        void duplicateSelectedCards()
+      } else if (
+        (event.key === "Delete" || event.key === "Backspace") &&
+        selectedIds.length > 0 &&
+        selectedWire === null
+      ) {
+        event.preventDefault()
+        const toDelete = [...selectedIds]
+        for (const id of toDelete) {
+          void removeCard(id)
+        }
+      }
     }
 
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [modeMenu, handleUndo])
-
-  const openCardCustomization = (id: number) => {
-    setSelected(id)
-    setSelectedWire(null)
-    setStylePanelOpen(true)
-  }
-
-  const removeCard = async (id: number) => {
-    if (isLocalOnly) {
-      setCards((prevCards) => prevCards.filter((card) => card.id !== id))
-      setSelected((selectedId) => (selectedId === id ? null : selectedId))
-      setSelectedWire(null)
-      setWires((prevWires) => prevWires.filter((wire) => wire.fromId !== id && wire.toId !== id))
-      return
-    }
-    try {
-      await apiFetchDelete("cards", id)
-      setCards((prevCards) => prevCards.filter((card) => card.id !== id))
-      setSelected((selectedId) => (selectedId === id ? null : selectedId))
-      setSelectedWire(null)
-      wires
-        .filter((wire) => wire.fromId === id || wire.toId === id)
-        .forEach((wire) => void removeWire(wire.id))
-      setCardError(null)
-    } catch (error) {
-      setCardError(getErrorMessage(error, "Erreur lors de la suppression de la card"))
-    }
-  }
+  }, [modeMenu, handleUndo, handleRedo, duplicateSelectedCards, selectedIds, selectedWire, removeCard])
 
   const addWire = async (fromId: number, fromSide: Side, toId: number, toSide: Side) => {
     if (activeProjectId === null) return
@@ -1070,7 +1230,8 @@ function App() {
       : activeProjectId === GUEST_PROJECT_ID
         ? guestProject
         : (projects.find((p) => p.id === activeProjectId) ?? null)
-  const activeSelectedCard = cards.find((c) => c.id === selected) ?? null
+  const activeSelectedCard =
+    selectedIds.length === 1 ? (cards.find((c) => c.id === selectedIds[0]) ?? null) : null
   const activeSelectedWire = wires.find((w) => w.id === selectedWire) ?? null
 
   const errorAlerts = [
@@ -1127,11 +1288,13 @@ function App() {
       )}
       <Map
         cards={cards}
-        selected={selected}
-        setSelected={setSelected}
+        selectedIds={selectedIds}
+        setSelectedIds={setSelectedIds}
+        toggleCardSelection={toggleCardSelection}
+        snapToGrid={snapToGrid}
         addCardAt={(cardType, x, y) => void addCard(cardType, { x, y })}
-        updateCardPosition={updateCardPosition}
-        saveCardPosition={saveCardPosition}
+        updateCardsPositions={updateCardsPositions}
+        saveCardsPositions={saveCardsPositions}
         updateCardText={updateCardText}
         saveCardText={saveCardText}
         uploadCardImage={uploadCardImage}
@@ -1167,7 +1330,11 @@ function App() {
         addCard={addCard}
         mode={mode}
         setMode={setMode}
-        setSelected={setSelected}
+        clearSelection={() => setSelectedIds([])}
+        selectedCount={selectedIds.length}
+        onDuplicateSelected={() => void duplicateSelectedCards()}
+        snapToGrid={snapToGrid}
+        onToggleSnapToGrid={() => setSnapToGrid((prev) => !prev)}
         onRetourMenu={() => {
           if (isSharedView || isCollabView) {
             window.history.replaceState({}, document.title, window.location.pathname)
@@ -1190,7 +1357,9 @@ function App() {
         stylePanelOpen={stylePanelOpen}
         onToggleStylePanel={() => setStylePanelOpen((open) => !open)}
         undoCount={undoStack.length}
+        redoCount={redoStack.length}
         onUndo={handleUndo}
+        onRedo={handleRedo}
         shareToken={!isLocalOnly ? activeProject?.share_token : undefined}
         collabToken={!isLocalOnly ? activeProject?.collab_token : undefined}
       />

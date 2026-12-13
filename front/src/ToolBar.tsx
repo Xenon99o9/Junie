@@ -1,5 +1,15 @@
 import { useState } from "react"
-import { PanelLeftClose, PanelLeftOpen, Undo2, Share2, Check, Users } from "lucide-react"
+import {
+  PanelLeftClose,
+  PanelLeftOpen,
+  Undo2,
+  Redo2,
+  Share2,
+  Check,
+  Users,
+  Magnet,
+  Copy,
+} from "lucide-react"
 import type { CardType, Mode } from "./types"
 import { PROJECT_THEMES } from "./stickers"
 
@@ -7,14 +17,20 @@ type Props = {
   addCard: (cardType?: CardType) => void
   mode: Mode
   setMode: (mode: Mode) => void
-  setSelected: (id: number | null) => void
+  clearSelection: () => void
+  selectedCount: number
+  onDuplicateSelected: () => void
+  snapToGrid: boolean
+  onToggleSnapToGrid: () => void
   onRetourMenu: () => void
   theme: string
   onChangeTheme: (theme: string) => void
   stylePanelOpen: boolean
   onToggleStylePanel: () => void
   undoCount: number
+  redoCount: number
   onUndo: () => void
+  onRedo: () => void
   shareToken?: string
   collabToken?: string
 }
@@ -23,14 +39,20 @@ const ToolBar = ({
   addCard,
   mode,
   setMode,
-  setSelected,
+  clearSelection,
+  selectedCount,
+  onDuplicateSelected,
+  snapToGrid,
+  onToggleSnapToGrid,
   onRetourMenu,
   theme,
   onChangeTheme,
   stylePanelOpen,
   onToggleStylePanel,
   undoCount,
+  redoCount,
   onUndo,
+  onRedo,
   shareToken,
   collabToken,
 }: Props) => {
@@ -67,7 +89,7 @@ const ToolBar = ({
       setMode("select")
     } else {
       setMode("connect")
-      setSelected(null)
+      clearSelection()
     }
   }
 
@@ -103,15 +125,50 @@ const ToolBar = ({
         </button>
       </div>
 
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          disabled={undoCount === 0}
+          onClick={onUndo}
+          title="Annuler (Ctrl+Z)"
+          className="btn btn-sm btn-secondary rounded-lg gap-1"
+        >
+          <Undo2 className="w-3.5 h-3.5" />
+          {undoCount > 0 ? `(${undoCount})` : "Undo"}
+        </button>
+        <button
+          type="button"
+          disabled={redoCount === 0}
+          onClick={onRedo}
+          title="Rétablir (Ctrl+Y)"
+          className="btn btn-sm btn-secondary rounded-lg gap-1"
+        >
+          <Redo2 className="w-3.5 h-3.5" />
+          {redoCount > 0 ? `(${redoCount})` : "Redo"}
+        </button>
+      </div>
+
+      {selectedCount > 0 && (
+        <button
+          type="button"
+          onClick={onDuplicateSelected}
+          title="Dupliquer la sélection (Ctrl+D)"
+          className="btn btn-sm btn-accent rounded-lg gap-1.5"
+        >
+          <Copy className="w-3.5 h-3.5" />
+          Dupliquer ({selectedCount})
+        </button>
+      )}
+
       <button
         type="button"
-        disabled={undoCount === 0}
-        onClick={onUndo}
-        title="Annuler la dernière action (Ctrl+Z)"
-        className="btn btn-sm btn-secondary rounded-lg gap-1.5"
+        onClick={onToggleSnapToGrid}
+        className={`btn btn-sm rounded-lg gap-1.5 ${
+          snapToGrid ? "btn-accent" : "btn-outline btn-secondary"
+        }`}
       >
-        <Undo2 className="w-4 h-4" />
-        Annuler {undoCount > 0 ? `(${undoCount})` : ""}
+        <Magnet className="w-3.5 h-3.5" />
+        Grille : {snapToGrid ? "ON (20px)" : "OFF"}
       </button>
 
       <div className="flex flex-col gap-1.5">
@@ -201,7 +258,9 @@ const ToolBar = ({
 
       <div className="mt-auto text-xs text-primary-content/80 space-y-1 pt-4">
         <div>Zoom : Ctrl + molette</div>
-        <div>Annuler : Ctrl + Z</div>
+        <div>Lasso : Shift + glisser</div>
+        <div>Dupliquer : Ctrl + D</div>
+        <div>Annuler / Rétablir : Ctrl+Z / Ctrl+Y</div>
         <div>Options : Clic droit</div>
       </div>
     </div>
