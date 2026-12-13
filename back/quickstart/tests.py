@@ -758,6 +758,25 @@ class CollaborativeWebsocketTests(TransactionTestCase):
             self.assertEqual(presence_msg["type"], "presence")
             self.assertIn("Alice", presence_msg["payload"]["participants"])
 
+            peer = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project.collab_token}/?name=Bob",
+            )
+            peer_connected, _ = await peer.connect()
+            self.assertTrue(peer_connected)
+
+            # Drain presence updates on both sockets
+            await communicator.receive_json_from()
+            await peer.receive_json_from()
+
+            await communicator.send_json_to({"type": "cursor_move", "x": 120.5, "y": -40})
+            cursor_msg = await peer.receive_json_from()
+            self.assertEqual(cursor_msg["type"], "cursor_move")
+            self.assertEqual(cursor_msg["payload"]["name"], "Alice")
+            self.assertEqual(cursor_msg["payload"]["x"], 120.5)
+            self.assertEqual(cursor_msg["payload"]["y"], -40.0)
+
             await communicator.disconnect()
+            await peer.disconnect()
 
         async_to_sync(scenario)()

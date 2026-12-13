@@ -30,6 +30,7 @@ export default function AccountModal({
   const [passwordStatus, setPasswordStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const handleProfileSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -67,9 +68,6 @@ export default function AccountModal({
   };
 
   const handleDelete = async () => {
-    if (!window.confirm('Supprimer définitivement votre compte et tous vos projets ?')) {
-      return;
-    }
     setDeleteError(null);
     try {
       await onDeleteAccount();
@@ -77,6 +75,7 @@ export default function AccountModal({
       setDeleteError(
         error instanceof Error ? error.message : 'Erreur lors de la suppression du compte.',
       );
+      setConfirmingDelete(false);
     }
   };
 
@@ -204,14 +203,38 @@ export default function AccountModal({
           {deleteError && (
             <div className="p-2.5 text-xs rounded-lg bg-red-50 text-red-700">{deleteError}</div>
           )}
-          <button
-            type="button"
-            onClick={() => void handleDelete()}
-            className="flex items-center gap-2 px-4 py-2 border border-red-300 text-red-600 text-sm font-medium rounded-lg hover:bg-red-50 transition-colors"
-          >
-            <Trash2 className="w-4 h-4" />
-            Supprimer mon compte
-          </button>
+          {confirmingDelete ? (
+            <div className="rounded-lg bg-red-50 border border-red-200 p-3 space-y-2.5">
+              <p className="text-xs text-red-800">
+                Confirmer la suppression définitive de votre compte et de tous vos projets ?
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleDelete()}
+                  className="px-3 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700"
+                >
+                  Oui, supprimer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDelete(false)}
+                  className="px-3 py-1.5 bg-white border border-gray-300 text-gray-700 text-xs font-medium rounded-lg hover:bg-gray-50"
+                >
+                  Annuler
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmingDelete(true)}
+              className="flex items-center gap-2 px-4 py-2 border border-red-300 text-red-600 text-sm font-medium rounded-lg hover:bg-red-50 transition-colors"
+            >
+              <Trash2 className="w-4 h-4" />
+              Supprimer mon compte
+            </button>
+          )}
         </div>
       </div>
     </div>
