@@ -193,3 +193,64 @@ class ProjectAndCanvasTests(APITestCase):
         res_wires = self.client.get(f"/api/wires/?project={self.project_a.id}")
         self.assertEqual(res_wires.status_code, status.HTTP_200_OK)
         self.assertEqual([w["id"] for w in res_wires.data], [wire.id])
+
+
+class AccountManagementTests(APITestCase):
+    def setUp(self):
+        self.password = "StrongPassword!2026"
+        self.user = User.objects.create_user(
+            username="alice", email="alice@example.com", password=self.password
+        )
+        self.other = User.objects.create_user(
+            username="bob", email="bob@example.com", password=self.password
+        )
+        self.me_url = reverse("me")
+        self.password_url = reverse("change_password")
+
+    def test_me_retrieve_and_update_profile(self):
+        self.client.force_authenticate(user=self.user)
+
+        res_get = self.client.get(self.me_url)
+        self.assertEqual(res_get.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_get.data["username"], "alice")
+
+        res_patch = self.client.patch(
+            self.me_url,
+            {"username": "alice_updated", "email": "Alice.New@Example.com"},
+            format="json",
+        )
+        self.assertEqual(res_patch.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.username, "alice_updated")
+        self.assertEqual(self.user.email, "alice.new@example.com")
+
+    def test_me_rejects_duplicate_email(self):
+        self.client.force_authenticate(user=self.user)
+        res = self.client.patch(
+            self.me_url, {"email": "BOB@example.com"}, format="json"
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("email", res.data)
+
+    def test_change_password_and_delete_account(self):
+        self.client.force_authenticate(user=self.user)
+
+        res_bad = self.client.post(
+            self.password_url,
+            {"old_password": "wrong", "new_password": "NewStrongPassword!2026"},
+            format="json",
+        )
+        self.assertEqual(res_bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+        res_ok = self.client.post(
+            self.password_url,
+            {"old_password": self.password, "new_password": "NewStrongPassword!2026"},
+            format="json",
+        )
+        self.assertEqual(res_ok.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("NewStrongPassword!2026"))
+
+        res_del = self.client.delete(self.me_url)
+        self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())

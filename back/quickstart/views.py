@@ -1,12 +1,16 @@
 from django.contrib.auth.models import Group, User
-from rest_framework import generics, permissions, viewsets
+from rest_framework import generics, permissions, status, viewsets
+from rest_framework.response import Response
+from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .models import Card, Project, Wire
 from .serializers import (
     CardSerializer,
+    ChangePasswordSerializer,
     EmailOrUsernameTokenObtainPairSerializer,
     GroupSerializer,
+    ProfileSerializer,
     ProjectSerializer,
     RegisterSerializer,
     UserSerializer,
@@ -80,3 +84,22 @@ class LoginView(TokenObtainPairView):
     serializer_class = EmailOrUsernameTokenObtainPairSerializer
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+
+
+class MeView(generics.RetrieveUpdateDestroyAPIView):
+    serializer_class = ProfileSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_object(self):
+        return self.request.user
+
+
+class ChangePasswordView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        request.user.set_password(serializer.validated_data["new_password"])
+        request.user.save()
+        return Response({"detail": "Mot de passe mis à jour."}, status=status.HTTP_200_OK)
