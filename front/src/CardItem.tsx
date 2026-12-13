@@ -1,5 +1,6 @@
 import { useState, useRef } from "react"
 import type React from "react"
+import { ImagePlus, Link as LinkIcon } from "lucide-react"
 import type { Card, Direction, Mode, Side } from "./types"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
 
@@ -11,6 +12,8 @@ type Props = {
   onPointerDown: (id: number, e: React.PointerEvent) => void
   updateCardText: (id: number, text: string) => void
   saveCardText: (id: number, text: string) => void
+  uploadCardImage: (id: number, file: File) => void
+  saveCardImageUrl: (id: number, imageUrl: string) => void
   updateCardPositionAndSize: (id: number, x: number, y: number, width: number, height: number) => void
   saveCardPositionAndSize: (id: number, x: number, y: number, width: number, height: number) => void
   removeCard: (id: number) => void
@@ -46,6 +49,8 @@ const CardItem = ({
   onPointerDown,
   updateCardText,
   saveCardText,
+  uploadCardImage,
+  saveCardImageUrl,
   updateCardPositionAndSize,
   saveCardPositionAndSize,
   removeCard,
@@ -54,8 +59,13 @@ const CardItem = ({
 }: Props) => {
   const [isEditing, setIsEditing] = useState(false)
   const initialTextRef = useRef(card.text)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const isSelected = selected === card.id
   const editing = isSelected && isEditing
+  const cardType = card.card_type || "text"
+  const hasImage = cardType === "image" || cardType === "image_text"
+  const hasText = cardType === "text" || cardType === "image_text"
+  const imgSrc = card.image || card.image_url || ""
 
   const handleResize = (dir: Direction, e: React.PointerEvent) => {
     e.stopPropagation()
@@ -128,7 +138,8 @@ const CardItem = ({
       }}
       onDoubleClick={(e) => {
         e.stopPropagation()
-        initialTextRef.current = card.text
+        if (!hasText) return
+        initialTextRef.current = card.text || ""
         setIsEditing(true)
       }}
       onPointerDown={(e) => onPointerDown(card.id, e)}
@@ -149,34 +160,101 @@ const CardItem = ({
             removeCard(card.id)
           }
         }}
-        className={`h-full w-full flex items-center justify-center p-2 rounded-lg ${
+        className={`h-full w-full flex flex-col items-center justify-center p-2 rounded-lg overflow-hidden ${
           isSelected ? "border-4 border-primary" : "border-3 border-neutral"
         }`}
       >
-        {editing ? (
-          <textarea
-            value={card.text}
-            onChange={(e) => updateCardText(card.id, e.target.value)}
-            onPointerDown={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault()
-                e.currentTarget.blur()
-              }
-            }}
-            onBlur={(e) => {
-              if (e.currentTarget.value !== initialTextRef.current) {
-                saveCardText(card.id, e.currentTarget.value)
-              }
-              setIsEditing(false)
-            }}
-            className="w-full h-full bg-transparent text-secondary-content text-center outline-none resize-none overflow-hidden cursor-text"
-            autoFocus
-          />
-        ) : (
-          <p className="text-secondary-content text-center w-full break-words select-none">
-            {card.text}
-          </p>
+        {hasImage && (
+          <div
+            className={`relative w-full ${
+              cardType === "image" ? "h-full" : "h-3/5 mb-1.5"
+            } flex items-center justify-center rounded overflow-hidden bg-base-200/60`}
+          >
+            {imgSrc ? (
+              <img
+                src={imgSrc}
+                alt={card.text || "Card image"}
+                draggable={false}
+                className="w-full h-full object-cover select-none pointer-events-none"
+              />
+            ) : (
+              <span className="text-xs text-base-content/60 select-none text-center px-2">
+                Aucune image
+              </span>
+            )}
+            {isSelected && (
+              <div
+                className="absolute bottom-1.5 right-1.5 flex gap-1 z-20"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (file) {
+                      uploadCardImage(card.id, file)
+                    }
+                    e.target.value = ""
+                  }}
+                />
+                <button
+                  type="button"
+                  title="Importer une image"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-1.5 rounded bg-base-100/90 text-base-content hover:bg-base-100 shadow"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  title="Définir une URL d'image"
+                  onClick={() => {
+                    const url = window.prompt("URL de l'image :", card.image_url || "")
+                    if (url !== null) {
+                      saveCardImageUrl(card.id, url.trim())
+                    }
+                  }}
+                  className="p-1.5 rounded bg-base-100/90 text-base-content hover:bg-base-100 shadow"
+                >
+                  <LinkIcon className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {hasText && (
+          <div className={`w-full ${cardType === "image_text" ? "h-2/5" : "h-full"} flex items-center justify-center`}>
+            {editing ? (
+              <textarea
+                value={card.text || ""}
+                onChange={(e) => updateCardText(card.id, e.target.value)}
+                onPointerDown={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault()
+                    e.currentTarget.blur()
+                  }
+                }}
+                onBlur={(e) => {
+                  if (e.currentTarget.value !== initialTextRef.current) {
+                    saveCardText(card.id, e.currentTarget.value)
+                  }
+                  setIsEditing(false)
+                }}
+                className="w-full h-full bg-transparent text-secondary-content text-center outline-none resize-none overflow-hidden cursor-text"
+                autoFocus
+              />
+            ) : (
+              <p className="text-secondary-content text-center w-full break-words select-none">
+                {card.text}
+              </p>
+            )}
+          </div>
         )}
 
         {isSelected &&

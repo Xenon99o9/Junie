@@ -186,3 +186,17 @@ export function apiFetchDeletePath(endpoint: string) {
     },
   )
 }
+
+export function apiFetchPatchFormData(resource: string, id: number, formData: FormData) {
+  return apiRequest(
+    `${resource}/${id}/`,
+    {
+      method: "PATCH",
+      body: formData,
+    },
+    (response, details) => {
+      const message = `Erreur lors de l'envoi du fichier pour ${resource} (ID: ${id}, HTTP ${response.status})`
+      return details ? `${message}: ${details}` : message
+    },
+  )
+}

@@ -11,6 +11,13 @@ class UserSerializer(serializers.HyperlinkedModelSerializer):
         fields = ["url", "username", "email", "groups"]
 
 
+class SoftUserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ("id", "username")
+        read_only_fields = ("id", "username")
+
+
 class GroupSerializer(serializers.HyperlinkedModelSerializer):
     class Meta:
         model = Group
@@ -24,16 +31,44 @@ class ProjectSerializer(serializers.ModelSerializer):
         read_only_fields = ['owner', 'updated_at']
 
 
+MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024
+ALLOWED_IMAGE_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+
+
 class CardSerializer(serializers.ModelSerializer):
     class Meta:
         model = Card
-        fields = ['id', 'project', 'text', 'x', 'y', 'width', 'height', 'index']
+        fields = [
+            'id',
+            'project',
+            'card_type',
+            'text',
+            'image',
+            'image_url',
+            'x',
+            'y',
+            'width',
+            'height',
+            'index',
+        ]
 
     def validate_project(self, project):
         request = self.context.get("request")
         if request and request.user.is_authenticated and project.owner != request.user:
             raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
         return project
+
+    def validate_image(self, image):
+        if image is None:
+            return image
+        if image.size > MAX_IMAGE_SIZE_BYTES:
+            raise serializers.ValidationError("L'image ne doit pas dépasser 5 Mo.")
+        content_type = getattr(image, "content_type", None)
+        if content_type and content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
+            raise serializers.ValidationError(
+                "Format d'image non supporté (JPEG, PNG, WebP ou GIF uniquement)."
+            )
+        return image
 
 
 class WireSerializer(serializers.ModelSerializer):
