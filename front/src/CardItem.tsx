@@ -20,6 +20,7 @@ type Props = {
   removeCard: (id: number) => void
   mode: Mode
   onStartConnect: (cardId: number, side: Side, e: React.PointerEvent) => void
+  onContextMenu: (cardId: number, e: React.MouseEvent) => void
 }
 
 const RESIZE_HANDLES: { dir: Direction; positionClass: string }[] = [
@@ -57,6 +58,7 @@ const CardItem = ({
   removeCard,
   mode,
   onStartConnect,
+  onContextMenu,
 }: Props) => {
   const [isEditing, setIsEditing] = useState(false)
   const initialTextRef = useRef(card.text)
@@ -155,6 +157,7 @@ const CardItem = ({
         setIsEditing(true)
       }}
       onPointerDown={(e) => onPointerDown(card.id, e)}
+      onContextMenu={(e) => onContextMenu(card.id, e)}
       style={{
         left: `${card.x}px`,
         top: `${card.y}px`,

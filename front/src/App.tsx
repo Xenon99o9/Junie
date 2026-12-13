@@ -315,15 +315,15 @@ function App() {
     height: number,
   ) => saveCardPatch(id, { x, y, width, height })
 
-  const addCard = async (cardType: CardType = "text") => {
+  const addCard = async (cardType: CardType = "text", position?: { x: number; y: number }) => {
     if (activeProjectId === null) return
     const isImageCard = cardType === "image" || cardType === "image_text"
     const defaultCard = {
       project: activeProjectId,
       card_type: cardType,
       text: cardType === "image" ? "" : "Text",
-      x: 0,
-      y: 0,
+      x: position?.x ?? 0,
+      y: position?.y ?? 0,
       width: isImageCard ? 220 : 120,
       height: cardType === "image_text" ? 220 : isImageCard ? 160 : 100,
       index: 10,
@@ -336,6 +336,20 @@ function App() {
     } catch (error) {
       setCardError(getErrorMessage(error, "Erreur lors de l'enregistrement de la card"))
     }
+  }
+
+  const changeCardZIndex = (id: number, delta: number) => {
+    const target = cards.find((card) => card.id === id)
+    if (!target) return
+    const nextIndex = Math.max(1, target.index + delta)
+    patchCardLocal(id, { index: nextIndex })
+    saveCardPatch(id, { index: nextIndex })
+  }
+
+  const openCardCustomization = (id: number) => {
+    setSelected(id)
+    setSelectedWire(null)
+    setStylePanelOpen(true)
   }
 
   const removeCard = async (id: number) => {
@@ -455,6 +469,7 @@ function App() {
         cards={cards}
         selected={selected}
         setSelected={setSelected}
+        addCardAt={(cardType, x, y) => void addCard(cardType, { x, y })}
         updateCardPosition={updateCardPosition}
         saveCardPosition={saveCardPosition}
         updateCardText={updateCardText}
@@ -463,6 +478,8 @@ function App() {
         saveCardImageUrl={saveCardImageUrl}
         updateCardPositionAndSize={updateCardPositionAndSize}
         saveCardPositionAndSize={saveCardPositionAndSize}
+        changeCardZIndex={changeCardZIndex}
+        openCardCustomization={openCardCustomization}
         removeCard={removeCard}
         mode={mode}
         wires={wires}
