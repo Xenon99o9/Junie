@@ -83,3 +83,32 @@ class Wire(models.Model):
     fromSide = models.CharField(max_length=1, choices=Side.choices, default=Side.NORTH)
     toSide = models.CharField(max_length=1, choices=Side.choices, default=Side.NORTH)
     color = models.CharField(max_length=32, blank=True, default='')
+
+
+class Friendship(models.Model):
+    class Status(models.TextChoices):
+        PENDING = 'pending', 'Pending'
+        ACCEPTED = 'accepted', 'Accepted'
+
+    from_user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='friend_requests_sent',
+    )
+    to_user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='friend_requests_received',
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('from_user', 'to_user')
+
+    def __str__(self):
+        return f"{self.from_user.username} -> {self.to_user.username} ({self.status})"

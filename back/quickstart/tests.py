@@ -595,3 +595,58 @@ class SharedProjectTests(APITestCase):
         # Original project untouched
         self.card1.refresh_from_db()
         self.assertEqual(self.card1.text, "Original 1")
+
+
+class CommunityAndFriendsTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user(
+            username="alice", email="alice@example.com", password="StrongPassword!2026"
+        )
+        self.bob = User.objects.create_user(
+            username="bob", email="bob@example.com", password="StrongPassword!2026"
+        )
+        self.bob_public = Project.objects.create(
+            owner=self.bob, title="Bob Public", public=True
+        )
+        self.bob_private = Project.objects.create(
+            owner=self.bob, title="Bob Private", public=False
+        )
+        Card.objects.create(
+            project=self.bob_public, text="Hello", x=0, y=0, width=100, height=100, index=10
+        )
+
+    def test_view_and_copy_public_projects(self):
+        self.client.force_authenticate(user=self.alice)
+        res_list = self.client.get(f"/api/users/{self.bob.id}/projects/")
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertEqual([p["title"] for p in res_list.data], ["Bob Public"])
+
+        res_copy_private = self.client.post(f"/api/projects/{self.bob_private.id}/copy/")
+        self.assertEqual(res_copy_private.status_code, status.HTTP_404_NOT_FOUND)
+
+        res_copy = self.client.post(f"/api/projects/{self.bob_public.id}/copy/")
+        self.assertEqual(res_copy.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_copy.data["project"]["owner"], self.alice.id)
+        self.assertEqual(len(res_copy.data["cards"]), 1)
+
+    def test_friend_request_accept_and_delete(self):
+        self.client.force_authenticate(user=self.alice)
+        res_req = self.client.post(
+            "/api/friends/request/", {"to_user": self.bob.id}, format="json"
+        )
+        self.assertEqual(res_req.status_code, status.HTTP_201_CREATED)
+        friendship_id = res_req.data["id"]
+
+        self.client.force_authenticate(user=self.bob)
+        res_list_bob = self.client.get("/api/friends/")
+        self.assertEqual(len(res_list_bob.data["incoming"]), 1)
+
+        res_accept = self.client.post(f"/api/friends/{friendship_id}/accept/")
+        self.assertEqual(res_accept.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_accept.data["status"], "accepted")
+
+        res_friends = self.client.get("/api/friends/")
+        self.assertEqual(len(res_friends.data["friends"]), 1)
+
+        res_del = self.client.delete(f"/api/friends/{friendship_id}/")
+        self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)

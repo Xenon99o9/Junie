@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib.auth.models import Group, User
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, parsers, permissions, status, viewsets
 from rest_framework.response import Response
@@ -7,7 +8,7 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
-from .models import Card, Project, Wire
+from .models import Card, Friendship, Project, Wire
 from .oauth import (
     OAuthError,
     exchange_github_code,
@@ -18,6 +19,7 @@ from .serializers import (
     CardSerializer,
     ChangePasswordSerializer,
     EmailOrUsernameTokenObtainPairSerializer,
+    FriendshipSerializer,
     GroupSerializer,
     ProfileSerializer,
     ProjectSerializer,
@@ -366,3 +368,130 @@ class SharedProjectCloneView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
+
+
+class UserPublicProjectsView(generics.ListAPIView):
+    serializer_class = ProjectSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    pagination_class = None
+
+    def get_queryset(self):
+        target_user = get_object_or_404(User, pk=self.kwargs["user_id"])
+        return Project.objects.filter(owner=target_user, public=True).order_by("-updated_at", "-id")
+
+
+class CopyPublicProjectView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, project_id):
+        source = get_object_or_404(
+            Project,
+            Q(pk=project_id) & (Q(public=True) | Q(owner=request.user)),
+        )
+        cloned_project, cloned_cards, cloned_wires = clone_project_for_user(
+            source, request.user
+        )
+        return Response(
+            {
+                "project": ProjectSerializer(cloned_project, context={"request": request}).data,
+                "cards": CardSerializer(
+                    cloned_cards, many=True, context={"request": request}
+                ).data,
+                "wires": WireSerializer(
+                    cloned_wires, many=True, context={"request": request}
+                ).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class FriendListView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        accepted = Friendship.objects.filter(
+            Q(from_user=user) | Q(to_user=user),
+            status=Friendship.Status.ACCEPTED,
+        ).select_related("from_user", "to_user")
+        incoming = Friendship.objects.filter(
+            to_user=user, status=Friendship.Status.PENDING
+        ).select_related("from_user", "to_user")
+        outgoing = Friendship.objects.filter(
+            from_user=user, status=Friendship.Status.PENDING
+        ).select_related("from_user", "to_user")
+
+        return Response(
+            {
+                "friends": FriendshipSerializer(accepted, many=True).data,
+                "incoming": FriendshipSerializer(incoming, many=True).data,
+                "outgoing": FriendshipSerializer(outgoing, many=True).data,
+            }
+        )
+
+
+class FriendRequestCreateView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        to_user_id = request.data.get("to_user")
+        if not to_user_id:
+            return Response(
+                {"detail": "Champ 'to_user' requis."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        target = get_object_or_404(User, pk=to_user_id)
+        if target.pk == request.user.pk:
+            return Response(
+                {"detail": "Vous ne pouvez pas vous ajouter vous-même en ami."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        existing = Friendship.objects.filter(
+            Q(from_user=request.user, to_user=target)
+            | Q(from_user=target, to_user=request.user)
+        ).first()
+        if existing:
+            if (
+                existing.status == Friendship.Status.PENDING
+                and existing.from_user_id == target.pk
+            ):
+                existing.status = Friendship.Status.ACCEPTED
+                existing.save(update_fields=["status"])
+                return Response(FriendshipSerializer(existing).data, status=status.HTTP_200_OK)
+            return Response(
+                {"detail": "Une demande d'ami ou une amitié existe déjà."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        friendship = Friendship.objects.create(from_user=request.user, to_user=target)
+        return Response(
+            FriendshipSerializer(friendship).data, status=status.HTTP_201_CREATED
+        )
+
+
+class FriendRequestAcceptView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        friendship = get_object_or_404(
+            Friendship,
+            pk=pk,
+            to_user=request.user,
+            status=Friendship.Status.PENDING,
+        )
+        friendship.status = Friendship.Status.ACCEPTED
+        friendship.save(update_fields=["status"])
+        return Response(FriendshipSerializer(friendship).data, status=status.HTTP_200_OK)
+
+
+class FriendshipDeleteView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def delete(self, request, pk):
+        friendship = get_object_or_404(
+            Friendship,
+            Q(pk=pk) & (Q(from_user=request.user) | Q(to_user=request.user)),
+        )
+        friendship.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

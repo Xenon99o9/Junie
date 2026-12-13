@@ -57,4 +57,23 @@ export type UserProfile = {
   email: string
 }
 
+export type SoftUser = {
+  id: number
+  username: string
+}
+
+export type FriendshipItem = {
+  id: number
+  from_user: SoftUser
+  to_user: SoftUser
+  status: "pending" | "accepted"
+  created_at: string
+}
+
+export type FriendsPayload = {
+  friends: FriendshipItem[]
+  incoming: FriendshipItem[]
+  outgoing: FriendshipItem[]
+}
+
 export type Mode = "select" | "connect"

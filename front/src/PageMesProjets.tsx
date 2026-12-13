@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Edit2, Play, Trash2, Check, X, Share2 } from 'lucide-react';
+import { Plus, Edit2, Play, Trash2, Check, X, Share2, Globe, Lock } from 'lucide-react';
 import type { Projet } from './types';
 
 interface PageMesProjetsProps {
@@ -7,6 +7,7 @@ interface PageMesProjetsProps {
   onOuvrirProjet: (projectId: number) => void;
   onCreerProjet: (title?: string) => Promise<void>;
   onRenommerProjet: (projectId: number, title: string) => Promise<void>;
+  onTogglePublic: (projectId: number, nextPublic: boolean) => Promise<void>;
   onSupprimerProjet: (projectId: number) => Promise<void>;
 }
 
@@ -24,6 +25,7 @@ export default function PageMesProjets({
   onOuvrirProjet,
   onCreerProjet,
   onRenommerProjet,
+  onTogglePublic,
   onSupprimerProjet,
 }: PageMesProjetsProps) {
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -141,6 +143,28 @@ export default function PageMesProjets({
 
                   {!isEditing && (
                     <div className="flex gap-1 shrink-0">
+                      {projet.id >= 0 && (
+                        <button
+                          onClick={() => void onTogglePublic(projet.id, !projet.public)}
+                          title={
+                            projet.public
+                              ? 'Projet public (cliquer pour rendre privé)'
+                              : 'Projet privé (cliquer pour rendre public)'
+                          }
+                          aria-label={`Visibilité de ${projet.title}`}
+                          className={`p-1 ${
+                            projet.public
+                              ? 'text-emerald-600 hover:text-emerald-700'
+                              : 'text-gray-400 hover:text-indigo-600'
+                          }`}
+                        >
+                          {projet.public ? (
+                            <Globe className="w-4 h-4" />
+                          ) : (
+                            <Lock className="w-4 h-4" />
+                          )}
+                        </button>
+                      )}
                       {projet.share_token && (
                         <button
                           onClick={() => void handleShare(projet)}
