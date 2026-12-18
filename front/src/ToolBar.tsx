@@ -22,6 +22,8 @@ type Props = {
   collapsed: boolean
   onToggleCollapsed: () => void
   onOpenShortcuts: () => void
+  onToggleHistory?: () => void
+  historyOpen?: boolean
   onOpenSearch: () => void
   onExportPng: () => void
   onExportSvg: () => void
@@ -64,6 +66,8 @@ const ToolBar = ({
   collapsed,
   onToggleCollapsed,
   onOpenShortcuts,
+  onToggleHistory,
+  historyOpen,
   onOpenSearch,
   onExportPng,
   onExportSvg,
@@ -143,6 +147,8 @@ const ToolBar = ({
         collapsed={collapsed}
         onToggleCollapsed={onToggleCollapsed}
         onOpenShortcuts={onOpenShortcuts}
+        onToggleHistory={onToggleHistory}
+        historyOpen={historyOpen}
         onExportPng={onExportPng}
         onExportSvg={onExportSvg}
         onExportJson={onExportJson}

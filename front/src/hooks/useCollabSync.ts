@@ -5,9 +5,25 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from "react"
-import { API_BASE_URL, apiFetchGet, setActiveCollabToken } from "../fetch"
+import { API_BASE_URL, apiFetchGet, fetchCardComments, setActiveCollabToken } from "../fetch"
 import { useCollabSocket, type CollabEvent } from "../useCollabSocket"
-import type { Card, Projet, Wire } from "../types"
+import type { Card, CardReactionSummary, ProjectRestoredPayload, Projet, Wire } from "../types"
+
+function mergeReactions(
+  prev: CardReactionSummary[] | undefined,
+  next: CardReactionSummary[] | undefined,
+): CardReactionSummary[] | undefined {
+  if (!next) return prev
+  const mine = new Set((prev ?? []).filter((r) => r.reacted_by_me).map((r) => r.emoji))
+  return next.map((r) => ({ ...r, reacted_by_me: mine.has(r.emoji) }))
+}
+
+/** Broadcast payloads are user-agnostic: keep the local reacted_by_me flags. */
+function mergeCardMeta(prev: Card | undefined, next: Card): Card {
+  if (!prev) return next
+  return { ...next, reactions: mergeReactions(prev.reactions, next.reactions) }
+}
+
 
 type UseCollabSyncOptions = {
   modeMenu: "menu" | "canevas"
@@ -25,6 +41,8 @@ type UseCollabSyncOptions = {
   setCollabProject: Dispatch<SetStateAction<Projet | null>>
   onProjectDeleted?: (projectId: number) => void
   onCollabRevoked?: () => void
+  onProjectRestored?: (payload: ProjectRestoredPayload) => void
+  onCardCommentsChanged?: (cardId: number) => void
 }
 
 export function useCollabSync({
@@ -43,6 +61,8 @@ export function useCollabSync({
   setCollabProject,
   onProjectDeleted,
   onCollabRevoked,
+  onProjectRestored,
+  onCardCommentsChanged,
 }: UseCollabSyncOptions) {
   useEffect(() => {
     setActiveCollabToken(collabToken)
@@ -61,10 +81,11 @@ export function useCollabSync({
           setCards((prev) =>
             prev.map((c) => {
               if (c.id !== event.payload.id) return c
+              const merged = mergeCardMeta(c, event.payload)
               if (editingCardIdRef.current === c.id) {
-                return { ...event.payload, text: c.text }
+                return { ...merged, text: c.text }
               }
-              return event.payload
+              return merged
             }),
           )
           break
@@ -78,10 +99,11 @@ export function useCollabSync({
             prev.map((c) => {
               const updated = byId.get(c.id)
               if (!updated) return c
+              const merged = mergeCardMeta(c, updated)
               if (editingCardIdRef.current === c.id) {
-                return { ...updated, text: c.text }
+                return { ...merged, text: c.text }
               }
-              return updated
+              return merged
             }),
           )
           break
@@ -119,6 +141,59 @@ export function useCollabSync({
         case "collab_revoked":
           onCollabRevoked?.()
           break
+        case "project_restored": {
+          const restored = event.payload
+          setCards((prev) => {
+            const prevById = new globalThis.Map(prev.map((c) => [c.id, c]))
+            return restored.cards.map((c) => mergeCardMeta(prevById.get(c.id), c))
+          })
+          onProjectRestored?.(restored)
+          break
+        }
+        case "comment_created":
+        case "comment_resolved":
+        case "comment_deleted": {
+          const cardId =
+            event.type === "comment_deleted"
+              ? (event.payload.card_id ?? event.payload.card)
+              : event.payload.card
+          if (typeof cardId !== "number") break
+          onCardCommentsChanged?.(cardId)
+          fetchCardComments(cardId)
+            .then((comments) => {
+              const unresolved = comments.filter((c) => !c.resolved).length
+              setCards((prev) =>
+                prev.map((c) =>
+                  c.id === cardId ? { ...c, unresolved_comments_count: unresolved } : c,
+                ),
+              )
+            })
+            .catch(() => {
+              // Ignore transient failure
+            })
+          break
+        }
+        case "reaction_toggled": {
+          const cardId = event.payload.card_id ?? event.payload.card
+          if (typeof cardId !== "number") break
+          setCards((prev) =>
+            prev.map((c) => {
+              if (c.id !== cardId) return c
+              const mine = new Set(
+                (c.reactions ?? []).filter((r) => r.reacted_by_me).map((r) => r.emoji),
+              )
+              return {
+                ...c,
+                reactions: event.payload.reactions.map((r) => ({
+                  emoji: r.emoji,
+                  count: r.count,
+                  reacted_by_me: mine.has(r.emoji),
+                })),
+              }
+            }),
+          )
+          break
+        }
       }
     },
     [
@@ -129,6 +204,8 @@ export function useCollabSync({
       setProjects,
       onProjectDeleted,
       onCollabRevoked,
+      onProjectRestored,
+      onCardCommentsChanged,
     ],
   )
 

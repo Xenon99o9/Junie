@@ -9,6 +9,7 @@ import {
   FileCode2,
   FileJson,
   Globe,
+  History,
   Image as ImageIcon,
   Keyboard,
   Loader2,
@@ -57,6 +58,8 @@ export type TopBarProps = {
   onToggleFileMenu: () => void
   onToggleShareMenu: () => void
   onClosePopovers: () => void
+  onToggleHistory?: () => void
+  historyOpen?: boolean
 }
 
 const AVATAR_PALETTE = [
@@ -119,6 +122,8 @@ export default function TopBar({
   onToggleFileMenu,
   onToggleShareMenu,
   onClosePopovers,
+  onToggleHistory,
+  historyOpen = false,
 }: TopBarProps) {
   const { t, locale, setLocale } = useI18n()
   const [isEditingTitle, setIsEditingTitle] = useState(false)
@@ -582,6 +587,24 @@ export default function TopBar({
             </div>
             <div className="hidden sm:block w-px h-5 bg-base-300 shrink-0" />
           </>
+        )}
+
+        {onToggleHistory && (
+          <button
+            type="button"
+            data-history-toggle
+            onClick={onToggleHistory}
+            aria-expanded={historyOpen}
+            aria-haspopup="dialog"
+            title={t("history.open")}
+            aria-label={t("history.open")}
+            className={`btn btn-sm btn-square sm:w-auto sm:px-3 rounded-xl gap-1.5 ${
+              historyOpen ? "btn-active btn-neutral" : "btn-ghost"
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{t("history.open")}</span>
+          </button>
         )}
 
         {/* Unified Share popover */}

@@ -23,7 +23,10 @@ import {
   exportBoardAsPng,
   exportBoardAsSvg,
 } from "./utils/exportBoard"
-import type { ArrowMode, Mode, UserProfile } from "./types"
+import type { ArrowMode, Mode, ProjectRestoredPayload, UserProfile } from "./types"
+import { toggleCardReaction } from "./fetch"
+import VersionHistoryPanel from "./VersionHistoryPanel"
+import CardCommentsDrawer from "./CardCommentsDrawer"
 import {
   apiFetchDeletePath,
   apiFetchGet,
@@ -143,6 +146,7 @@ function App() {
   } = data
 
   const isReadOnly = data.activeProject?.my_role === "viewer"
+  const canUseServerFeatures = isAuthenticated && !data.isGuest && !data.isLocalOnly
   const effectiveMode: Mode = isReadOnly ? "select" : mode
   const effectiveStylePanelOpen = !isReadOnly && stylePanelOpen
 
@@ -203,6 +207,81 @@ function App() {
     pushToast(t("collab.revoked"), "error")
   }, [pushToast, t])
 
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [commentsCardId, setCommentsCardId] = useState<number | null>(null)
+  const [commentsRefreshKey, setCommentsRefreshKey] = useState(0)
+  const localRestoreRef = useRef(false)
+
+  const applyRestoredState = useCallback(
+    (payload: ProjectRestoredPayload) => {
+      data.setWires(payload.wires)
+      data.setProjects((prev) => prev.map((p) => (p.id === payload.project.id ? payload.project : p)))
+      data.setCollabProject((prev) => (prev && prev.id === payload.project.id ? payload.project : prev))
+      setSelectedIds([])
+      setSelectedWire(null)
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.setWires, data.setProjects, data.setCollabProject],
+  )
+
+  const handleRemoteRestored = useCallback(
+    (payload: ProjectRestoredPayload) => {
+      applyRestoredState(payload)
+      if (!localRestoreRef.current) pushToast(t("history.restoredRemote"), "info")
+    },
+    [applyRestoredState, pushToast, t],
+  )
+
+  const handleLocalRestored = useCallback(
+    (payload: ProjectRestoredPayload) => {
+      localRestoreRef.current = true
+      window.setTimeout(() => {
+        localRestoreRef.current = false
+      }, 3000)
+      data.setCards(payload.cards)
+      applyRestoredState(payload)
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.setCards, applyRestoredState],
+  )
+
+  const handleCardCommentsChanged = useCallback((cardId: number) => {
+    setCommentsCardId((current) => {
+      if (current === cardId) setCommentsRefreshKey((k) => k + 1)
+      return current
+    })
+  }, [])
+
+  const handleCommentsCountChange = useCallback(
+    (cardId: number, unresolved: number) => {
+      data.setCards((prev) =>
+        prev.map((c) =>
+          c.id === cardId && c.unresolved_comments_count !== unresolved
+            ? { ...c, unresolved_comments_count: unresolved }
+            : c,
+        ),
+      )
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.setCards],
+  )
+
+  const handleToggleReaction = useCallback(
+    (cardId: number, emoji: string) => {
+      toggleCardReaction(cardId, emoji)
+        .then((summary) => {
+          data.setCards((prev) =>
+            prev.map((c) => (c.id === cardId ? { ...c, reactions: summary } : c)),
+          )
+        })
+        .catch((err: unknown) => {
+          pushToast(getErrorMessage(err, t("reactions.error")), "error")
+        })
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data.setCards, pushToast, t],
+  )
+
   const {
     collabParticipants,
     remoteParticipants,
@@ -230,6 +309,8 @@ function App() {
     setCollabProject: data.setCollabProject,
     onProjectDeleted: handleRemoteProjectDeleted,
     onCollabRevoked: handleCollabRevoked,
+    onProjectRestored: handleRemoteRestored,
+    onCardCommentsChanged: handleCardCommentsChanged,
   })
 
   const followedCollaborator =
@@ -602,6 +683,8 @@ function App() {
         onPointerMoveWorld={liveSocketToken ? sendCursor : undefined}
         onRequestImageUrl={handleRequestImageUrl}
         onEditingCardChange={handleEditingCardChange}
+        onOpenComments={canUseServerFeatures ? setCommentsCardId : undefined}
+        onToggleReaction={canUseServerFeatures ? handleToggleReaction : undefined}
       />
 
       <ToolBar
@@ -675,7 +758,33 @@ function App() {
         onToggleFollow={handleToggleFollow}
         collabConnected={collabConnected}
         collabStatus={collabStatus}
+        onToggleHistory={canUseServerFeatures ? () => setHistoryOpen((open) => !open) : undefined}
+        historyOpen={historyOpen}
       />
+
+      {historyOpen && canUseServerFeatures && data.activeProject && (
+        <VersionHistoryPanel
+          project={data.activeProject}
+          canEdit={!isReadOnly}
+          onClose={() => setHistoryOpen(false)}
+          onRestored={handleLocalRestored}
+          onToast={pushToast}
+        />
+      )}
+
+      {commentsCardId !== null && canUseServerFeatures && (
+        <CardCommentsDrawer
+          key={commentsCardId}
+          cardId={commentsCardId}
+          cardLabel={(data.cards.find((c) => c.id === commentsCardId)?.text ?? "").slice(0, 60)}
+          currentUserId={user?.id ?? null}
+          role={data.activeProject?.my_role}
+          refreshKey={commentsRefreshKey}
+          onClose={() => setCommentsCardId(null)}
+          onCountChange={handleCommentsCountChange}
+          onToast={pushToast}
+        />
+      )}
 
       {searchOpen && (
         <SearchBar

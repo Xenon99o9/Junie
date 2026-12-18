@@ -1,6 +1,6 @@
 import { memo, useState, useRef, useEffect } from "react"
 import type React from "react"
-import { ImagePlus, Link as LinkIcon } from "lucide-react"
+import { ImagePlus, Link as LinkIcon, MessageSquare, Plus } from "lucide-react"
 import type { Card, Direction, Mode, Side } from "./types"
 import { CARD_SHADOW_CSS, getFontCss, getStickerById } from "./stickers"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
@@ -44,7 +44,11 @@ type Props = {
   onEditingCardChange?: (cardId: number | null) => void
   autoEdit?: boolean
   onAutoEditConsumed?: () => void
+  onOpenComments?: (cardId: number) => void
+  onToggleReaction?: (cardId: number, emoji: string) => void
 }
+
+const QUICK_REACTIONS = ["👍", "❤️", "🎉", "👀", "🔥", "✅"]
 
 const RESIZE_HANDLES: {
   dir: Direction
@@ -112,8 +116,11 @@ const CardItem = memo(({
   onEditingCardChange,
   autoEdit = false,
   onAutoEditConsumed,
+  onOpenComments,
+  onToggleReaction,
 }: Props) => {
   const { t } = useI18n()
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
   const initialTextRef = useRef(card.text)
   const latestTextRef = useRef(card.text)
@@ -561,6 +568,115 @@ const CardItem = memo(({
             )}
           </div>
         </>
+      )}
+
+      {/* Commentaires & réactions (cartes serveur uniquement) */}
+      {onOpenComments && (card.unresolved_comments_count ?? 0) > 0 && (
+        <button
+          type="button"
+          data-comments-toggle
+          title={t("comments.unreadBadge", { count: card.unresolved_comments_count ?? 0 })}
+          aria-label={t("comments.unreadBadge", { count: card.unresolved_comments_count ?? 0 })}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpenComments(card.id)
+          }}
+          style={{
+            top: 0,
+            right: 0,
+            transform: `translate(40%, -40%) scale(${invScale})`,
+            transformOrigin: "center",
+          }}
+          className="absolute z-30 flex items-center gap-0.5 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-content shadow-md"
+        >
+          <MessageSquare className="h-2.5 w-2.5" />
+          {card.unresolved_comments_count}
+        </button>
+      )}
+      {onOpenComments && isSelected && (card.unresolved_comments_count ?? 0) === 0 && (
+        <button
+          type="button"
+          data-comments-toggle
+          title={t("comments.open")}
+          aria-label={t("comments.open")}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpenComments(card.id)
+          }}
+          style={{
+            top: 0,
+            right: 0,
+            transform: `translate(40%, -40%) scale(${invScale})`,
+            transformOrigin: "center",
+          }}
+          className="absolute z-30 rounded-full bg-base-100 p-1 text-base-content/70 shadow-md hover:text-primary"
+        >
+          <MessageSquare className="h-3 w-3" />
+        </button>
+      )}
+      {onToggleReaction && ((card.reactions?.length ?? 0) > 0 || isSelected) && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          style={{
+            top: "100%",
+            left: 0,
+            transform: `translateY(${4 * invScale}px) scale(${invScale})`,
+            transformOrigin: "top left",
+          }}
+          className="absolute z-30 flex cursor-default items-center gap-1 whitespace-nowrap"
+        >
+          {(card.reactions ?? []).map((r) => (
+            <button
+              key={r.emoji}
+              type="button"
+              aria-pressed={r.reacted_by_me}
+              title={t("reactions.toggle", { emoji: r.emoji })}
+              onClick={() => onToggleReaction(card.id, r.emoji)}
+              className={`rounded-full border px-1.5 py-0.5 text-[11px] leading-none shadow-sm ${
+                r.reacted_by_me
+                  ? "border-primary bg-primary/15 text-primary"
+                  : "border-base-300 bg-base-100 text-base-content/80"
+              }`}
+            >
+              {r.emoji} {r.count}
+            </button>
+          ))}
+          {isSelected && (
+            <div className="relative">
+              <button
+                type="button"
+                title={t("reactions.add")}
+                aria-label={t("reactions.add")}
+                aria-expanded={pickerOpen}
+                onClick={() => setPickerOpen((v) => !v)}
+                className="rounded-full border border-base-300 bg-base-100 p-1 text-base-content/70 shadow-sm hover:text-primary"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+              {pickerOpen && (
+                <div className="absolute left-0 top-full mt-1 flex gap-0.5 rounded-full border border-base-300 bg-base-100 p-1 shadow-lg">
+                  {QUICK_REACTIONS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => {
+                        setPickerOpen(false)
+                        onToggleReaction(card.id, emoji)
+                      }}
+                      className="rounded-full px-1 py-0.5 text-sm hover:bg-base-200"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       {/* Pastilles de connexion (visibles uniquement en mode "connect") */}

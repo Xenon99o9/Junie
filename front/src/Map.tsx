@@ -78,6 +78,8 @@ type Props = {
   onPointerMoveWorld?: (x: number, y: number) => void
   onRequestImageUrl?: (cardId: number, currentUrl: string) => void
   onEditingCardChange?: (cardId: number | null) => void
+  onOpenComments?: (cardId: number) => void
+  onToggleReaction?: (cardId: number, emoji: string) => void
 }
 
 type LassoRect = {
@@ -205,6 +207,8 @@ const Map = ({
   onPointerMoveWorld,
   onRequestImageUrl,
   onEditingCardChange,
+  onOpenComments,
+  onToggleReaction,
 }: Props) => {
   const { t } = useI18n()
   const [camera, setCamera] = useState({ x: 0, y: 0 })
@@ -1347,6 +1351,8 @@ const Map = ({
             onStartQuickConnect={handleStartQuickConnect}
             onContextMenu={handleCardContextMenu}
             onEditingCardChange={onEditingCardChange}
+            onOpenComments={onOpenComments}
+            onToggleReaction={onToggleReaction}
             autoEdit={autoEditCardId === card.id}
             onAutoEditConsumed={onAutoEditConsumed}
           />
