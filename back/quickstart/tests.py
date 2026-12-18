@@ -1735,13 +1735,13 @@ class PostgresRedisAndQueryOptimizationTests(APITestCase):
         self.assertEqual(len(res_pub.data), 6)
 
         self.client.force_authenticate(user=None)
-        # SharedProjectDetailView: project+owner (1) + cards (1) + wires (1) = 3
-        with self.assertNumQueries(3):
+        # SharedProjectDetailView: project+owner (1) + cards (1) + comments (1) + reactions (1) + wires (1) = 5
+        with self.assertNumQueries(5):
             res_shared = self.client.get(f"/api/shared/{projects[0].share_token}/")
         self.assertEqual(res_shared.status_code, status.HTTP_200_OK)
 
-        # CollabProjectDetailView: project+owner (1) + collaborators (1) + cards (1) + wires (1) = 4
-        with self.assertNumQueries(4):
+        # CollabProjectDetailView: project+owner (1) + collaborators (1) + cards (1) + comments (1) + reactions (1) + wires (1) = 6
+        with self.assertNumQueries(6):
             res_collab = self.client.get(f"/api/collab/{projects[0].collab_token}/")
         self.assertEqual(res_collab.status_code, status.HTTP_200_OK)
 
@@ -2631,3 +2631,630 @@ class CollabV2AndRevocationWebsocketTests(TransactionTestCase):
             await bob_viewer.disconnect()
 
         async_to_sync(scenario)()
+
+
+class CardShapeAndFrameTests(APITestCase):
+    """Tests for #103 (Card diagram shapes) and #104 (Frames / Visual Groups)."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="shape_owner", email="shape_owner@example.com", password="StrongPassword!2026"
+        )
+        self.other = User.objects.create_user(
+            username="shape_other", email="shape_other@example.com", password="StrongPassword!2026"
+        )
+        self.project = Project.objects.create(
+            owner=self.owner, title="Diagram Board", public=True
+        )
+
+    def test_card_shapes_crud_preview_and_clone(self):
+        self.client.force_authenticate(user=self.owner)
+
+        # Default shape is 'rect'
+        res_default = self.client.post(
+            "/api/cards/",
+            {
+                "project": self.project.id,
+                "text": "Default Rect",
+                "x": 0,
+                "y": 0,
+                "width": 160,
+                "height": 90,
+                "index": 1,
+            },
+            format="json",
+        )
+        self.assertEqual(res_default.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_default.data["shape"], "rect")
+
+        # Create diamond, pill, circle shapes
+        for idx, shape in enumerate(("diamond", "pill", "circle"), start=2):
+            res = self.client.post(
+                "/api/cards/",
+                {
+                    "project": self.project.id,
+                    "text": f"Shape {shape}",
+                    "shape": shape,
+                    "x": idx * 100,
+                    "y": 50,
+                    "width": 140,
+                    "height": 140,
+                    "index": idx,
+                },
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+            self.assertEqual(res.data["shape"], shape)
+
+        # Reject invalid shape
+        res_invalid = self.client.post(
+            "/api/cards/",
+            {
+                "project": self.project.id,
+                "text": "Bad",
+                "shape": "hexagon",
+                "x": 0,
+                "y": 0,
+                "width": 100,
+                "height": 100,
+                "index": 10,
+            },
+            format="json",
+        )
+        self.assertEqual(res_invalid.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Preview cards include shape
+        res_proj = self.client.get(f"/api/projects/{self.project.id}/")
+        self.assertEqual(res_proj.status_code, status.HTTP_200_OK)
+        shapes_in_preview = [c["shape"] for c in res_proj.data["preview_cards"]]
+        self.assertEqual(shapes_in_preview, ["rect", "diamond", "pill", "circle"])
+
+        # Clone preserves shapes (default copy)
+        self.client.force_authenticate(user=self.other)
+        res_copy = self.client.post(f"/api/projects/{self.project.id}/copy/")
+        self.assertEqual(res_copy.status_code, status.HTTP_201_CREATED)
+        copied_shapes = sorted(c["shape"] for c in res_copy.data["cards"])
+        self.assertEqual(copied_shapes, ["circle", "diamond", "pill", "rect"])
+
+        # Shared clone with override cards preserves shape & rejects invalid shape
+        res_override = self.client.post(
+            f"/api/shared/{self.project.share_token}/clone/",
+            {
+                "title": "Override Shapes",
+                "cards": [
+                    {
+                        "id": 999,
+                        "card_type": "text",
+                        "shape": "diamond",
+                        "text": "Decision",
+                        "x": 10,
+                        "y": 20,
+                        "width": 150,
+                        "height": 150,
+                        "index": 1,
+                    }
+                ],
+                "wires": [],
+            },
+            format="json",
+        )
+        self.assertEqual(res_override.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_override.data["cards"][0]["shape"], "diamond")
+
+        res_override_bad = self.client.post(
+            f"/api/shared/{self.project.share_token}/clone/",
+            {
+                "cards": [
+                    {
+                        "card_type": "text",
+                        "shape": "star",
+                        "text": "Invalid",
+                        "x": 0,
+                        "y": 0,
+                        "width": 100,
+                        "height": 100,
+                        "index": 1,
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(res_override_bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_frame_card_type_preview_and_clone(self):
+        self.client.force_authenticate(user=self.owner)
+        res_frame = self.client.post(
+            "/api/cards/",
+            {
+                "project": self.project.id,
+                "card_type": "frame",
+                "text": "Phase 1 — Discovery",
+                "background_color": "rgba(99, 102, 241, 0.12)",
+                "border_color": "#6366f1",
+                "x": -50,
+                "y": -30,
+                "width": 600,
+                "height": 400,
+                "index": -10,
+            },
+            format="json",
+        )
+        self.assertEqual(res_frame.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_frame.data["card_type"], "frame")
+        self.assertEqual(res_frame.data["text"], "Phase 1 — Discovery")
+        self.assertEqual(res_frame.data["background_color"], "rgba(99, 102, 241, 0.12)")
+        self.assertEqual(res_frame.data["index"], -10)
+
+        # Exposed in preview_cards
+        res_proj = self.client.get(f"/api/projects/{self.project.id}/")
+        self.assertEqual(res_proj.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_proj.data["preview_cards"][0]["card_type"], "frame")
+        self.assertEqual(res_proj.data["preview_cards"][0]["index"], -10)
+
+        # Preserved in clone
+        self.client.force_authenticate(user=self.other)
+        res_copy = self.client.post(f"/api/projects/{self.project.id}/copy/")
+        self.assertEqual(res_copy.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_copy.data["cards"][0]["card_type"], "frame")
+        self.assertEqual(res_copy.data["cards"][0]["background_color"], "rgba(99, 102, 241, 0.12)")
+
+
+class ProjectSnapshotTests(APITestCase):
+    """Tests for #107 (Version History / Snapshots with preview & restore)."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="snap_owner", email="snap_owner@example.com", password="StrongPassword!2026"
+        )
+        self.editor = User.objects.create_user(
+            username="snap_editor", email="snap_editor@example.com", password="StrongPassword!2026"
+        )
+        self.viewer = User.objects.create_user(
+            username="snap_viewer", email="snap_viewer@example.com", password="StrongPassword!2026"
+        )
+        self.stranger = User.objects.create_user(
+            username="snap_stranger", email="snap_stranger@example.com", password="StrongPassword!2026"
+        )
+        self.project = Project.objects.create(
+            owner=self.owner,
+            title="Original Board",
+            theme="junie",
+            background_color="#ffffff",
+            background_pattern="dots",
+            wire_color="#6366f1",
+            wire_style="curved",
+        )
+        ProjectCollaborator.objects.create(
+            project=self.project, user=self.editor, role=ProjectCollaborator.Role.EDITOR
+        )
+        ProjectCollaborator.objects.create(
+            project=self.project, user=self.viewer, role=ProjectCollaborator.Role.VIEWER
+        )
+        self.card_a = Card.objects.create(
+            project=self.project,
+            card_type=Card.CardType.TEXT,
+            shape=Card.CardShape.DIAMOND,
+            text="Card A",
+            x=10,
+            y=20,
+            width=150,
+            height=100,
+            index=1,
+        )
+        self.card_b = Card.objects.create(
+            project=self.project,
+            card_type=Card.CardType.FRAME,
+            shape=Card.CardShape.RECT,
+            text="Group Frame",
+            x=0,
+            y=0,
+            width=500,
+            height=400,
+            index=-5,
+        )
+        self.wire_ab = Wire.objects.create(
+            project=self.project,
+            fromId=self.card_a.id,
+            fromSide="e",
+            toId=self.card_b.id,
+            toSide="w",
+            label="connects",
+            arrow_mode="both",
+        )
+
+    def test_snapshot_permissions_and_listing(self):
+        # Unauthenticated -> 401
+        res_anon = self.client.get(f"/api/projects/{self.project.id}/snapshots/")
+        self.assertEqual(res_anon.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Stranger -> 404
+        self.client.force_authenticate(user=self.stranger)
+        res_stranger = self.client.get(f"/api/projects/{self.project.id}/snapshots/")
+        self.assertEqual(res_stranger.status_code, status.HTTP_404_NOT_FOUND)
+
+        # Viewer cannot create -> 403
+        self.client.force_authenticate(user=self.viewer)
+        res_viewer_create = self.client.post(
+            f"/api/projects/{self.project.id}/snapshots/",
+            {"label": "Nope"},
+            format="json",
+        )
+        self.assertEqual(res_viewer_create.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Owner creates named snapshot
+        self.client.force_authenticate(user=self.owner)
+        res_snap1 = self.client.post(
+            f"/api/projects/{self.project.id}/snapshots/",
+            {"label": "v1 initial"},
+            format="json",
+        )
+        self.assertEqual(res_snap1.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_snap1.data["label"], "v1 initial")
+        self.assertFalse(res_snap1.data["is_auto"])
+        self.assertEqual(res_snap1.data["created_by_info"]["username"], "snap_owner")
+        self.assertEqual(res_snap1.data["cards_count"], 2)
+        self.assertEqual(res_snap1.data["wires_count"], 1)
+        self.assertEqual(len(res_snap1.data["preview_cards"]), 2)
+        self.assertEqual(res_snap1.data["preview_cards"][0]["card_type"], "frame")
+        self.assertEqual(res_snap1.data["preview_cards"][1]["shape"], "diamond")
+        self.assertEqual(len(res_snap1.data["preview_wires"]), 1)
+
+        # Editor creates a second snapshot
+        self.client.force_authenticate(user=self.editor)
+        res_snap2 = self.client.post(
+            f"/api/projects/{self.project.id}/snapshots/",
+            {"label": "v2 editor"},
+            format="json",
+        )
+        self.assertEqual(res_snap2.status_code, status.HTTP_201_CREATED)
+
+        # Viewer can list snapshots newest first
+        self.client.force_authenticate(user=self.viewer)
+        res_list = self.client.get(f"/api/projects/{self.project.id}/snapshots/")
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_list.data), 2)
+        self.assertEqual(res_list.data[0]["label"], "v2 editor")
+        self.assertEqual(res_list.data[1]["label"], "v1 initial")
+
+    def test_snapshot_restore_auto_backup_wire_remapping_and_ws_broadcast(self):
+        from quickstart.models import ProjectSnapshot
+
+        self.client.force_authenticate(user=self.owner)
+        res_snap = self.client.post(
+            f"/api/projects/{self.project.id}/snapshots/",
+            {"label": "Good state"},
+            format="json",
+        )
+        self.assertEqual(res_snap.status_code, status.HTTP_201_CREATED)
+        snap_id = res_snap.data["id"]
+        old_card_ids = {self.card_a.id, self.card_b.id}
+
+        # Mutate the project significantly after snapshot
+        self.project.title = "Corrupted Board"
+        self.project.theme = "dark"
+        self.project.background_pattern = "grid"
+        self.project.save()
+        Wire.objects.filter(project=self.project).delete()
+        Card.objects.filter(project=self.project).delete()
+        Card.objects.create(
+            project=self.project, text="Temporary Card", x=500, y=500, width=100, height=100, index=99
+        )
+
+        # Viewer cannot restore -> 403
+        self.client.force_authenticate(user=self.viewer)
+        res_viewer_restore = self.client.post(
+            f"/api/projects/{self.project.id}/snapshots/{snap_id}/restore/"
+        )
+        self.assertEqual(res_viewer_restore.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Editor restores snapshot & triggers WS project_restored broadcast
+        self.client.force_authenticate(user=self.editor)
+        with patch("quickstart.views.broadcast_project_event") as mock_broadcast:
+            res_restore = self.client.post(
+                f"/api/projects/{self.project.id}/snapshots/{snap_id}/restore/"
+            )
+        self.assertEqual(res_restore.status_code, status.HTTP_200_OK)
+
+        # Verify project styles restored
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.title, "Original Board")
+        self.assertEqual(self.project.theme, "junie")
+        self.assertEqual(self.project.background_pattern, "dots")
+
+        # Verify cards restored with new IDs and preserved shapes/types
+        restored_cards = list(self.project.cards.all().order_by("index"))
+        self.assertEqual(len(restored_cards), 2)
+        new_card_ids = {c.id for c in restored_cards}
+        self.assertTrue(old_card_ids.isdisjoint(new_card_ids))
+        self.assertEqual(restored_cards[0].card_type, Card.CardType.FRAME)
+        self.assertEqual(restored_cards[1].shape, Card.CardShape.DIAMOND)
+
+        # Verify wire card IDs were remapped cleanly to the new card IDs
+        restored_wires = list(self.project.wires.all())
+        self.assertEqual(len(restored_wires), 1)
+        wire = restored_wires[0]
+        self.assertEqual(wire.fromId, restored_cards[1].id)
+        self.assertEqual(wire.toId, restored_cards[0].id)
+        self.assertEqual(wire.label, "connects")
+        self.assertEqual(wire.arrow_mode, "both")
+
+        # Verify automatic backup of the pre-restore state was created BEFORE restore
+        backup = ProjectSnapshot.objects.get(pk=res_restore.data["backup_snapshot_id"])
+        self.assertTrue(backup.is_auto)
+        self.assertEqual(backup.label, "Auto-backup before restore")
+        self.assertEqual(backup.data_json["project"]["title"], "Corrupted Board")
+        self.assertEqual(len(backup.data_json["cards"]), 1)
+        self.assertEqual(backup.data_json["cards"][0]["text"], "Temporary Card")
+
+        # Verify WS broadcast
+        mock_broadcast.assert_called_once()
+        _, event_type, payload = mock_broadcast.call_args[0]
+        self.assertEqual(event_type, "project_restored")
+        self.assertEqual(payload["snapshot_id"], snap_id)
+        self.assertEqual(payload["backup_snapshot_id"], backup.id)
+
+    def test_auto_snapshot_retention_keeps_30_and_preserves_named(self):
+        from quickstart.models import ProjectSnapshot
+
+        self.client.force_authenticate(user=self.owner)
+        # Create 3 named snapshots
+        for i in range(3):
+            res = self.client.post(
+                f"/api/projects/{self.project.id}/snapshots/",
+                {"label": f"Named {i}", "is_auto": False},
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+
+        # Create 35 auto snapshots
+        auto_ids = []
+        for i in range(35):
+            res = self.client.post(
+                f"/api/projects/{self.project.id}/snapshots/",
+                {"label": f"Auto {i}", "is_auto": True},
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+            auto_ids.append(res.data["id"])
+
+        remaining_auto = list(
+            ProjectSnapshot.objects.filter(project=self.project, is_auto=True)
+            .order_by("id")
+            .values_list("id", flat=True)
+        )
+        remaining_named = ProjectSnapshot.objects.filter(
+            project=self.project, is_auto=False
+        ).count()
+
+        self.assertEqual(len(remaining_auto), 30)
+        self.assertEqual(remaining_auto, auto_ids[-30:])
+        self.assertEqual(remaining_named, 3)
+
+
+class CardCommentAndReactionTests(APITestCase):
+    """Tests for #108 (Card Comments & Lightweight Emoji Reactions)."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="comm_owner", email="comm_owner@example.com", password="StrongPassword!2026"
+        )
+        self.editor = User.objects.create_user(
+            username="comm_editor", email="comm_editor@example.com", password="StrongPassword!2026"
+        )
+        self.viewer = User.objects.create_user(
+            username="comm_viewer", email="comm_viewer@example.com", password="StrongPassword!2026"
+        )
+        self.viewer2 = User.objects.create_user(
+            username="comm_viewer2", email="comm_viewer2@example.com", password="StrongPassword!2026"
+        )
+        self.stranger = User.objects.create_user(
+            username="comm_stranger", email="comm_stranger@example.com", password="StrongPassword!2026"
+        )
+        self.project = Project.objects.create(owner=self.owner, title="Collab Comments Board")
+        ProjectCollaborator.objects.create(
+            project=self.project, user=self.editor, role=ProjectCollaborator.Role.EDITOR
+        )
+        ProjectCollaborator.objects.create(
+            project=self.project, user=self.viewer, role=ProjectCollaborator.Role.VIEWER
+        )
+        ProjectCollaborator.objects.create(
+            project=self.project, user=self.viewer2, role=ProjectCollaborator.Role.VIEWER
+        )
+        self.card = Card.objects.create(
+            project=self.project, text="Target Card", x=0, y=0, width=160, height=100, index=1
+        )
+
+    def test_comments_crud_resolve_permissions_and_ws_broadcasts(self):
+        # Unauthenticated cannot create -> 401
+        res_unauth = self.client.post(
+            f"/api/cards/{self.card.id}/comments/", {"content": "Anon"}, format="json"
+        )
+        self.assertEqual(res_unauth.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Stranger gets 404
+        self.client.force_authenticate(user=self.stranger)
+        self.assertEqual(
+            self.client.get(f"/api/cards/{self.card.id}/comments/").status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+        # Authenticated viewer can create a comment -> broadcasts comment_created
+        self.client.force_authenticate(user=self.viewer)
+        with patch("quickstart.views.broadcast_project_event") as mock_bc:
+            res_c1 = self.client.post(
+                f"/api/cards/{self.card.id}/comments/",
+                {"content": "  Looks great!  "},
+                format="json",
+            )
+        self.assertEqual(res_c1.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res_c1.data["content"], "Looks great!")
+        self.assertEqual(res_c1.data["author_info"], {"id": self.viewer.id, "username": "comm_viewer"})
+        self.assertFalse(res_c1.data["resolved"])
+        mock_bc.assert_called_once()
+        self.assertEqual(mock_bc.call_args[0][1], "comment_created")
+        c1_id = res_c1.data["id"]
+
+        # Empty comment rejected -> 400
+        res_empty = self.client.post(
+            f"/api/cards/{self.card.id}/comments/", {"content": "   "}, format="json"
+        )
+        self.assertEqual(res_empty.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Editor creates second comment
+        self.client.force_authenticate(user=self.editor)
+        res_c2 = self.client.post(
+            f"/api/cards/{self.card.id}/comments/",
+            {"content": "Second note"},
+            format="json",
+        )
+        self.assertEqual(res_c2.status_code, status.HTTP_201_CREATED)
+        c2_id = res_c2.data["id"]
+
+        # List comments ordered by created_at (also works with X-Collab-Token)
+        self.client.force_authenticate(user=None)
+        res_list = self.client.get(
+            f"/api/cards/{self.card.id}/comments/",
+            HTTP_X_COLLAB_TOKEN=str(self.project.collab_token),
+        )
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertEqual([c["id"] for c in res_list.data], [c1_id, c2_id])
+
+        # CardSerializer reports unresolved_comments_count == 2
+        self.client.force_authenticate(user=self.owner)
+        res_card = self.client.get(f"/api/cards/{self.card.id}/")
+        self.assertEqual(res_card.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_card.data["unresolved_comments_count"], 2)
+
+        # Another viewer (not author/editor/owner) cannot resolve c1 -> 403
+        self.client.force_authenticate(user=self.viewer2)
+        res_forbid_resolve = self.client.post(
+            f"/api/cards/{self.card.id}/comments/{c1_id}/resolve/"
+        )
+        self.assertEqual(res_forbid_resolve.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Editor can resolve c1 (default True) -> broadcasts comment_resolved
+        self.client.force_authenticate(user=self.editor)
+        with patch("quickstart.views.broadcast_project_event") as mock_bc:
+            res_resolve = self.client.post(
+                f"/api/cards/{self.card.id}/comments/{c1_id}/resolve/"
+            )
+        self.assertEqual(res_resolve.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_resolve.data["resolved"])
+        self.assertEqual(mock_bc.call_args[0][1], "comment_resolved")
+
+        # unresolved_comments_count is now 1
+        res_card = self.client.get(f"/api/cards/{self.card.id}/")
+        self.assertEqual(res_card.data["unresolved_comments_count"], 1)
+
+        # Author (viewer) can reopen c1 ({ resolved: False })
+        self.client.force_authenticate(user=self.viewer)
+        res_reopen = self.client.post(
+            f"/api/cards/{self.card.id}/comments/{c1_id}/resolve/",
+            {"resolved": False},
+            format="json",
+        )
+        self.assertEqual(res_reopen.status_code, status.HTTP_200_OK)
+        self.assertFalse(res_reopen.data["resolved"])
+
+        # Editor (neither author nor owner) cannot delete viewer's comment -> 403
+        self.client.force_authenticate(user=self.editor)
+        res_forbid_del = self.client.delete(
+            f"/api/cards/{self.card.id}/comments/{c1_id}/"
+        )
+        self.assertEqual(res_forbid_del.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Author can delete own comment -> 204 & broadcasts comment_deleted
+        self.client.force_authenticate(user=self.viewer)
+        with patch("quickstart.views.broadcast_project_event") as mock_bc:
+            res_del_author = self.client.delete(
+                f"/api/cards/{self.card.id}/comments/{c1_id}/"
+            )
+        self.assertEqual(res_del_author.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(mock_bc.call_args[0][1], "comment_deleted")
+
+        # Project owner can delete editor's comment -> 204
+        self.client.force_authenticate(user=self.owner)
+        res_del_owner = self.client.delete(
+            f"/api/cards/{self.card.id}/comments/{c2_id}/"
+        )
+        self.assertEqual(res_del_owner.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_reactions_toggle_summary_validation_ws_and_no_n_plus_1(self):
+        # Unauthenticated -> 401
+        res_anon = self.client.post(
+            f"/api/cards/{self.card.id}/reactions/", {"emoji": "👍"}, format="json"
+        )
+        self.assertEqual(res_anon.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Validation: empty or >16 chars rejected
+        self.client.force_authenticate(user=self.owner)
+        self.assertEqual(
+            self.client.post(
+                f"/api/cards/{self.card.id}/reactions/", {"emoji": ""}, format="json"
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/cards/{self.card.id}/reactions/",
+                {"emoji": "x" * 17},
+                format="json",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Owner adds 👍 -> count 1, reacted_by_me True, broadcasts reaction_toggled
+        with patch("quickstart.views.broadcast_project_event") as mock_bc:
+            res1 = self.client.post(
+                f"/api/cards/{self.card.id}/reactions/", {"emoji": "👍"}, format="json"
+            )
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+        self.assertEqual(res1.data, [{"emoji": "👍", "count": 1, "reacted_by_me": True}])
+        self.assertEqual(mock_bc.call_args[0][1], "reaction_toggled")
+
+        # Viewer adds 👍 and 🔥
+        self.client.force_authenticate(user=self.viewer)
+        res2 = self.client.post(
+            f"/api/cards/{self.card.id}/reactions/", {"emoji": "👍"}, format="json"
+        )
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertEqual(res2.data, [{"emoji": "👍", "count": 2, "reacted_by_me": True}])
+
+        res3 = self.client.post(
+            f"/api/cards/{self.card.id}/reactions/", {"emoji": "🔥"}, format="json"
+        )
+        self.assertEqual(res3.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            res3.data,
+            [
+                {"emoji": "👍", "count": 2, "reacted_by_me": True},
+                {"emoji": "🔥", "count": 1, "reacted_by_me": True},
+            ],
+        )
+
+        # Owner toggles 👍 off -> count drops to 1, reacted_by_me False for owner
+        self.client.force_authenticate(user=self.owner)
+        res4 = self.client.post(
+            f"/api/cards/{self.card.id}/reactions/", {"emoji": "👍"}, format="json"
+        )
+        self.assertEqual(res4.status_code, status.HTTP_200_OK)
+        by_emoji = {r["emoji"]: r for r in res4.data}
+        self.assertEqual(by_emoji["👍"], {"emoji": "👍", "count": 1, "reacted_by_me": False})
+        self.assertEqual(by_emoji["🔥"], {"emoji": "🔥", "count": 1, "reacted_by_me": False})
+
+        # Add multiple cards with comments & reactions and verify CardViewSet list has constant queries (no N+1)
+        from quickstart.models import CardComment, CardReaction
+
+        for i in range(6):
+            c = Card.objects.create(
+                project=self.project, text=f"Card {i}", x=i * 10, y=0, width=100, height=100, index=i + 2
+            )
+            CardComment.objects.create(card=c, author=self.owner, content=f"Note {i}")
+            CardReaction.objects.create(card=c, user=self.owner, emoji="🚀")
+
+        # 1 main query + 1 prefetch comments + 1 prefetch reactions = 3 queries regardless of 7 cards
+        with self.assertNumQueries(3):
+            res_cards = self.client.get(f"/api/cards/?project={self.project.id}")
+        self.assertEqual(res_cards.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_cards.data), 7)
+
