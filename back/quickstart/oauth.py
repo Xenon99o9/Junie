@@ -7,6 +7,7 @@ from urllib.error import HTTPError, URLError
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
+from django.db import IntegrityError, transaction
 
 OAUTH_STATE_CACHE_PREFIX = "oauth_state:"
 OAUTH_STATE_TTL_SECONDS = 600
@@ -89,14 +90,25 @@ def _http_json(url: str, data: dict | None = None, headers: dict | None = None) 
         raise OAuthError("Échec de la communication avec le fournisseur OAuth.", 502) from exc
 
 
-def _generate_unique_username(preferred: str, email: str) -> str:
+def _generate_unique_username(
+    preferred: str,
+    email: str,
+    *,
+    force_random_suffix: bool = False,
+) -> str:
     base = preferred or email.split("@")[0]
     sanitized = re.sub(r"[^a-zA-Z0-9_.-]", "_", base).strip("_") or "user"
-    sanitized = sanitized[:140]
-    candidate = sanitized
+    sanitized = sanitized[:130]
+    if force_random_suffix:
+        candidate = f"{sanitized}_{secrets.token_hex(4)}"
+    else:
+        candidate = sanitized
     suffix = 1
     while User.objects.filter(username__iexact=candidate).exists():
-        candidate = f"{sanitized}_{suffix}"
+        if suffix <= 20 and not force_random_suffix:
+            candidate = f"{sanitized}_{suffix}"
+        else:
+            candidate = f"{sanitized}_{secrets.token_hex(4)}"
         suffix += 1
     return candidate
 
@@ -106,20 +118,43 @@ def get_or_create_oauth_user(email: str, preferred_username: str = "") -> tuple[
     if not normalized_email:
         raise OAuthError("Aucune adresse email vérifiée retournée par le fournisseur OAuth.", 400)
 
-    existing = User.objects.filter(email__iexact=normalized_email).first()
+    def _check_existing() -> User | None:
+        existing = User.objects.filter(email__iexact=normalized_email).first()
+        if existing is not None:
+            if existing.is_staff or existing.is_superuser:
+                raise OAuthError(
+                    "La connexion OAuth automatique n'est pas autorisée pour les comptes administrateurs.",
+                    403,
+                )
+        return existing
+
+    existing = _check_existing()
     if existing is not None:
-        if existing.is_staff or existing.is_superuser:
-            raise OAuthError(
-                "La connexion OAuth automatique n'est pas autorisée pour les comptes administrateurs.",
-                403,
-            )
         return existing, False
 
-    username = _generate_unique_username(preferred_username, normalized_email)
-    user = User(username=username, email=normalized_email)
-    user.set_unusable_password()
-    user.save()
-    return user, True
+    last_error: Exception | None = None
+    for attempt in range(5):
+        username = _generate_unique_username(
+            preferred_username,
+            normalized_email,
+            force_random_suffix=(attempt > 0),
+        )
+        try:
+            with transaction.atomic():
+                existing = _check_existing()
+                if existing is not None:
+                    return existing, False
+                user = User(username=username, email=normalized_email)
+                user.set_unusable_password()
+                user.save()
+                return user, True
+        except IntegrityError as exc:
+            last_error = exc
+            existing = _check_existing()
+            if existing is not None:
+                return existing, False
+
+    raise OAuthError("Impossible de créer le compte utilisateur OAuth.", 409) from last_error
 
 
 def exchange_google_code(

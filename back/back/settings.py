@@ -15,6 +15,7 @@ import os
 import sys
 from pathlib import Path
 
+import dj_database_url
 from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -164,12 +165,46 @@ else:
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': os.environ.get('SQLITE_PATH') or (BASE_DIR / 'db.sqlite3'),
+
+def build_databases_config(
+    database_url: str | None = None,
+    *,
+    sqlite_path: str | Path | None = None,
+    conn_max_age: int | None = None,
+    ssl_require: bool | None = None,
+) -> dict:
+    raw_url = (
+        database_url
+        if database_url is not None
+        else os.environ.get('DATABASE_URL', '')
+    ).strip()
+    if raw_url:
+        effective_conn_max_age = (
+            conn_max_age
+            if conn_max_age is not None
+            else int(os.environ.get('DB_CONN_MAX_AGE', '60'))
+        )
+        effective_ssl_require = (
+            ssl_require
+            if ssl_require is not None
+            else _env_bool('DB_SSL_REQUIRE', default=False)
+        )
+        return {
+            'default': dj_database_url.parse(
+                raw_url,
+                conn_max_age=effective_conn_max_age,
+                ssl_require=effective_ssl_require,
+            )
+        }
+    return {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': sqlite_path or os.environ.get('SQLITE_PATH') or (BASE_DIR / 'db.sqlite3'),
+        }
     }
-}
+
+
+DATABASES = build_databases_config()
 
 
 # Password validation
@@ -215,16 +250,12 @@ MEDIA_ROOT = BASE_DIR / 'media'
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': os.environ.get(
-            'DJANGO_EMAIL_BACKEND',
-            'django.core.mail.backends.console.EmailBackend'
-            if DEBUG
-            else 'django.core.mail.backends.smtp.EmailBackend',
-        ),
-    },
-}
+EMAIL_BACKEND = os.environ.get(
+    'DJANGO_EMAIL_BACKEND',
+    'django.core.mail.backends.console.EmailBackend'
+    if DEBUG
+    else 'django.core.mail.backends.smtp.EmailBackend',
+)
 
 _PROD_THROTTLE_RATES = {
     'login': os.environ.get('THROTTLE_LOGIN', '10/min'),
