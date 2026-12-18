@@ -1,0 +1,37 @@
+# Remplacer votre-domaine.com par votre vrai nom de domaine.
+# Caddy gère automatiquement les certificats HTTPS (Let's Encrypt) et les WebSockets.
+
+votre-domaine.com {
+	encode gzip zstd
+
+	# API REST, Admin Django et WebSockets (collaboration temps réel)
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	handle /ws/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	handle /admin/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# Fichiers statiques Django (admin) et médias uploadés (images de cartes)
+	handle_path /static/* {
+		root * /var/www/junie/back/staticfiles
+		file_server
+	}
+
+	handle_path /media/* {
+		root * /var/www/junie/back/media
+		file_server
+	}
+
+	# Frontend React (SPA)
+	handle {
+		root * /var/www/junie/front/dist
+		try_files {path} /index.html
+		file_server
+	}
+}

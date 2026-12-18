@@ -1,6 +1,6 @@
 import { createElement, type ReactElement } from "react"
 import type { ArrowMode, Card, Projet, Side, Wire, WireStyle } from "../types"
-import { getFontCss, getStickerById } from "../stickers"
+import { DEFAULT_THEME, getFontCss, getStickerById } from "../stickers"
 
 type RenderStaticFn = (element: ReactElement) => string
 
@@ -46,6 +46,13 @@ const FALLBACK_PALETTE: ThemePalette = {
 
 function cssColorToRgba(rawColor: string, fallback: string, alphaOverride?: number): string {
   if (!rawColor || typeof document === "undefined") return fallback
+  if (
+    typeof CSS !== "undefined" &&
+    typeof CSS.supports === "function" &&
+    !CSS.supports("color", rawColor)
+  ) {
+    return fallback
+  }
   try {
     const canvas = document.createElement("canvas")
     canvas.width = 1
@@ -66,16 +73,20 @@ function cssColorToRgba(rawColor: string, fallback: string, alphaOverride?: numb
   }
 }
 
-function resolveThemePalette(): ThemePalette {
+function resolveThemePalette(theme?: string): ThemePalette {
   if (typeof document === "undefined") return FALLBACK_PALETTE
-  const host = document.querySelector("[data-theme]") ?? document.body
+  const targetTheme = theme || DEFAULT_THEME
   const probe = document.createElement("div")
+  probe.setAttribute("data-theme", targetTheme)
   probe.style.position = "fixed"
   probe.style.visibility = "hidden"
   probe.style.pointerEvents = "none"
-  host.appendChild(probe)
+  document.body.appendChild(probe)
 
   const readVar = (cssVar: string, fallback: string, alpha?: number) => {
+    const rawVar = window.getComputedStyle(probe).getPropertyValue(cssVar).trim()
+    if (!rawVar) return fallback
+    probe.style.color = ""
     probe.style.color = `var(${cssVar})`
     const computed = window.getComputedStyle(probe).color
     return cssColorToRgba(computed, fallback, alpha)
@@ -89,11 +100,11 @@ function resolveThemePalette(): ThemePalette {
       baseContent: readVar("--color-base-content", FALLBACK_PALETTE.baseContent),
       secondary: readVar("--color-secondary", FALLBACK_PALETTE.secondary),
       secondaryContent: readVar("--color-secondary-content", FALLBACK_PALETTE.secondaryContent),
-      neutralBorder: readVar("--color-neutral", FALLBACK_PALETTE.neutralBorder, 0.35),
+      neutralBorder: readVar("--color-neutral", FALLBACK_PALETTE.neutralBorder, 0.4),
       primary: readVar("--color-primary", FALLBACK_PALETTE.primary),
     }
   } finally {
-    host.removeChild(probe)
+    document.body.removeChild(probe)
   }
 }
 
@@ -290,7 +301,7 @@ export function buildBoardSvg(
   width: number
   height: number
 } {
-  const palette = resolveThemePalette()
+  const palette = resolveThemePalette(project.theme)
   const pad = 72
   let minX = -300
   let maxX = 300
