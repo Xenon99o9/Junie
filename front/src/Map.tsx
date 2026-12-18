@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react"
-import CardItem from "./CardItem"
+import CardItem, { type RemoteCardSelector } from "./CardItem"
 import ContextMenu, { type ContextMenuState } from "./ContextMenu"
 import Minimap from "./Minimap"
 import RemoteCursors from "./RemoteCursors"
-import type { CursorStore } from "./useCollabSocket"
+import type { CursorStore, RemoteSelection } from "./useCollabSocket"
 import type {
   ArrowMode,
   BackgroundPattern,
@@ -26,6 +26,7 @@ type Props = {
   selectedIds: number[]
   setSelectedIds: (ids: number[]) => void
   toggleCardSelection: (id: number, shiftKey: boolean) => void
+  readOnly?: boolean
   snapToGrid: boolean
   addCardAt: (cardType: CardType, x: number, y: number) => void
   onAddStickerAt?: (stickerId: string, defaultColor: string, x: number, y: number) => void
@@ -70,6 +71,10 @@ type Props = {
   focusTarget?: { x: number; y: number; seq: number } | null
   cameraCommand?: { kind: "zoom_in" | "zoom_out" | "zoom_reset" | "fit"; seq: number } | null
   cursorStore?: CursorStore
+  remoteSelections?: Record<string, RemoteSelection>
+  followedViewport?: { x: number; y: number; zoom: number } | null
+  onStopFollowing?: () => void
+  onViewportChange?: (x: number, y: number, zoom: number) => void
   onPointerMoveWorld?: (x: number, y: number) => void
   onRequestImageUrl?: (cardId: number, currentUrl: string) => void
   onEditingCardChange?: (cardId: number | null) => void
@@ -156,6 +161,7 @@ const Map = ({
   selectedIds,
   setSelectedIds,
   toggleCardSelection,
+  readOnly = false,
   snapToGrid,
   addCardAt,
   onAddStickerAt,
@@ -190,6 +196,10 @@ const Map = ({
   focusTarget,
   cameraCommand,
   cursorStore,
+  remoteSelections,
+  followedViewport = null,
+  onStopFollowing,
+  onViewportChange,
   onPointerMoveWorld,
   onRequestImageUrl,
   onEditingCardChange,
@@ -208,6 +218,8 @@ const Map = ({
   // Références miroir pour accéder aux valeurs à jour dans les écouteurs fenêtre
   const cameraRef = useRef(camera)
   const zoomRef = useRef(zoom)
+  const readOnlyRef = useRef(readOnly)
+  const onStopFollowingRef = useRef(onStopFollowing)
 
   useEffect(() => {
     cameraRef.current = camera
@@ -218,7 +230,61 @@ const Map = ({
   }, [zoom])
 
   useEffect(() => {
+    readOnlyRef.current = readOnly
+  }, [readOnly])
+
+  useEffect(() => {
+    onStopFollowingRef.current = onStopFollowing
+  }, [onStopFollowing])
+
+  useEffect(() => {
+    onViewportChange?.(camera.x, camera.y, zoom)
+  }, [camera.x, camera.y, zoom, onViewportChange])
+
+  // Smooth camera sync while following a remote collaborator
+  useEffect(() => {
+    if (!followedViewport) return
+    let frameId = 0
+    const targetX = followedViewport.x
+    const targetY = followedViewport.y
+    const targetZoom = Math.min(Math.max(followedViewport.zoom, 0.1), 5)
+
+    const step = () => {
+      const curCam = cameraRef.current
+      const curZoom = zoomRef.current
+      const dx = targetX - curCam.x
+      const dy = targetY - curCam.y
+      const dz = targetZoom - curZoom
+
+      if (Math.hypot(dx, dy) < 0.5 && Math.abs(dz) < 0.002) {
+        cameraRef.current = { x: targetX, y: targetY }
+        zoomRef.current = targetZoom
+        setCamera({ x: targetX, y: targetY })
+        setZoom(targetZoom)
+        return
+      }
+
+      const nextCam = {
+        x: curCam.x + dx * 0.22,
+        y: curCam.y + dy * 0.22,
+      }
+      const nextZoom = curZoom + dz * 0.22
+      cameraRef.current = nextCam
+      zoomRef.current = nextZoom
+      setCamera(nextCam)
+      setZoom(nextZoom)
+      frameId = window.requestAnimationFrame(step)
+    }
+
+    frameId = window.requestAnimationFrame(step)
+    return () => {
+      window.cancelAnimationFrame(frameId)
+    }
+  }, [followedViewport])
+
+  useEffect(() => {
     if (!focusTarget) return
+    onStopFollowingRef.current?.()
     const nextCamera = {
       x: -focusTarget.x * zoomRef.current,
       y: -focusTarget.y * zoomRef.current,
@@ -250,6 +316,7 @@ const Map = ({
 
   useEffect(() => {
     if (!cameraCommand) return
+    onStopFollowingRef.current?.()
     if (cameraCommand.kind === "zoom_in") {
       const nextZoom = Math.min(Math.max(zoomRef.current * 1.2, 0.1), 5)
       zoomRef.current = nextZoom
@@ -302,6 +369,7 @@ const Map = ({
     const surMolette = (e: WheelEvent) => {
       if (!e.ctrlKey) return
       e.preventDefault()
+      onStopFollowingRef.current?.()
 
       const facteur = Math.exp(-e.deltaY * 0.0015)
       const zoomActuel = zoomRef.current
@@ -354,6 +422,7 @@ const Map = ({
   }
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (readOnly) return
     if (onAddStickerAt && hasStickerDragData(e.dataTransfer)) {
       e.preventDefault()
       e.dataTransfer.dropEffect = "copy"
@@ -381,6 +450,7 @@ const Map = ({
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     setIsStickerDragOver(false)
     setIsImageDragOver(false)
+    if (readOnly) return
 
     if (onAddStickerAt) {
       const payload = parseStickerDragData(e.dataTransfer)
@@ -430,6 +500,14 @@ const Map = ({
       if (e.button !== 0 || modeRef.current === "connect") return
       blurActiveTextInput()
       e.preventDefault()
+
+      if (readOnlyRef.current) {
+        if (!e.shiftKey) {
+          setSelectedIds([cardId])
+          setSelectedWire(null)
+        }
+        return
+      }
 
       const currentSelected = selectedIdsRef.current
       let dragIds: number[]
@@ -533,11 +611,18 @@ const Map = ({
     const sourisDepartY = e.clientY
     const cameraDepartX = camera.x
     const cameraDepartY = camera.y
+    let stoppedFollow = false
 
     attachWindowPointerDrag((evenementMouvement) => {
+      const dx = evenementMouvement.clientX - sourisDepartX
+      const dy = evenementMouvement.clientY - sourisDepartY
+      if (!stoppedFollow && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) {
+        stoppedFollow = true
+        onStopFollowingRef.current?.()
+      }
       setCamera({
-        x: cameraDepartX + (evenementMouvement.clientX - sourisDepartX),
-        y: cameraDepartY + (evenementMouvement.clientY - sourisDepartY),
+        x: cameraDepartX + dx,
+        y: cameraDepartY + dy,
       })
     })
   }
@@ -545,7 +630,7 @@ const Map = ({
   const handleStartConnect = useCallback(
     (cardId: number, side: Side, e: React.PointerEvent) => {
       e.stopPropagation()
-      if (e.button !== 0) return
+      if (readOnlyRef.current || e.button !== 0) return
       e.preventDefault()
 
       const worldPos = screenToWorld(e.clientX, e.clientY)
@@ -583,7 +668,7 @@ const Map = ({
   const handleStartQuickConnect = useCallback(
     (cardId: number, side: Side, e: React.PointerEvent) => {
       e.stopPropagation()
-      if (e.button !== 0) return
+      if (readOnlyRef.current || e.button !== 0) return
       e.preventDefault()
 
       const startClientX = e.clientX
@@ -667,6 +752,7 @@ const Map = ({
     (cardId: number, e: React.MouseEvent) => {
       e.preventDefault()
       e.stopPropagation()
+      if (readOnlyRef.current) return
       if (!selectedIdsRef.current.includes(cardId)) {
         setSelectedIds([cardId])
       }
@@ -682,23 +768,27 @@ const Map = ({
   )
 
   const adjustZoom = (factor: number) => {
+    onStopFollowingRef.current?.()
     const nextZoom = Math.min(Math.max(zoomRef.current * factor, 0.1), 5)
     zoomRef.current = nextZoom
     setZoom(nextZoom)
   }
 
   const resetZoom = () => {
+    onStopFollowingRef.current?.()
     zoomRef.current = 1
     setZoom(1)
   }
 
   const navigateToWorld = (worldX: number, worldY: number) => {
+    onStopFollowingRef.current?.()
     const nextCamera = { x: -worldX * zoomRef.current, y: -worldY * zoomRef.current }
     cameraRef.current = nextCamera
     setCamera(nextCamera)
   }
 
   const fitToView = () => {
+    onStopFollowingRef.current?.()
     if (cards.length === 0) {
       zoomRef.current = 1
       cameraRef.current = { x: 0, y: 0 }
@@ -735,6 +825,32 @@ const Map = ({
     () => new globalThis.Map(cards.map((card) => [card.id, card])),
     [cards],
   )
+
+  const remoteSelectorsByCardId = useMemo(() => {
+    const map = new globalThis.Map<number, RemoteCardSelector[]>()
+    if (!remoteSelections) return map
+    for (const sel of Object.values(remoteSelections)) {
+      const ids = new Set<number>(sel.cardIds)
+      if (sel.editingCardId !== null) {
+        ids.add(sel.editingCardId)
+      }
+      for (const cardId of ids) {
+        const list = map.get(cardId)
+        const item: RemoteCardSelector = {
+          channel: sel.channel,
+          name: sel.name,
+          color: sel.color,
+          isEditing: sel.editingCardId === cardId,
+        }
+        if (list) {
+          list.push(item)
+        } else {
+          map.set(cardId, [item])
+        }
+      }
+    }
+    return map
+  }, [remoteSelections])
 
   const wireMarkers = useMemo(() => {
     const entries: { key: string; fill: string; className: string }[] = [
@@ -959,6 +1075,8 @@ const Map = ({
             card={card}
             zoom={zoom}
             snapToGrid={snapToGrid}
+            readOnly={readOnly}
+            remoteSelectors={remoteSelectorsByCardId.get(card.id)}
             isSelected={selectedIds.includes(card.id)}
             onSelect={handleCardSelect}
             onPointerDown={handlePointerDown}
@@ -1020,6 +1138,7 @@ const Map = ({
           menu={contextMenu}
           zoom={zoom}
           selectedCount={selectedIds.length}
+          readOnly={readOnly}
           onClose={() => setContextMenu(null)}
           onAddCardAt={addCardAt}
           onZoomIn={() => adjustZoom(1.2)}

@@ -68,6 +68,8 @@ function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const [dialog, setDialog] = useState<DialogRequest | null>(null)
   const [autoEditCardId, setAutoEditCardId] = useState<number | null>(null)
+  const [editingCardId, setEditingCardId] = useState<number | null>(null)
+  const [followingChannel, setFollowingChannel] = useState<string | null>(null)
   const toastIdRef = useRef(1)
   const editingCardIdRef = useRef<number | null>(null)
   const viewportCenterRef = useRef<(() => { x: number; y: number }) | null>(null)
@@ -94,6 +96,7 @@ function App() {
 
   const handleEditingCardChange = useCallback((cardId: number | null) => {
     editingCardIdRef.current = cardId
+    setEditingCardId(cardId)
   }, [])
 
   const toggleCardSelection = useCallback((id: number, shiftKey: boolean) => {
@@ -139,35 +142,42 @@ function App() {
     quickConnectCreateCard,
   } = data
 
+  const isReadOnly = data.activeProject?.my_role === "viewer"
+  const effectiveMode: Mode = isReadOnly ? "select" : mode
+  const effectiveStylePanelOpen = !isReadOnly && stylePanelOpen
+
   const handleMindmapTab = useCallback(
     async (cardId: number) => {
+      if (isReadOnly) return
       const createdId = await createMindmapChild(cardId)
       if (createdId !== null) {
         setAutoEditCardId(createdId)
       }
     },
-    [createMindmapChild],
+    [isReadOnly, createMindmapChild],
   )
 
   const handleMindmapEnter = useCallback(
     async (cardId: number) => {
+      if (isReadOnly) return
       const createdId = await createMindmapSibling(cardId)
       if (createdId !== null) {
         setAutoEditCardId(createdId)
       }
     },
-    [createMindmapSibling],
+    [isReadOnly, createMindmapSibling],
   )
 
   const handleQuickConnectCreateCard = useCallback(
     (fromId: number, fromSide: "n" | "s" | "e" | "w", x: number, y: number) => {
+      if (isReadOnly) return
       void quickConnectCreateCard(fromId, fromSide, x, y).then((createdId) => {
         if (createdId !== null) {
           setAutoEditCardId(createdId)
         }
       })
     },
-    [quickConnectCreateCard],
+    [isReadOnly, quickConnectCreateCard],
   )
 
   const handleAutoEditConsumed = useCallback(() => {
@@ -181,6 +191,7 @@ function App() {
       setSelectedIds([])
       setSelectedWire(null)
       setStylePanelOpen(false)
+      setFollowingChannel(null)
       navigateRoute({ kind: "dashboard", tab: data.isGuest ? "accueil" : "projets" }, locale, true)
       pushToast(
         locale === "en" ? "This project was deleted." : "Ce projet a été supprimé.",
@@ -190,12 +201,21 @@ function App() {
     [clearRemoteProjectView, setProjects, data.isGuest, locale, pushToast],
   )
 
+  const handleCollabRevoked = useCallback(() => {
+    setFollowingChannel(null)
+    pushToast(t("collab.revoked"), "error")
+  }, [pushToast, t])
+
   const {
     collabParticipants,
+    remoteParticipants,
+    remoteSelections,
+    remoteViewports,
     cursorStore,
     collabConnected,
     collabStatus,
     sendCursor,
+    sendViewport,
     liveSocketToken,
   } = useCollabSync({
     modeMenu,
@@ -205,24 +225,45 @@ function App() {
     activeProjectId: data.activeProjectId,
     displayName: user?.username || "Invité",
     editingCardIdRef,
+    selectedIds,
+    editingCardId: isReadOnly ? null : editingCardId,
     setCards: data.setCards,
     setWires: data.setWires,
     setProjects: data.setProjects,
     setCollabProject: data.setCollabProject,
     onProjectDeleted: handleRemoteProjectDeleted,
+    onCollabRevoked: handleCollabRevoked,
   })
+
+  const followedCollaborator =
+    followingChannel && collabConnected
+      ? (remoteParticipants.find((p) => p.channel === followingChannel) ?? null)
+      : null
+  const effectiveFollowingChannel = followedCollaborator ? followedCollaborator.channel : null
+  const followedViewport = effectiveFollowingChannel
+    ? (remoteViewports[effectiveFollowingChannel] ?? null)
+    : null
+
+  const handleToggleFollow = useCallback((channel: string) => {
+    setFollowingChannel((prev) => (prev === channel ? null : channel))
+  }, [])
+
+  const handleStopFollowing = useCallback(() => {
+    setFollowingChannel(null)
+  }, [])
 
   useCanvasShortcuts({
     enabled: modeMenu === "canevas",
+    readOnly: isReadOnly,
     cards: data.cards,
     wires: data.wires,
     selectedIds,
     selectedWire,
-    mode,
+    mode: effectiveMode,
     snapToGrid,
     shortcutsOpen,
     searchOpen,
-    stylePanelOpen,
+    stylePanelOpen: effectiveStylePanelOpen,
     mouseWorldPosRef,
     viewportCenterRef,
     setSelectedIds,
@@ -491,8 +532,9 @@ function App() {
       <CanvasOverlays
         activeProject={data.activeProject}
         activeSelectedWire={activeSelectedWire}
-        mode={mode}
+        mode={effectiveMode}
         defaultArrowMode={defaultArrowMode}
+        isReadOnly={isReadOnly}
         isCollabView={data.isCollabView}
         isSharedView={data.isSharedView}
         isGuest={data.isGuest}
@@ -501,6 +543,8 @@ function App() {
         collabParticipants={collabParticipants}
         collabConnected={collabConnected}
         collabStatus={collabStatus}
+        followedCollaborator={followedCollaborator}
+        onStopFollowing={handleStopFollowing}
         saveStatus={data.saveStatus}
         toasts={toasts}
         onDismissToast={(id) => setToasts((prev) => prev.filter((item) => item.id !== id))}
@@ -510,7 +554,9 @@ function App() {
         onOpenAuth={() => navigateRoute({ kind: "auth", mode: "login" }, locale)}
         onUpdateWireStyle={data.updateWireStyle}
         onRemoveWire={(id) => void data.removeWire(id)}
-        onOpenStylePanel={() => setStylePanelOpen(true)}
+        onOpenStylePanel={() => {
+          if (!isReadOnly) setStylePanelOpen(true)
+        }}
       />
 
       <Map
@@ -518,6 +564,7 @@ function App() {
         selectedIds={selectedIds}
         setSelectedIds={setSelectedIds}
         toggleCardSelection={toggleCardSelection}
+        readOnly={isReadOnly}
         snapToGrid={snapToGrid}
         addCardAt={data.addCardAt}
         onAddStickerAt={handleAddStickerAt}
@@ -527,7 +574,7 @@ function App() {
         onDistributeCards={data.distributeSelectedCards}
         viewportCenterRef={viewportCenterRef}
         mouseWorldPosRef={mouseWorldPosRef}
-        autoEditCardId={autoEditCardId}
+        autoEditCardId={isReadOnly ? null : autoEditCardId}
         onAutoEditConsumed={handleAutoEditConsumed}
         updateCardsPositions={data.updateCardsPositions}
         saveCardsPositions={data.saveCardsPositions}
@@ -540,7 +587,7 @@ function App() {
         changeCardZIndex={data.changeCardZIndex}
         openCardCustomization={openCardCustomization}
         removeCard={data.removeCard}
-        mode={mode}
+        mode={effectiveMode}
         wires={data.wires}
         addWire={data.addWire}
         selectedWire={selectedWire}
@@ -552,17 +599,24 @@ function App() {
         focusTarget={focusTarget}
         cameraCommand={cameraCommand}
         cursorStore={cursorStore}
+        remoteSelections={remoteSelections}
+        followedViewport={followedViewport}
+        onStopFollowing={handleStopFollowing}
+        onViewportChange={liveSocketToken ? sendViewport : undefined}
         onPointerMoveWorld={liveSocketToken ? sendCursor : undefined}
         onRequestImageUrl={handleRequestImageUrl}
         onEditingCardChange={handleEditingCardChange}
       />
 
       <ToolBar
+        readOnly={isReadOnly}
         projectTitle={data.activeProject?.title || "Junie"}
-        onRenameProject={(nextTitle) => data.updateProjectStyle({ title: nextTitle })}
+        onRenameProject={
+          isReadOnly ? undefined : (nextTitle) => data.updateProjectStyle({ title: nextTitle })
+        }
         addCard={data.addCard}
         onAddSticker={handleAddStickerAtCenter}
-        mode={mode}
+        mode={effectiveMode}
         setMode={setMode}
         clearSelection={() => setSelectedIds([])}
         selectedCount={selectedIds.length}
@@ -601,6 +655,7 @@ function App() {
             data.clearRemoteProjectView()
           }
           setStylePanelOpen(false)
+          setFollowingChannel(null)
           navigateRoute({ kind: "dashboard", tab: data.isGuest ? "accueil" : "projets" }, locale)
           if (!data.isGuest) {
             void data.loadProjects()
@@ -608,8 +663,10 @@ function App() {
         }}
         theme={data.activeProject?.theme || DEFAULT_THEME}
         onChangeTheme={(theme) => data.updateProjectStyle({ theme })}
-        stylePanelOpen={stylePanelOpen}
-        onToggleStylePanel={() => setStylePanelOpen((open) => !open)}
+        stylePanelOpen={effectiveStylePanelOpen}
+        onToggleStylePanel={() => {
+          if (!isReadOnly) setStylePanelOpen((open) => !open)
+        }}
         undoCount={data.undoCount}
         redoCount={data.redoCount}
         onUndo={data.handleUndo}
@@ -617,6 +674,9 @@ function App() {
         shareToken={!data.isLocalOnly ? data.activeProject?.share_token : undefined}
         collabToken={!data.isLocalOnly ? data.activeProject?.collab_token : undefined}
         collabParticipants={collabParticipants}
+        remoteParticipants={remoteParticipants}
+        followingChannel={effectiveFollowingChannel}
+        onToggleFollow={handleToggleFollow}
         collabConnected={collabConnected}
         collabStatus={collabStatus}
       />
@@ -637,7 +697,7 @@ function App() {
         />
       )}
 
-      {stylePanelOpen && data.activeProject && (
+      {effectiveStylePanelOpen && data.activeProject && (
         <StylePanel
           project={data.activeProject}
           selectedCards={activeSelectedCards}

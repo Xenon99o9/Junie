@@ -1,12 +1,13 @@
 import { useState, useEffect, useCallback } from "react"
 import type { CardType, Mode } from "./types"
-import type { ConnectionStatus } from "./useCollabSocket"
+import type { ConnectionStatus, RemoteParticipant } from "./useCollabSocket"
 import TopBar from "./TopBar"
 import ToolDock from "./ToolDock"
 
 type ActivePopover = "file" | "share" | "stickers" | null
 
 type Props = {
+  readOnly?: boolean
   projectTitle: string
   onRenameProject?: (nextTitle: string) => void
   addCard: (cardType?: CardType) => void
@@ -39,12 +40,16 @@ type Props = {
   shareToken?: string
   collabToken?: string
   collabParticipants?: string[]
+  remoteParticipants?: RemoteParticipant[]
+  followingChannel?: string | null
+  onToggleFollow?: (channel: string) => void
   collabConnected?: boolean
   collabStatus?: ConnectionStatus
   onSelectParticipant?: (name: string) => void
 }
 
 const ToolBar = ({
+  readOnly = false,
   projectTitle,
   onRenameProject,
   addCard,
@@ -77,6 +82,9 @@ const ToolBar = ({
   shareToken,
   collabToken,
   collabParticipants = [],
+  remoteParticipants = [],
+  followingChannel = null,
+  onToggleFollow,
   collabConnected = false,
   collabStatus = "disconnected",
   onSelectParticipant,
@@ -124,6 +132,7 @@ const ToolBar = ({
   return (
     <>
       <TopBar
+        readOnly={readOnly}
         projectTitle={projectTitle}
         onRenameProject={onRenameProject}
         onRetourMenu={onRetourMenu}
@@ -142,6 +151,9 @@ const ToolBar = ({
         shareToken={shareToken}
         collabToken={collabToken}
         collabParticipants={collabParticipants}
+        remoteParticipants={remoteParticipants}
+        followingChannel={followingChannel}
+        onToggleFollow={onToggleFollow}
         collabConnected={collabConnected}
         collabStatus={collabStatus}
         onSelectParticipant={onSelectParticipant}
@@ -153,6 +165,7 @@ const ToolBar = ({
       />
 
       <ToolDock
+        readOnly={readOnly}
         addCard={addCard}
         onAddSticker={onAddSticker}
         mode={mode}

@@ -41,6 +41,7 @@ interface ContextMenuProps {
   menu: ContextMenuState
   zoom: number
   selectedCount: number
+  readOnly?: boolean
   onClose: () => void
   onAddCardAt: (cardType: CardType, x: number, y: number) => void
   onZoomIn: () => void
@@ -60,6 +61,7 @@ export default function ContextMenu({
   menu,
   zoom,
   selectedCount,
+  readOnly = false,
   onClose,
   onAddCardAt,
   onZoomIn,
@@ -105,41 +107,45 @@ export default function ContextMenu({
     >
       {menu.kind === "map" ? (
         <>
-          <button
-            type="button"
-            className={itemClass}
-            onClick={() => {
-              onAddCardAt("text", menu.worldX, menu.worldY)
-              onClose()
-            }}
-          >
-            <Plus className="w-4 h-4 text-primary" />
-            {t("ctx.newText")}
-          </button>
-          <button
-            type="button"
-            className={itemClass}
-            onClick={() => {
-              onAddCardAt("image", menu.worldX, menu.worldY)
-              onClose()
-            }}
-          >
-            <ImageIcon className="w-4 h-4 text-primary" />
-            {t("ctx.newImage")}
-          </button>
-          <button
-            type="button"
-            className={itemClass}
-            onClick={() => {
-              onAddCardAt("image_text", menu.worldX, menu.worldY)
-              onClose()
-            }}
-          >
-            <ImageIcon className="w-4 h-4 text-secondary" />
-            {t("ctx.newImageText")}
-          </button>
+          {!readOnly && (
+            <>
+              <button
+                type="button"
+                className={itemClass}
+                onClick={() => {
+                  onAddCardAt("text", menu.worldX, menu.worldY)
+                  onClose()
+                }}
+              >
+                <Plus className="w-4 h-4 text-primary" />
+                {t("ctx.newText")}
+              </button>
+              <button
+                type="button"
+                className={itemClass}
+                onClick={() => {
+                  onAddCardAt("image", menu.worldX, menu.worldY)
+                  onClose()
+                }}
+              >
+                <ImageIcon className="w-4 h-4 text-primary" />
+                {t("ctx.newImage")}
+              </button>
+              <button
+                type="button"
+                className={itemClass}
+                onClick={() => {
+                  onAddCardAt("image_text", menu.worldX, menu.worldY)
+                  onClose()
+                }}
+              >
+                <ImageIcon className="w-4 h-4 text-secondary" />
+                {t("ctx.newImageText")}
+              </button>
 
-          <div className="my-1 border-t border-base-300" />
+              <div className="my-1 border-t border-base-300" />
+            </>
+          )}
 
           <div className="px-3 py-1 text-xs font-semibold opacity-60">
             Zoom ({Math.round(zoom * 100)}%)

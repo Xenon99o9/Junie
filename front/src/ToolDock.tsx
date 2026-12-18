@@ -20,6 +20,7 @@ import { useI18n } from "./i18nContext"
 import StickerGrid from "./StickerGrid"
 
 export type ToolDockProps = {
+  readOnly?: boolean
   addCard: (cardType?: CardType) => void
   onAddSticker: (stickerId: string, defaultColor: string) => void
   mode: Mode
@@ -49,6 +50,7 @@ function DockButton({
   active = false,
   activeTone = "primary",
   badge,
+  disabled = false,
   onClick,
   ariaExpanded,
 }: {
@@ -58,6 +60,7 @@ function DockButton({
   active?: boolean
   activeTone?: "primary" | "accent"
   badge?: number
+  disabled?: boolean
   onClick: () => void
   ariaExpanded?: boolean
 }) {
@@ -70,11 +73,12 @@ function DockButton({
     <div className="relative group">
       <button
         type="button"
+        disabled={disabled}
         onClick={onClick}
         aria-label={shortcut ? `${label} (${shortcut})` : label}
         aria-pressed={active}
         aria-expanded={ariaExpanded}
-        className={`relative btn btn-sm btn-square rounded-xl transition-all ${
+        className={`relative btn btn-sm btn-square rounded-xl transition-all disabled:opacity-35 disabled:cursor-not-allowed ${
           active ? activeClass : "btn-ghost text-base-content"
         }`}
       >
@@ -102,6 +106,7 @@ function DockButton({
 }
 
 export default function ToolDock({
+  readOnly = false,
   addCard,
   onAddSticker,
   mode,
@@ -174,17 +179,20 @@ export default function ToolDock({
             icon={<Type className="w-4 h-4" />}
             label={t("toolbar.addText")}
             shortcut="N"
+            disabled={readOnly}
             onClick={() => addCard("text")}
           />
           <DockButton
             icon={<ImageIcon className="w-4 h-4" />}
             label={t("toolbar.addImage")}
             shortcut="I"
+            disabled={readOnly}
             onClick={() => addCard("image")}
           />
           <DockButton
             icon={<ImagePlus className="w-4 h-4" />}
             label={t("toolbar.addImageText")}
+            disabled={readOnly}
             onClick={() => addCard("image_text")}
           />
 
@@ -193,13 +201,14 @@ export default function ToolDock({
             <DockButton
               icon={<Sparkles className="w-4 h-4" />}
               label={t("toolbar.stickers")}
-              active={stickersOpen}
+              active={!readOnly && stickersOpen}
               activeTone="accent"
-              ariaExpanded={stickersOpen}
+              ariaExpanded={!readOnly && stickersOpen}
+              disabled={readOnly}
               onClick={onToggleStickers}
             />
 
-            {stickersOpen && (
+            {!readOnly && stickersOpen && (
               <div
                 role="dialog"
                 aria-label={t("toolbar.stickers")}
@@ -245,19 +254,21 @@ export default function ToolDock({
             icon={<Waypoints className="w-4 h-4" />}
             label={mode === "connect" ? t("toolbar.connectActive") : t("toolbar.connect")}
             shortcut="C"
-            active={mode === "connect"}
+            active={!readOnly && mode === "connect"}
             activeTone="accent"
+            disabled={readOnly}
             onClick={toggleConnectMode}
           />
           <DockButton
             icon={<Magnet className="w-4 h-4" />}
             label={`${t("toolbar.grid")} (20px)`}
             shortcut="G"
-            active={snapToGrid}
+            active={!readOnly && snapToGrid}
+            disabled={readOnly}
             onClick={onToggleSnapToGrid}
           />
 
-          {selectedCount > 0 && (
+          {!readOnly && selectedCount > 0 && (
             <>
               <div className="w-6 h-px bg-base-300 my-0.5" />
               <DockButton
@@ -280,7 +291,7 @@ export default function ToolDock({
       >
         <button
           type="button"
-          disabled={undoCount === 0}
+          disabled={readOnly || undoCount === 0}
           onClick={onUndo}
           title={`${t("toolbar.undo")} (Ctrl+Z)`}
           aria-label={`${t("toolbar.undo")} (Ctrl+Z)`}
@@ -290,7 +301,7 @@ export default function ToolDock({
         </button>
         <button
           type="button"
-          disabled={redoCount === 0}
+          disabled={readOnly || redoCount === 0}
           onClick={onRedo}
           title={`${t("toolbar.redo")} (Ctrl+Y)`}
           aria-label={`${t("toolbar.redo")} (Ctrl+Y)`}

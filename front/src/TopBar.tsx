@@ -24,9 +24,10 @@ import {
 } from "lucide-react"
 import { PROJECT_THEMES } from "./stickers"
 import { useI18n } from "./i18nContext"
-import type { ConnectionStatus } from "./useCollabSocket"
+import type { ConnectionStatus, RemoteParticipant } from "./useCollabSocket"
 
 export type TopBarProps = {
+  readOnly?: boolean
   projectTitle: string
   onRenameProject?: (nextTitle: string) => void
   onRetourMenu: () => void
@@ -45,6 +46,9 @@ export type TopBarProps = {
   shareToken?: string
   collabToken?: string
   collabParticipants?: string[]
+  remoteParticipants?: RemoteParticipant[]
+  followingChannel?: string | null
+  onToggleFollow?: (channel: string) => void
   collabConnected?: boolean
   collabStatus?: ConnectionStatus
   onSelectParticipant?: (name: string) => void
@@ -85,6 +89,7 @@ function getInitials(name: string): string {
 }
 
 export default function TopBar({
+  readOnly = false,
   projectTitle,
   onRenameProject,
   onRetourMenu,
@@ -103,6 +108,9 @@ export default function TopBar({
   shareToken,
   collabToken,
   collabParticipants = [],
+  remoteParticipants = [],
+  followingChannel = null,
+  onToggleFollow,
   collabConnected = false,
   collabStatus = "disconnected",
   onSelectParticipant,
@@ -129,7 +137,7 @@ export default function TopBar({
   }, [isEditingTitle])
 
   const beginEditTitle = () => {
-    if (!onRenameProject) return
+    if (readOnly || !onRenameProject) return
     setDraftTitle(projectTitle)
     setIsEditingTitle(true)
   }
@@ -229,9 +237,9 @@ export default function TopBar({
           <button
             type="button"
             onClick={beginEditTitle}
-            title={onRenameProject ? t("toolbar.renameTitle") : projectTitle}
+            title={!readOnly && onRenameProject ? t("toolbar.renameTitle") : projectTitle}
             className={`px-2 py-1 rounded-lg text-sm font-semibold truncate max-w-[110px] sm:max-w-[220px] text-left transition-colors ${
-              onRenameProject ? "hover:bg-base-200/80 cursor-text" : "cursor-default"
+              !readOnly && onRenameProject ? "hover:bg-base-200/80 cursor-text" : "cursor-default"
             }`}
           >
             {projectTitle || "Junie"}
@@ -304,95 +312,101 @@ export default function TopBar({
                 <FileJson className="w-4 h-4 opacity-70" />
                 <span>{t("toolbar.exportJson")}</span>
               </button>
-              <button
-                type="button"
-                role="menuitem"
-                disabled={isImportingJson}
-                onClick={() => {
-                  onClosePopovers()
-                  importInputRef.current?.click()
-                }}
-                className="btn btn-ghost btn-sm w-full justify-start gap-2.5 font-normal rounded-xl"
-              >
-                {isImportingJson ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Upload className="w-4 h-4 opacity-70" />
-                )}
-                <span>{isImportingJson ? t("toolbar.importingJson") : t("toolbar.importJson")}</span>
-              </button>
+              {!readOnly && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={isImportingJson}
+                  onClick={() => {
+                    onClosePopovers()
+                    importInputRef.current?.click()
+                  }}
+                  className="btn btn-ghost btn-sm w-full justify-start gap-2.5 font-normal rounded-xl"
+                >
+                  {isImportingJson ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Upload className="w-4 h-4 opacity-70" />
+                  )}
+                  <span>{isImportingJson ? t("toolbar.importingJson") : t("toolbar.importJson")}</span>
+                </button>
+              )}
 
               <div className="h-px bg-base-300 my-1" />
 
               {/* Theme picker */}
-              <button
-                type="button"
-                onClick={() => setThemesExpanded((prev) => !prev)}
-                aria-expanded={themesExpanded}
-                className="btn btn-ghost btn-sm w-full justify-between font-normal rounded-xl"
-              >
-                <span className="flex items-center gap-2.5 truncate">
-                  <Palette className="w-4 h-4 opacity-70 shrink-0" />
-                  <span className="truncate">
-                    {t("toolbar.theme")}: <strong className="font-semibold">{currentThemeLabel}</strong>
-                  </span>
-                </span>
-                {themesExpanded ? (
-                  <ChevronDown className="w-4 h-4 opacity-60 shrink-0" />
-                ) : (
-                  <ChevronRight className="w-4 h-4 opacity-60 shrink-0" />
-                )}
-              </button>
+              {!readOnly && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setThemesExpanded((prev) => !prev)}
+                    aria-expanded={themesExpanded}
+                    className="btn btn-ghost btn-sm w-full justify-between font-normal rounded-xl"
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      <Palette className="w-4 h-4 opacity-70 shrink-0" />
+                      <span className="truncate">
+                        {t("toolbar.theme")}: <strong className="font-semibold">{currentThemeLabel}</strong>
+                      </span>
+                    </span>
+                    {themesExpanded ? (
+                      <ChevronDown className="w-4 h-4 opacity-60 shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 opacity-60 shrink-0" />
+                    )}
+                  </button>
 
-              {themesExpanded && (
-                <div className="max-h-52 overflow-y-auto rounded-xl bg-base-200/60 border border-base-300/70 p-1.5 space-y-2">
-                  <div>
-                    <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider opacity-60">
-                      {t("style.lightThemes")}
+                  {themesExpanded && (
+                    <div className="max-h-52 overflow-y-auto rounded-xl bg-base-200/60 border border-base-300/70 p-1.5 space-y-2">
+                      <div>
+                        <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                          {t("style.lightThemes")}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {lightThemes.map(({ label, value }) => (
+                            <button
+                              key={value}
+                              type="button"
+                              onClick={() => {
+                                onChangeTheme(value)
+                                onClosePopovers()
+                              }}
+                              className={`btn btn-xs justify-between rounded-lg px-2 ${
+                                theme === value ? "btn-primary" : "btn-ghost"
+                              }`}
+                            >
+                              <span className="truncate">{label}</span>
+                              {theme === value && <Check className="w-3 h-3 shrink-0" />}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                          {t("style.darkThemes")}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {darkThemes.map(({ label, value }) => (
+                            <button
+                              key={value}
+                              type="button"
+                              onClick={() => {
+                                onChangeTheme(value)
+                                onClosePopovers()
+                              }}
+                              className={`btn btn-xs justify-between rounded-lg px-2 ${
+                                theme === value ? "btn-primary" : "btn-ghost"
+                              }`}
+                            >
+                              <span className="truncate">{label}</span>
+                              {theme === value && <Check className="w-3 h-3 shrink-0" />}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-1">
-                      {lightThemes.map(({ label, value }) => (
-                        <button
-                          key={value}
-                          type="button"
-                          onClick={() => {
-                            onChangeTheme(value)
-                            onClosePopovers()
-                          }}
-                          className={`btn btn-xs justify-between rounded-lg px-2 ${
-                            theme === value ? "btn-primary" : "btn-ghost"
-                          }`}
-                        >
-                          <span className="truncate">{label}</span>
-                          {theme === value && <Check className="w-3 h-3 shrink-0" />}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider opacity-60">
-                      {t("style.darkThemes")}
-                    </div>
-                    <div className="grid grid-cols-2 gap-1">
-                      {darkThemes.map(({ label, value }) => (
-                        <button
-                          key={value}
-                          type="button"
-                          onClick={() => {
-                            onChangeTheme(value)
-                            onClosePopovers()
-                          }}
-                          className={`btn btn-xs justify-between rounded-lg px-2 ${
-                            theme === value ? "btn-primary" : "btn-ghost"
-                          }`}
-                        >
-                          <span className="truncate">{label}</span>
-                          {theme === value && <Check className="w-3 h-3 shrink-0" />}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+                  )}
+                </>
               )}
 
               {/* Language switcher */}
@@ -491,7 +505,7 @@ export default function TopBar({
 
       {/* Right floating island: Collab avatars + Unified Share + Style toggle */}
       <div className="pointer-events-auto relative flex items-center gap-1.5 rounded-2xl bg-base-100/95 backdrop-blur-md border border-base-300/80 text-base-content shadow-lg px-2 py-1.5">
-        {collabParticipants.length > 0 && (
+        {(collabParticipants.length > 0 || remoteParticipants.length > 0) && (
           <>
             <div className="hidden sm:flex items-center gap-1.5 pl-1 pr-1">
               <span
@@ -505,23 +519,64 @@ export default function TopBar({
                 }`}
               />
               <div className="flex items-center -space-x-1.5">
-                {collabParticipants.slice(0, 4).map((name, idx) => (
-                  <button
-                    key={`${name}-${idx}`}
-                    type="button"
-                    title={name}
-                    onClick={() => onSelectParticipant?.(name)}
-                    style={{ backgroundColor: getAvatarColor(name) }}
-                    className="w-7 h-7 rounded-full text-[11px] font-bold text-white ring-2 ring-base-100 flex items-center justify-center hover:scale-110 hover:z-10 transition-transform cursor-pointer"
-                  >
-                    {getInitials(name)}
-                  </button>
-                ))}
-                {collabParticipants.length > 4 && (
-                  <span className="w-7 h-7 rounded-full bg-base-300 text-base-content text-[11px] font-semibold ring-2 ring-base-100 flex items-center justify-center">
-                    +{collabParticipants.length - 4}
-                  </span>
-                )}
+                {remoteParticipants.length > 0
+                  ? (
+                    <>
+                      {remoteParticipants.slice(0, 4).map((participant) => {
+                        const isFollowing = followingChannel === participant.channel
+                        const title = isFollowing
+                          ? `${t("collab.following")} ${participant.name} (${t("collab.clickToStopFollowing")})`
+                          : `${t("collab.follow")} ${participant.name}`
+                        return (
+                          <button
+                            key={participant.channel}
+                            type="button"
+                            title={title}
+                            aria-label={title}
+                            aria-pressed={isFollowing}
+                            onClick={() => onToggleFollow?.(participant.channel)}
+                            style={{ backgroundColor: participant.color }}
+                            className={`relative w-7 h-7 rounded-full text-[11px] font-bold text-white flex items-center justify-center hover:scale-110 hover:z-10 transition-transform cursor-pointer ${
+                              isFollowing
+                                ? "ring-2 ring-offset-2 ring-primary z-10 scale-105"
+                                : "ring-2 ring-base-100"
+                            }`}
+                          >
+                            {getInitials(participant.name)}
+                            {isFollowing && (
+                              <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-primary border-2 border-base-100 animate-pulse" />
+                            )}
+                          </button>
+                        )
+                      })}
+                      {remoteParticipants.length > 4 && (
+                        <span className="w-7 h-7 rounded-full bg-base-300 text-base-content text-[11px] font-semibold ring-2 ring-base-100 flex items-center justify-center">
+                          +{remoteParticipants.length - 4}
+                        </span>
+                      )}
+                    </>
+                  )
+                  : (
+                    <>
+                      {collabParticipants.slice(0, 4).map((name, idx) => (
+                        <button
+                          key={`${name}-${idx}`}
+                          type="button"
+                          title={name}
+                          onClick={() => onSelectParticipant?.(name)}
+                          style={{ backgroundColor: getAvatarColor(name) }}
+                          className="w-7 h-7 rounded-full text-[11px] font-bold text-white ring-2 ring-base-100 flex items-center justify-center hover:scale-110 hover:z-10 transition-transform cursor-pointer"
+                        >
+                          {getInitials(name)}
+                        </button>
+                      ))}
+                      {collabParticipants.length > 4 && (
+                        <span className="w-7 h-7 rounded-full bg-base-300 text-base-content text-[11px] font-semibold ring-2 ring-base-100 flex items-center justify-center">
+                          +{collabParticipants.length - 4}
+                        </span>
+                      )}
+                    </>
+                  )}
               </div>
             </div>
             <div className="hidden sm:block w-px h-5 bg-base-300 shrink-0" />
@@ -653,11 +708,12 @@ export default function TopBar({
         {/* Style / Inspector toggle */}
         <button
           type="button"
+          disabled={readOnly}
           onClick={onToggleStylePanel}
           title={`${t("toolbar.customize")} (P)`}
-          aria-pressed={stylePanelOpen}
-          className={`btn btn-sm rounded-xl gap-1.5 ${
-            stylePanelOpen ? "btn-accent" : "btn-ghost border border-base-300/80"
+          aria-pressed={!readOnly && stylePanelOpen}
+          className={`btn btn-sm rounded-xl gap-1.5 disabled:opacity-35 disabled:cursor-not-allowed ${
+            !readOnly && stylePanelOpen ? "btn-accent" : "btn-ghost border border-base-300/80"
           }`}
         >
           <SlidersHorizontal className="w-3.5 h-3.5" />

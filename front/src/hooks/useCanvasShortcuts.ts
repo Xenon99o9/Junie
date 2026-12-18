@@ -6,6 +6,7 @@ type CameraCommandKind = "zoom_in" | "zoom_out" | "zoom_reset" | "fit"
 
 type UseCanvasShortcutsOptions = {
   enabled: boolean
+  readOnly?: boolean
   cards: Card[]
   wires: Wire[]
   selectedIds: number[]
@@ -58,6 +59,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function useCanvasShortcuts({
   enabled,
+  readOnly = false,
   cards,
   wires,
   selectedIds,
@@ -114,21 +116,26 @@ export function useCanvasShortcuts({
         setSelectedIds(cards.map((c) => c.id))
         setSelectedWire(null)
       } else if (mod && key === "z" && !event.shiftKey) {
+        if (readOnly) return
         event.preventDefault()
         handleUndo()
       } else if ((mod && key === "y") || (mod && key === "z" && event.shiftKey)) {
+        if (readOnly) return
         event.preventDefault()
         handleRedo()
       } else if (mod && key === "c" && selectedIds.length > 0) {
+        if (readOnly) return
         const nativeSelection = window.getSelection()?.toString()
         if (!nativeSelection) {
           event.preventDefault()
           copySelectedCards()
         }
       } else if (mod && key === "d" && selectedIds.length > 0) {
+        if (readOnly) return
         event.preventDefault()
         void duplicateSelectedCards()
       } else if (!mod && !event.altKey && event.key === "Tab" && selectedIds.length === 1) {
+        if (readOnly) return
         event.preventDefault()
         void onMindmapTab(selectedIds[0])
       } else if (
@@ -138,12 +145,14 @@ export function useCanvasShortcuts({
         event.key === "Enter" &&
         selectedIds.length === 1
       ) {
+        if (readOnly) return
         const hasParent = wires.some((w) => w.toId === selectedIds[0])
         if (hasParent) {
           event.preventDefault()
           void onMindmapEnter(selectedIds[0])
         }
       } else if (event.key === "Delete" || event.key === "Backspace") {
+        if (readOnly) return
         if (selectedWire !== null) {
           event.preventDefault()
           void removeWire(selectedWire)
@@ -169,6 +178,7 @@ export function useCanvasShortcuts({
         }
       } else if (!mod && !event.altKey) {
         if (key === "c") {
+          if (readOnly) return
           event.preventDefault()
           const next = mode === "connect" ? "select" : "connect"
           setMode(next)
@@ -181,12 +191,15 @@ export function useCanvasShortcuts({
             setMode("select")
           }
         } else if (key === "n") {
+          if (readOnly) return
           event.preventDefault()
           void addCard("text")
         } else if (key === "i") {
+          if (readOnly) return
           event.preventDefault()
           void addCard("image")
         } else if (key === "g") {
+          if (readOnly) return
           event.preventDefault()
           const next = !snapToGrid
           setSnapToGrid(next)
@@ -195,6 +208,7 @@ export function useCanvasShortcuts({
             "info",
           )
         } else if (key === "p") {
+          if (readOnly) return
           event.preventDefault()
           setStylePanelOpen((prev) => !prev)
         } else if (key === "h") {
@@ -216,6 +230,7 @@ export function useCanvasShortcuts({
           event.preventDefault()
           triggerCameraCommand("zoom_reset")
         } else if (
+          !readOnly &&
           selectedIds.length > 0 &&
           ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)
         ) {
@@ -241,7 +256,7 @@ export function useCanvasShortcuts({
 
   useEffect(() => {
     pasteHandlerRef.current = (event: ClipboardEvent) => {
-      if (isEditableTarget(event.target)) {
+      if (readOnly || isEditableTarget(event.target)) {
         return
       }
       const clipboardData = event.clipboardData

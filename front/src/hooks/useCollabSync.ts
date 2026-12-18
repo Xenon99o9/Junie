@@ -17,11 +17,14 @@ type UseCollabSyncOptions = {
   activeProjectId: number | null
   displayName: string
   editingCardIdRef: MutableRefObject<number | null>
+  selectedIds: number[]
+  editingCardId: number | null
   setCards: Dispatch<SetStateAction<Card[]>>
   setWires: Dispatch<SetStateAction<Wire[]>>
   setProjects: Dispatch<SetStateAction<Projet[]>>
   setCollabProject: Dispatch<SetStateAction<Projet | null>>
   onProjectDeleted?: (projectId: number) => void
+  onCollabRevoked?: () => void
 }
 
 export function useCollabSync({
@@ -32,11 +35,14 @@ export function useCollabSync({
   activeProjectId,
   displayName,
   editingCardIdRef,
+  selectedIds,
+  editingCardId,
   setCards,
   setWires,
   setProjects,
   setCollabProject,
   onProjectDeleted,
+  onCollabRevoked,
 }: UseCollabSyncOptions) {
   useEffect(() => {
     setActiveCollabToken(collabToken)
@@ -110,9 +116,20 @@ export function useCollabSync({
         case "project_deleted":
           onProjectDeleted?.(event.payload.id)
           break
+        case "collab_revoked":
+          onCollabRevoked?.()
+          break
       }
     },
-    [editingCardIdRef, setCards, setWires, setCollabProject, setProjects, onProjectDeleted],
+    [
+      editingCardIdRef,
+      setCards,
+      setWires,
+      setCollabProject,
+      setProjects,
+      onProjectDeleted,
+      onCollabRevoked,
+    ],
   )
 
   const handleReconnect = useCallback(() => {
@@ -166,18 +183,33 @@ export function useCollabSync({
 
   const {
     participants: collabParticipants,
+    remoteParticipants,
+    remoteSelections,
+    remoteViewports,
     cursorStore,
     connected: collabConnected,
     status: collabStatus,
     sendCursor,
+    sendSelection,
+    sendViewport,
   } = useCollabSocket(liveSocketToken, displayName, handleCollabEvent, handleReconnect)
+
+  useEffect(() => {
+    if (!liveSocketToken) return
+    sendSelection(selectedIds, editingCardId)
+  }, [liveSocketToken, selectedIds, editingCardId, sendSelection])
 
   return {
     collabParticipants,
+    remoteParticipants,
+    remoteSelections,
+    remoteViewports,
     cursorStore,
     collabConnected,
     collabStatus,
     sendCursor,
+    sendSelection,
+    sendViewport,
     liveSocketToken,
   }
 }

@@ -4,10 +4,20 @@ import { ImagePlus, Link as LinkIcon } from "lucide-react"
 import type { Card, Direction, Mode, Side } from "./types"
 import { CARD_SHADOW_CSS, getFontCss, getStickerById } from "./stickers"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
+import { useI18n } from "./i18nContext"
+
+export type RemoteCardSelector = {
+  channel: string
+  name: string
+  color: string
+  isEditing: boolean
+}
 
 type Props = {
   card: Card
   isSelected: boolean
+  readOnly?: boolean
+  remoteSelectors?: RemoteCardSelector[]
   zoom: number
   snapToGrid: boolean
   onSelect: (id: number, shiftKey: boolean) => void
@@ -68,6 +78,8 @@ const snapValue = (value: number, enabled: boolean) =>
 const CardItem = memo(({
   card,
   isSelected,
+  readOnly = false,
+  remoteSelectors,
   zoom,
   snapToGrid,
   onSelect,
@@ -87,6 +99,7 @@ const CardItem = memo(({
   autoEdit = false,
   onAutoEditConsumed,
 }: Props) => {
+  const { t } = useI18n()
   const [isEditing, setIsEditing] = useState(false)
   const initialTextRef = useRef(card.text)
   const latestTextRef = useRef(card.text)
@@ -97,7 +110,11 @@ const CardItem = memo(({
   const isSticker = cardType === "sticker"
   const hasImage = cardType === "image" || cardType === "image_text"
   const hasText = cardType === "text" || cardType === "image_text"
-  const editing = isSelected && hasText && (isEditing || autoEdit)
+  const editing = !readOnly && isSelected && hasText && (isEditing || autoEdit)
+  const primaryRemoteSelector =
+    remoteSelectors && remoteSelectors.length > 0
+      ? (remoteSelectors.find((s) => s.isEditing) ?? remoteSelectors[0])
+      : null
 
   useEffect(() => {
     latestTextRef.current = card.text
@@ -222,7 +239,7 @@ const CardItem = memo(({
       }}
       onDoubleClick={(e) => {
         e.stopPropagation()
-        if (!hasText) return
+        if (readOnly || !hasText) return
         if (!isSelected) {
           onSelect(card.id, false)
         }
@@ -244,7 +261,9 @@ const CardItem = memo(({
         boxShadow,
         backgroundColor: !isSticker && card.background_color ? card.background_color : undefined,
       }}
-      className={`group absolute -translate-x-1/2 -translate-y-1/2 select-none cursor-grab active:cursor-grabbing ${
+      className={`group absolute -translate-x-1/2 -translate-y-1/2 select-none ${
+        readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
+      } ${
         isSticker ? "bg-transparent" : card.background_color ? "" : "bg-secondary"
       }`}
     >
@@ -291,7 +310,7 @@ const CardItem = memo(({
                 Aucune image
               </span>
             )}
-            {isSelected && (
+            {isSelected && !readOnly && (
               <div
                 className="absolute bottom-1.5 right-1.5 flex gap-1 z-20"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -380,6 +399,7 @@ const CardItem = memo(({
         )}
 
         {isSelected &&
+          !readOnly &&
           RESIZE_HANDLES.map(({ dir, positionClass }) => (
             <div
               key={dir}
@@ -389,8 +409,39 @@ const CardItem = memo(({
           ))}
       </div>
 
+      {/* Indicateur de sélection / édition distante (Collaboration v2) */}
+      {primaryRemoteSelector && (
+        <>
+          <div
+            aria-hidden="true"
+            style={{
+              borderRadius: `${borderRadius + 2}px`,
+              boxShadow: `0 0 0 2.5px ${primaryRemoteSelector.color}`,
+            }}
+            className="pointer-events-none absolute -inset-0.5 z-20"
+          />
+          <div
+            style={{ backgroundColor: primaryRemoteSelector.color }}
+            className="pointer-events-none absolute -top-6 left-0 z-30 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white shadow-md whitespace-nowrap"
+          >
+            {primaryRemoteSelector.isEditing && (
+              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
+            )}
+            <span>
+              {primaryRemoteSelector.isEditing
+                ? `${primaryRemoteSelector.name} (${t("collab.editingSuffix")})`
+                : primaryRemoteSelector.name}
+            </span>
+            {remoteSelectors && remoteSelectors.length > 1 && (
+              <span className="opacity-85">+{remoteSelectors.length - 1}</span>
+            )}
+          </div>
+        </>
+      )}
+
       {/* Pastilles de connexion (visibles uniquement en mode "connect") */}
-      {mode === "connect" &&
+      {!readOnly &&
+        mode === "connect" &&
         CONNECT_ANCHORS.map(({ side, positionClass }) => (
           <div
             key={side}
@@ -403,7 +454,8 @@ const CardItem = memo(({
         ))}
 
       {/* Poignées Quick-Connect subtiles (hors mode "connect", au survol ou sélection) */}
-      {mode !== "connect" &&
+      {!readOnly &&
+        mode !== "connect" &&
         !editing &&
         onStartQuickConnect &&
         QUICK_CONNECT_HANDLES.map(({ side, positionClass }) => (
