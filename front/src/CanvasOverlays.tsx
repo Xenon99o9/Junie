@@ -1,14 +1,15 @@
-import { AlertCircle, CheckCircle2, Loader2, Palette, Trash2, WifiOff } from "lucide-react"
+import { AlertCircle, CheckCircle2, Eye, Loader2, Palette, Trash2, WifiOff, X } from "lucide-react"
 import { useI18n } from "./i18nContext"
 import { ToastStack, type ToastItem } from "./ToastAndDialog"
 import type { ArrowMode, Mode, Projet, Wire, WireStyle } from "./types"
-import type { ConnectionStatus } from "./useCollabSocket"
+import type { ConnectionStatus, RemoteParticipant } from "./useCollabSocket"
 
 type Props = {
   activeProject: Projet | null
   activeSelectedWire: Wire | null
   mode: Mode
   defaultArrowMode: ArrowMode
+  isReadOnly?: boolean
   isCollabView: boolean
   isSharedView: boolean
   isGuest: boolean
@@ -17,6 +18,8 @@ type Props = {
   collabParticipants: string[]
   collabConnected: boolean
   collabStatus: ConnectionStatus
+  followedCollaborator?: RemoteParticipant | null
+  onStopFollowing?: () => void
   saveStatus: "idle" | "saving" | "saved" | "error"
   toasts: ToastItem[]
   onDismissToast: (id: number) => void
@@ -34,6 +37,7 @@ const CanvasOverlays = ({
   activeSelectedWire,
   mode,
   defaultArrowMode,
+  isReadOnly = false,
   isCollabView,
   isSharedView,
   isGuest,
@@ -42,6 +46,8 @@ const CanvasOverlays = ({
   collabParticipants,
   collabConnected,
   collabStatus,
+  followedCollaborator = null,
+  onStopFollowing,
   saveStatus,
   toasts,
   onDismissToast,
@@ -71,52 +77,90 @@ const CanvasOverlays = ({
 
   return (
     <>
-      {isCollabView || collabParticipants.length > 1 ? (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-300 px-4 py-1.5 text-xs font-medium text-emerald-900 shadow-lg">
-          <span
-            className={`w-2 h-2 rounded-full ${
-              collabConnected
-                ? "bg-emerald-500"
-                : collabStatus === "reconnecting"
-                  ? "bg-amber-400 animate-pulse"
-                  : "bg-red-500"
-            }`}
-          />
-          <span>
-            {t("collab.session")} ({collabParticipants.length} {t("collab.connected")})
-          </span>
-          {collabParticipants.length > 0 && (
-            <span className="opacity-75">
-              : {collabParticipants.slice(0, 4).join(", ")}
-              {collabParticipants.length > 4 ? ` +${collabParticipants.length - 4}` : ""}
-            </span>
-          )}
-        </div>
-      ) : isSharedView ? (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-indigo-100 border border-indigo-300 px-4 py-1.5 text-xs font-medium text-indigo-900 shadow-lg">
-          <span>{t("shared.banner")}</span>
-          <button
-            type="button"
-            onClick={onRequestCloneShared}
-            className="rounded-full bg-indigo-600 px-3 py-1 text-white font-semibold hover:bg-indigo-700 transition-colors"
+      <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 pointer-events-none max-w-[calc(100vw-2rem)]">
+        {isReadOnly && (
+          <div
+            role="status"
+            className="pointer-events-auto flex items-center gap-2 rounded-full bg-amber-50 border border-amber-300 px-4 py-1.5 text-xs font-medium text-amber-950 shadow-lg"
           >
-            {t("shared.clone")}
-          </button>
-        </div>
-      ) : (
-        isGuest && (
-          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-amber-100 border border-amber-300 px-4 py-1.5 text-xs font-medium text-amber-900 shadow-lg">
-            <span>{t("guest.bannerShort")}</span>
+            <Eye className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            <span>{t("readonly.banner")}</span>
+          </div>
+        )}
+
+        {isCollabView || collabParticipants.length > 1 ? (
+          <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-300 px-4 py-1.5 text-xs font-medium text-emerald-900 shadow-lg">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                collabConnected
+                  ? "bg-emerald-500"
+                  : collabStatus === "reconnecting"
+                    ? "bg-amber-400 animate-pulse"
+                    : "bg-red-500"
+              }`}
+            />
+            <span>
+              {t("collab.session")} ({collabParticipants.length} {t("collab.connected")})
+            </span>
+            {collabParticipants.length > 0 && (
+              <span className="opacity-75">
+                : {collabParticipants.slice(0, 4).join(", ")}
+                {collabParticipants.length > 4 ? ` +${collabParticipants.length - 4}` : ""}
+              </span>
+            )}
+          </div>
+        ) : isSharedView ? (
+          <div className="pointer-events-auto flex items-center gap-3 rounded-full bg-indigo-100 border border-indigo-300 px-4 py-1.5 text-xs font-medium text-indigo-900 shadow-lg">
+            <span>{t("shared.banner")}</span>
             <button
               type="button"
-              onClick={onOpenAuth}
+              onClick={onRequestCloneShared}
               className="rounded-full bg-indigo-600 px-3 py-1 text-white font-semibold hover:bg-indigo-700 transition-colors"
             >
-              {t("guest.loginToSave")}
+              {t("shared.clone")}
             </button>
           </div>
-        )
-      )}
+        ) : (
+          isGuest && (
+            <div className="pointer-events-auto flex items-center gap-3 rounded-full bg-amber-100 border border-amber-300 px-4 py-1.5 text-xs font-medium text-amber-900 shadow-lg">
+              <span>{t("guest.bannerShort")}</span>
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="rounded-full bg-indigo-600 px-3 py-1 text-white font-semibold hover:bg-indigo-700 transition-colors"
+              >
+                {t("guest.loginToSave")}
+              </button>
+            </div>
+          )
+        )}
+
+        {followedCollaborator && (
+          <div
+            role="status"
+            style={{ borderColor: followedCollaborator.color }}
+            className="pointer-events-auto flex items-center gap-2 rounded-full bg-base-100/95 backdrop-blur-md border-2 px-3.5 py-1 text-xs font-semibold text-base-content shadow-lg"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span
+              style={{ backgroundColor: followedCollaborator.color }}
+              className="w-2.5 h-2.5 rounded-full animate-pulse shrink-0"
+            />
+            <span>
+              {t("collab.following")} {followedCollaborator.name}
+            </span>
+            <button
+              type="button"
+              onClick={onStopFollowing}
+              className="btn btn-xs btn-ghost rounded-full gap-1 px-2 text-xs font-semibold"
+            >
+              <X className="w-3 h-3" />
+              <span>{t("collab.stopFollowing")}</span>
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Unified bottom-center vertical stack: avoids collisions with Minimap and between banners */}
       <div className="fixed bottom-44 sm:bottom-4 left-4 right-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-40 flex flex-col items-center gap-2 pointer-events-none sm:max-w-[calc(100vw-26rem)]">
@@ -135,6 +179,11 @@ const CanvasOverlays = ({
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />
                 <span>{t("collab.reconnecting")}</span>
+              </>
+            ) : collabStatus === "revoked" ? (
+              <>
+                <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                <span>{t("collab.revoked")}</span>
               </>
             ) : (
               <>
@@ -175,7 +224,7 @@ const CanvasOverlays = ({
           </div>
         )}
 
-        {activeSelectedWire && mode !== "connect" && (
+        {activeSelectedWire && mode !== "connect" && !isReadOnly && (
           <div
             className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-full bg-base-100 text-base-content border border-base-300 px-3 py-1.5 text-xs font-medium shadow-xl"
             onPointerDown={(e) => e.stopPropagation()}
@@ -236,7 +285,7 @@ const CanvasOverlays = ({
       </div>
 
       {!isLocalOnly && saveStatus !== "idle" && (
-        <div className="fixed bottom-4 left-4 z-30 flex items-center gap-1.5 rounded-full bg-base-100/95 backdrop-blur border border-base-300 px-3 py-1.5 text-xs font-medium shadow-md">
+        <div className="fixed bottom-14 left-3 z-30 flex items-center gap-1.5 rounded-full bg-base-100/95 backdrop-blur border border-base-300 px-3 py-1.5 text-xs font-medium shadow-md">
           {saveStatus === "saving" && (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />

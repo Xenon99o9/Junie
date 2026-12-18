@@ -10,7 +10,7 @@ import type { TemplateId } from './templates';
 import type { ProjectDetailsPatch } from './ProjectSettingsModal';
 import { getTabPath, type DashboardTab } from './router';
 import { LanguageToggle } from './i18n';
-import { useI18n } from './i18nContext';
+import { useI18n, type TranslationKey } from './i18nContext';
 
 interface DashboardLayoutProps {
   activeTab: DashboardTab;
@@ -34,7 +34,7 @@ interface DashboardLayoutProps {
   onLogout: () => void;
 }
 
-const NAV_ITEMS: { id: DashboardTab; labelKey: string; icon: typeof Home }[] = [
+const NAV_ITEMS: { id: DashboardTab; labelKey: TranslationKey; icon: typeof Home }[] = [
   { id: 'accueil', labelKey: 'nav.home', icon: Home },
   { id: 'projets', labelKey: 'nav.projects', icon: Folder },
   { id: 'communaute', labelKey: 'nav.community', icon: Users },
@@ -161,7 +161,7 @@ export default function DashboardLayout({
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              aria-label="Menu"
+              aria-label={t('nav.menu')}
               className="md:hidden p-2 -ml-2 rounded-lg text-gray-600 hover:bg-gray-100"
             >
               <Menu className="w-5 h-5" />
@@ -192,7 +192,7 @@ export default function DashboardLayout({
                 <button
                   type="button"
                   onClick={() => setAccountOpen(true)}
-                  title="Account"
+                  title={t('account.title')}
                   className="flex items-center gap-3 rounded-full pl-1.5 pr-3 py-1 hover:bg-gray-100 transition-colors"
                 >
                   <span className="w-9 h-9 rounded-full bg-indigo-600 text-white font-semibold text-sm flex items-center justify-center shadow-sm">

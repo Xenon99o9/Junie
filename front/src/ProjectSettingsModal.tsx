@@ -11,10 +11,22 @@ import {
   Check,
   Search,
   Palette,
+  RefreshCw,
+  ShieldOff,
+  ShieldCheck,
+  AlertTriangle,
+  Loader2,
 } from 'lucide-react';
-import type { BackgroundPattern, Projet, SoftUser, UserProfile } from './types';
-import { COLOR_SWATCHES, DEFAULT_THEME, PROJECT_THEMES } from './stickers';
-import { apiFetchGet } from './fetch';
+import type {
+  BackgroundPattern,
+  CollaboratorRole,
+  CollaboratorRoleInput,
+  Projet,
+  SoftUser,
+  UserProfile,
+} from './types';
+import { COLOR_SWATCHES, DEFAULT_THEME, getThemeLabel, PROJECT_THEMES } from './stickers';
+import { apiFetchGet, rotateCollabToken, rotateShareToken } from './fetch';
 import { useI18n } from './i18nContext';
 import ProjectPreview from './ProjectPreview';
 
@@ -26,6 +38,9 @@ export interface ProjectDetailsPatch {
   background_color?: string;
   background_pattern?: BackgroundPattern;
   collaborator_ids?: number[];
+  collaborator_roles?: CollaboratorRoleInput[];
+  share_enabled?: boolean;
+  collab_enabled?: boolean;
 }
 
 interface ProjectSettingsModalProps {
@@ -34,7 +49,12 @@ interface ProjectSettingsModalProps {
   isGuest: boolean;
   onClose: () => void;
   onSave: (projectId: number, patch: ProjectDetailsPatch) => Promise<void>;
+  onProjectUpdated?: (updated: Projet) => void;
 }
+
+type LinkConfirmAction =
+  | { kind: 'share'; action: 'rotate' | 'revoke' }
+  | { kind: 'collab'; action: 'rotate' | 'revoke' };
 
 function getInitials(name: string): string {
   const cleaned = name.trim();
@@ -50,9 +70,9 @@ export default function ProjectSettingsModal({
   isGuest,
   onClose,
   onSave,
+  onProjectUpdated,
 }: ProjectSettingsModalProps) {
   const { locale, t } = useI18n();
-  const isEn = locale === 'en';
   const isOwner = !isGuest && (!project.owner || project.owner === currentUser?.id);
 
   const [title, setTitle] = useState(project.title);
@@ -63,7 +83,22 @@ export default function ProjectSettingsModal({
     project.background_pattern || 'dots',
   );
   const [bgColor, setBgColor] = useState(project.background_color || '');
-  const [collaborators, setCollaborators] = useState<SoftUser[]>(project.collaborators ?? []);
+  const [collaborators, setCollaborators] = useState<SoftUser[]>(() =>
+    (project.collaborators ?? []).map((c) => ({
+      ...c,
+      role: c.role ?? 'editor',
+    })),
+  );
+
+  // Share & Collab link state
+  const [shareToken, setShareToken] = useState(project.share_token ?? '');
+  const [collabToken, setCollabToken] = useState(project.collab_token ?? '');
+  const [shareEnabled, setShareEnabled] = useState(project.share_enabled !== false);
+  const [collabEnabled, setCollabEnabled] = useState(project.collab_enabled !== false);
+  const [confirmLinkAction, setConfirmLinkAction] = useState<LinkConfirmAction | null>(null);
+  const [linkActionBusy, setLinkActionBusy] = useState<'share' | 'collab' | null>(null);
+  const [linkFeedback, setLinkFeedback] = useState<string | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
 
   const [userQuery, setUserQuery] = useState('');
   const [userResults, setUserResults] = useState<SoftUser[]>([]);
@@ -74,11 +109,17 @@ export default function ProjectSettingsModal({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (confirmLinkAction) {
+          setConfirmLinkAction(null);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, confirmLinkAction]);
 
   const previewProject: Projet = {
     ...project,
@@ -89,6 +130,10 @@ export default function ProjectSettingsModal({
     background_pattern: bgPattern,
     background_color: bgColor,
     collaborators,
+    share_token: shareToken || project.share_token,
+    collab_token: collabToken || project.collab_token,
+    share_enabled: shareEnabled,
+    collab_enabled: collabEnabled,
   };
 
   const handleSearchUsers = async () => {
@@ -112,8 +157,14 @@ export default function ProjectSettingsModal({
   };
 
   const addCollaborator = (u: SoftUser) => {
-    setCollaborators((prev) => (prev.some((c) => c.id === u.id) ? prev : [...prev, u]));
+    setCollaborators((prev) =>
+      prev.some((c) => c.id === u.id) ? prev : [...prev, { ...u, role: 'editor' }],
+    );
     setUserResults((prev) => prev.filter((item) => item.id !== u.id));
+  };
+
+  const updateCollaboratorRole = (id: number, role: CollaboratorRole) => {
+    setCollaborators((prev) => prev.map((c) => (c.id === id ? { ...c, role } : c)));
   };
 
   const removeCollaborator = (id: number) => {
@@ -121,8 +172,9 @@ export default function ProjectSettingsModal({
   };
 
   const copyLink = async (kind: 'share' | 'collab') => {
-    const token = kind === 'share' ? project.share_token : project.collab_token;
-    if (!token) return;
+    const token = kind === 'share' ? shareToken : collabToken;
+    const enabled = kind === 'share' ? shareEnabled : collabEnabled;
+    if (!token || !enabled) return;
     const path =
       kind === 'share'
         ? locale === 'en'
@@ -135,7 +187,79 @@ export default function ProjectSettingsModal({
       setCopiedKey(kind);
       window.setTimeout(() => setCopiedKey((prev) => (prev === kind ? null : prev)), 2000);
     } catch {
-      window.prompt(kind === 'share' ? 'Share link:' : 'Collab link:', url);
+      window.prompt(
+        kind === 'share' ? t('toolbar.shareLinkPrompt') : t('toolbar.collabLinkPrompt'),
+        url,
+      );
+    }
+  };
+
+  const handleToggleLinkEnabled = async (kind: 'share' | 'collab', nextEnabled: boolean) => {
+    setLinkError(null);
+    setLinkFeedback(null);
+    setLinkActionBusy(kind);
+    try {
+      const patch: ProjectDetailsPatch =
+        kind === 'share' ? { share_enabled: nextEnabled } : { collab_enabled: nextEnabled };
+      await onSave(project.id, patch);
+      if (kind === 'share') {
+        setShareEnabled(nextEnabled);
+        onProjectUpdated?.({ ...previewProject, share_enabled: nextEnabled });
+        setLinkFeedback(
+          nextEnabled
+            ? t('settings.shareEnabledFeedback')
+            : t('settings.shareDisabledFeedback'),
+        );
+      } else {
+        setCollabEnabled(nextEnabled);
+        onProjectUpdated?.({ ...previewProject, collab_enabled: nextEnabled });
+        setLinkFeedback(
+          nextEnabled
+            ? t('settings.collabEnabledFeedback')
+            : t('settings.collabDisabledFeedback'),
+        );
+      }
+    } catch (error) {
+      setLinkError(error instanceof Error ? error.message : t('settings.linkStatusError'));
+    } finally {
+      setLinkActionBusy(null);
+    }
+  };
+
+  const handleRotateLink = async (kind: 'share' | 'collab') => {
+    setLinkError(null);
+    setLinkFeedback(null);
+    setLinkActionBusy(kind);
+    try {
+      const updated =
+        kind === 'share'
+          ? await rotateShareToken(project.id)
+          : await rotateCollabToken(project.id);
+      if (updated.share_token) setShareToken(updated.share_token);
+      if (updated.collab_token) setCollabToken(updated.collab_token);
+      if (updated.share_enabled !== undefined) setShareEnabled(updated.share_enabled);
+      if (updated.collab_enabled !== undefined) setCollabEnabled(updated.collab_enabled);
+      onProjectUpdated?.(updated);
+      setLinkFeedback(
+        kind === 'share'
+          ? t('settings.shareRotatedFeedback')
+          : t('settings.collabRotatedFeedback'),
+      );
+    } catch (error) {
+      setLinkError(error instanceof Error ? error.message : t('settings.linkRotateError'));
+    } finally {
+      setLinkActionBusy(null);
+    }
+  };
+
+  const executeConfirmedLinkAction = async () => {
+    if (!confirmLinkAction) return;
+    const { kind, action } = confirmLinkAction;
+    setConfirmLinkAction(null);
+    if (action === 'rotate') {
+      await handleRotateLink(kind);
+    } else {
+      await handleToggleLinkEnabled(kind, false);
     }
   };
 
@@ -154,7 +278,12 @@ export default function ProjectSettingsModal({
       if (!isGuest && project.id >= 0) {
         patch.public = isPublic;
         if (isOwner) {
-          patch.collaborator_ids = collaborators.map((c) => c.id);
+          patch.collaborator_roles = collaborators.map((c) => ({
+            user_id: c.id,
+            role: c.role ?? 'editor',
+          }));
+          patch.share_enabled = shareEnabled;
+          patch.collab_enabled = collabEnabled;
         }
       }
       await onSave(project.id, patch);
@@ -165,9 +294,12 @@ export default function ProjectSettingsModal({
   };
 
   const ownerName =
-    project.owner_info?.username ||
-    currentUser?.username ||
-    (isEn ? 'Guest' : 'Invité');
+    project.owner_info?.username || currentUser?.username || t('common.guest');
+
+  const roleLabel = (role?: CollaboratorRole) => {
+    if (role === 'viewer') return t('settings.roleViewer');
+    return t('settings.roleEditor');
+  };
 
   return (
     <div
@@ -187,13 +319,13 @@ export default function ProjectSettingsModal({
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 via-black/20 to-transparent px-6 py-3 flex items-end justify-between text-white">
             <div>
               <h2 id="project-settings-modal-title" className="text-lg font-bold leading-tight">
-                {isEn ? 'Project settings' : 'Paramètres du projet'}
+                {t('settings.title')}
               </h2>
               <p className="text-xs text-white/80">
-                {project.cards_count ?? project.preview_cards?.length ?? 0}{' '}
-                {isEn ? 'cards' : 'cartes'} ·{' '}
-                {project.wires_count ?? project.preview_wires?.length ?? 0}{' '}
-                {isEn ? 'connections' : 'connexions'}
+                {t('settings.stats', {
+                  cards: project.cards_count ?? project.preview_cards?.length ?? 0,
+                  wires: project.wires_count ?? project.preview_wires?.length ?? 0,
+                })}
               </p>
             </div>
             <button
@@ -212,7 +344,7 @@ export default function ProjectSettingsModal({
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">
-                {isEn ? 'Project title' : 'Nom du projet'}
+                {t('settings.projectTitle')}
               </label>
               <input
                 type="text"
@@ -225,17 +357,13 @@ export default function ProjectSettingsModal({
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">
-                {isEn ? 'Description' : 'Description'}
+                {t('settings.description')}
               </label>
               <textarea
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder={
-                  isEn
-                    ? 'Add context, goals, or notes about this board...'
-                    : 'Décrivez l’objectif, le contexte ou les notes de ce projet...'
-                }
+                placeholder={t('settings.descriptionPlaceholder')}
                 className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none resize-none"
               />
             </div>
@@ -252,22 +380,10 @@ export default function ProjectSettingsModal({
                 )}
                 <div>
                   <p className="text-sm font-semibold text-gray-900">
-                    {isPublic
-                      ? isEn
-                        ? 'Public project'
-                        : 'Projet public'
-                      : isEn
-                        ? 'Private project'
-                        : 'Projet privé'}
+                    {isPublic ? t('settings.publicTitle') : t('settings.privateTitle')}
                   </p>
                   <p className="text-xs text-gray-500">
-                    {isPublic
-                      ? isEn
-                        ? 'Visible on your community profile and copyable by others.'
-                        : 'Visible sur votre profil communauté et copiable par les autres.'
-                      : isEn
-                        ? 'Only you and invited collaborators can access it.'
-                        : 'Accessible uniquement à vous et aux collaborateurs invités.'}
+                    {isPublic ? t('settings.publicDesc') : t('settings.privateDesc')}
                   </p>
                 </div>
               </div>
@@ -280,13 +396,7 @@ export default function ProjectSettingsModal({
                     : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-100'
                 }`}
               >
-                {isPublic
-                  ? isEn
-                    ? 'Make private'
-                    : 'Rendre privé'
-                  : isEn
-                    ? 'Make public'
-                    : 'Rendre public'}
+                {isPublic ? t('settings.makePrivate') : t('settings.makePublic')}
               </button>
             </div>
           )}
@@ -295,7 +405,7 @@ export default function ProjectSettingsModal({
           <div className="space-y-3 border-t border-gray-200 pt-5">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
               <Palette className="w-4 h-4 text-indigo-600" />
-              {isEn ? 'Canvas appearance' : 'Apparence du canevas'}
+              {t('settings.appearance')}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -310,7 +420,7 @@ export default function ProjectSettingsModal({
                 >
                   {PROJECT_THEMES.map((item) => (
                     <option key={item.value} value={item.value}>
-                      {item.label}
+                      {getThemeLabel(item, locale)}
                     </option>
                   ))}
                 </select>
@@ -380,7 +490,7 @@ export default function ProjectSettingsModal({
           <div className="space-y-3 border-t border-gray-200 pt-5">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
               <Users className="w-4 h-4 text-indigo-600" />
-              {isEn ? 'People involved' : 'Personnes concernées'} ({1 + collaborators.length})
+              {t('settings.peopleTitle')} ({1 + collaborators.length})
             </div>
 
             <div className="space-y-2">
@@ -393,7 +503,7 @@ export default function ProjectSettingsModal({
                   <span className="text-sm font-medium text-gray-900">{ownerName}</span>
                 </div>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
-                  {isEn ? 'Owner' : 'Propriétaire'}
+                  {t('settings.roleOwner')}
                 </span>
               </div>
 
@@ -401,23 +511,39 @@ export default function ProjectSettingsModal({
               {collaborators.map((collab) => (
                 <div
                   key={collab.id}
-                  className="flex items-center justify-between rounded-lg bg-white border border-gray-200 px-3 py-2"
+                  className="flex items-center justify-between gap-2 rounded-lg bg-white border border-gray-200 px-3 py-2"
                 >
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-7 h-7 rounded-full bg-purple-600 text-white text-xs font-semibold flex items-center justify-center">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-7 h-7 rounded-full bg-purple-600 text-white text-xs font-semibold flex items-center justify-center shrink-0">
                       {getInitials(collab.username)}
                     </span>
-                    <span className="text-sm font-medium text-gray-800">{collab.username}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
-                      {isEn ? 'Collaborator' : 'Collaborateur'}
+                    <span className="text-sm font-medium text-gray-800 truncate">
+                      {collab.username}
                     </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isOwner ? (
+                      <select
+                        value={collab.role ?? 'editor'}
+                        onChange={(e) =>
+                          updateCollaboratorRole(collab.id, e.target.value as CollaboratorRole)
+                        }
+                        aria-label={t('settings.roleForAria', { username: collab.username })}
+                        className="text-xs font-medium px-2.5 py-1 rounded-lg border border-gray-300 bg-gray-50 text-gray-700 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                      >
+                        <option value="editor">{t('settings.roleEditor')}</option>
+                        <option value="viewer">{t('settings.roleViewer')}</option>
+                      </select>
+                    ) : (
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+                        {roleLabel(collab.role)}
+                      </span>
+                    )}
                     {isOwner && (
                       <button
                         type="button"
                         onClick={() => removeCollaborator(collab.id)}
-                        aria-label={isEn ? 'Remove collaborator' : 'Retirer'}
+                        aria-label={t('settings.removeCollabAria')}
                         className="p-1 text-gray-400 hover:text-red-600 rounded"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -444,11 +570,7 @@ export default function ProjectSettingsModal({
                           void handleSearchUsers();
                         }
                       }}
-                      placeholder={
-                        isEn
-                          ? 'Add a collaborator by username...'
-                          : 'Ajouter un collaborateur par pseudo...'
-                      }
+                      placeholder={t('settings.addCollabPlaceholder')}
                       className="w-full pl-9 pr-3 py-1.5 text-sm border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
@@ -458,7 +580,7 @@ export default function ProjectSettingsModal({
                     disabled={searchingUsers}
                     className="px-3 py-1.5 text-xs font-semibold bg-gray-900 text-white rounded-lg hover:bg-gray-800"
                   >
-                    {isEn ? 'Find' : 'Chercher'}
+                    {t('common.search')}
                   </button>
                 </div>
 
@@ -476,7 +598,7 @@ export default function ProjectSettingsModal({
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-indigo-600 hover:bg-indigo-50 rounded-md"
                         >
                           <UserPlus className="w-3.5 h-3.5" />
-                          {isEn ? 'Add' : 'Ajouter'}
+                          {t('common.add')}
                         </button>
                       </div>
                     ))}
@@ -485,41 +607,231 @@ export default function ProjectSettingsModal({
               </div>
             )}
 
-            {/* Quick share / collab links */}
-            {(project.share_token || project.collab_token) && (
-              <div className="flex flex-wrap gap-2 pt-1">
-                {project.share_token && (
-                  <button
-                    type="button"
-                    onClick={() => void copyLink('share')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
-                  >
-                    {copiedKey === 'share' ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    ) : (
-                      <Share2 className="w-3.5 h-3.5" />
-                    )}
-                    {copiedKey === 'share'
-                      ? t('toolbar.shareCopied')
-                      : t('toolbar.share')}
-                  </button>
+            {/* Share & Collaboration links with rotation & revocation */}
+            {(shareToken || collabToken) && (
+              <div className="space-y-3 pt-3 border-t border-gray-100">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                  <LinkIcon className="w-3.5 h-3.5 text-indigo-600" />
+                  {t('settings.accessLinks')}
+                </div>
+
+                {linkFeedback && (
+                  <div className="rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 px-3 py-2 text-xs">
+                    {linkFeedback}
+                  </div>
                 )}
-                {project.collab_token && (
-                  <button
-                    type="button"
-                    onClick={() => void copyLink('collab')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                {linkError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg bg-red-50 border border-red-200 text-red-700 px-3 py-2 text-xs"
                   >
-                    {copiedKey === 'collab' ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    ) : (
-                      <LinkIcon className="w-3.5 h-3.5" />
-                    )}
-                    {copiedKey === 'collab'
-                      ? t('toolbar.collabCopied')
-                      : t('toolbar.collab')}
-                  </button>
+                    {linkError}
+                  </div>
                 )}
+
+                <div className="space-y-2.5">
+                  {/* Read-only Share Link */}
+                  {shareToken && (
+                    <div
+                      className={`rounded-xl border p-3.5 space-y-2.5 transition-colors ${
+                        shareEnabled
+                          ? 'bg-white border-gray-200'
+                          : 'bg-gray-50 border-gray-200/80 opacity-85'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Share2
+                            className={`w-4 h-4 shrink-0 ${
+                              shareEnabled ? 'text-gray-600' : 'text-gray-400'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <p
+                              className={`text-xs font-semibold ${
+                                shareEnabled ? 'text-gray-900' : 'text-gray-500 line-through'
+                              }`}
+                            >
+                              {t('settings.shareLinkLabel')}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
+                            shareEnabled
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-red-50 text-red-700 border border-red-200'
+                          }`}
+                        >
+                          {shareEnabled ? t('settings.linkActive') : t('settings.linkDisabled')}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!shareEnabled}
+                          onClick={() => void copyLink('share')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-45 disabled:cursor-not-allowed"
+                        >
+                          {copiedKey === 'share' ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <Share2 className="w-3.5 h-3.5" />
+                          )}
+                          {copiedKey === 'share'
+                            ? t('toolbar.shareCopied')
+                            : t('toolbar.share')}
+                        </button>
+
+                        {isOwner && project.id >= 0 && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={linkActionBusy === 'share'}
+                              onClick={() =>
+                                setConfirmLinkAction({ kind: 'share', action: 'rotate' })
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                            >
+                              {linkActionBusy === 'share' ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <RefreshCw className="w-3.5 h-3.5" />
+                              )}
+                              {t('settings.regenerateLink')}
+                            </button>
+
+                            {shareEnabled ? (
+                              <button
+                                type="button"
+                                disabled={linkActionBusy === 'share'}
+                                onClick={() =>
+                                  setConfirmLinkAction({ kind: 'share', action: 'revoke' })
+                                }
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 disabled:opacity-50"
+                              >
+                                <ShieldOff className="w-3.5 h-3.5" />
+                                {t('settings.disableLink')}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={linkActionBusy === 'share'}
+                                onClick={() => void handleToggleLinkEnabled('share', true)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                {t('settings.enableLink')}
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Collaboration Link */}
+                  {collabToken && (
+                    <div
+                      className={`rounded-xl border p-3.5 space-y-2.5 transition-colors ${
+                        collabEnabled
+                          ? 'bg-indigo-50/40 border-indigo-200/80'
+                          : 'bg-gray-50 border-gray-200/80 opacity-85'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <LinkIcon
+                            className={`w-4 h-4 shrink-0 ${
+                              collabEnabled ? 'text-indigo-600' : 'text-gray-400'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <p
+                              className={`text-xs font-semibold ${
+                                collabEnabled ? 'text-gray-900' : 'text-gray-500 line-through'
+                              }`}
+                            >
+                              {t('settings.collabLinkLabel')}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
+                            collabEnabled
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-red-50 text-red-700 border border-red-200'
+                          }`}
+                        >
+                          {collabEnabled ? t('settings.linkActive') : t('settings.linkDisabled')}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!collabEnabled}
+                          onClick={() => void copyLink('collab')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-45 disabled:cursor-not-allowed"
+                        >
+                          {copiedKey === 'collab' ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          ) : (
+                            <LinkIcon className="w-3.5 h-3.5" />
+                          )}
+                          {copiedKey === 'collab'
+                            ? t('toolbar.collabCopied')
+                            : t('toolbar.collab')}
+                        </button>
+
+                        {isOwner && project.id >= 0 && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={linkActionBusy === 'collab'}
+                              onClick={() =>
+                                setConfirmLinkAction({ kind: 'collab', action: 'rotate' })
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                            >
+                              {linkActionBusy === 'collab' ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <RefreshCw className="w-3.5 h-3.5" />
+                              )}
+                              {t('settings.regenerateLink')}
+                            </button>
+
+                            {collabEnabled ? (
+                              <button
+                                type="button"
+                                disabled={linkActionBusy === 'collab'}
+                                onClick={() =>
+                                  setConfirmLinkAction({ kind: 'collab', action: 'revoke' })
+                                }
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 disabled:opacity-50"
+                              >
+                                <ShieldOff className="w-3.5 h-3.5" />
+                                {t('settings.disableLink')}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={linkActionBusy === 'collab'}
+                                onClick={() => void handleToggleLinkEnabled('collab', true)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                {t('settings.enableLink')}
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -543,6 +855,74 @@ export default function ProjectSettingsModal({
           </div>
         </form>
       </div>
+
+      {/* Confirmation dialog for rotating or disabling a link */}
+      {confirmLinkAction && (
+        <div
+          className="fixed inset-0 z-60 flex items-center justify-center bg-black/60 p-4"
+          onClick={(e) => {
+            e.stopPropagation();
+            setConfirmLinkAction(null);
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="confirm-link-action-title"
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4 border border-gray-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <span className="p-2 rounded-full bg-amber-50 text-amber-600 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </span>
+              <div className="space-y-1">
+                <h3 id="confirm-link-action-title" className="text-base font-bold text-gray-900">
+                  {confirmLinkAction.action === 'rotate'
+                    ? confirmLinkAction.kind === 'share'
+                      ? t('settings.confirmRotateShareTitle')
+                      : t('settings.confirmRotateCollabTitle')
+                    : confirmLinkAction.kind === 'share'
+                      ? t('settings.confirmDisableShareTitle')
+                      : t('settings.confirmDisableCollabTitle')}
+                </h3>
+                <p className="text-sm text-gray-600">
+                  {confirmLinkAction.action === 'rotate'
+                    ? confirmLinkAction.kind === 'share'
+                      ? t('settings.confirmRotateShareBody')
+                      : t('settings.confirmRotateCollabBody')
+                    : confirmLinkAction.kind === 'share'
+                      ? t('settings.confirmDisableShareBody')
+                      : t('settings.confirmDisableCollabBody')}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmLinkAction(null)}
+                className="px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100 rounded-lg"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void executeConfirmedLinkAction()}
+                className={`px-4 py-2 text-sm font-semibold text-white rounded-lg ${
+                  confirmLinkAction.action === 'revoke'
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : 'bg-indigo-600 hover:bg-indigo-700'
+                }`}
+              >
+                {confirmLinkAction.action === 'rotate'
+                  ? t('settings.confirmRotateBtn')
+                  : t('settings.confirmDisableBtn')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

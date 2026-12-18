@@ -1,3 +1,6 @@
+import type { Card, PaginatedResponse, Projet } from "./types"
+import { translate } from "./i18nContext"
+
 function ensureTrailingSlash(url: string): string {
   return url.endsWith("/") ? url : `${url}/`
 }
@@ -156,7 +159,7 @@ export async function apiRequest(
 }
 
 export function apiFetchGet(endpoint: string) {
-  return apiRequest(endpoint, {}, () => "Erreur lors de la requête")
+  return apiRequest(endpoint, {}, () => translate("api.errorRequest"))
 }
 
 export function apiFetchPost(endpoint: string, data: unknown) {
@@ -168,7 +171,7 @@ export function apiFetchPost(endpoint: string, data: unknown) {
       body: JSON.stringify(data),
     },
     (response, details) => {
-      const base = `Erreur lors de l'envoi des données (HTTP ${response.status})`
+      const base = translate("api.errorPost", { status: response.status })
       return details ? `${base}: ${details}` : base
     },
   )
@@ -183,7 +186,11 @@ export function apiFetchUpdate(resource: string, id: number, data: unknown) {
       body: JSON.stringify(data),
     },
     (response, details) => {
-      const message = `Erreur lors de la mise à jour de ${resource} (ID: ${id}, HTTP ${response.status})`
+      const message = translate("api.errorUpdateResource", {
+        resource,
+        id,
+        status: response.status,
+      })
       return details ? `${message}: ${details}` : message
     },
   )
@@ -193,7 +200,7 @@ export function apiFetchDelete(resource: string, id: number) {
   return apiRequest(
     `${resource}/${id}/`,
     { method: "DELETE" },
-    () => `Erreur lors de la suppression de ${resource} (ID: ${id})`,
+    () => translate("api.errorDeleteResource", { resource, id }),
   )
 }
 
@@ -206,7 +213,7 @@ export function apiFetchPatch(endpoint: string, data: unknown) {
       body: JSON.stringify(data),
     },
     (response, details) => {
-      const base = `Erreur lors de la mise à jour (HTTP ${response.status})`
+      const base = translate("api.errorPatch", { status: response.status })
       return details ? `${base}: ${details}` : base
     },
   )
@@ -217,7 +224,7 @@ export function apiFetchDeletePath(endpoint: string) {
     endpoint,
     { method: "DELETE" },
     (response, details) => {
-      const base = `Erreur lors de la suppression (HTTP ${response.status})`
+      const base = translate("api.errorDelete", { status: response.status })
       return details ? `${base}: ${details}` : base
     },
   )
@@ -231,8 +238,77 @@ export function apiFetchPatchFormData(resource: string, id: number, formData: Fo
       body: formData,
     },
     (response, details) => {
-      const message = `Erreur lors de l'envoi du fichier pour ${resource} (ID: ${id}, HTTP ${response.status})`
+      const message = translate("api.errorUploadResource", {
+        resource,
+        id,
+        status: response.status,
+      })
       return details ? `${message}: ${details}` : message
     },
   )
+}
+
+function buildQueryString(params: Record<string, string | number | undefined>): string {
+  const searchParams = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") {
+      searchParams.set(key, String(value))
+    }
+  }
+  const qs = searchParams.toString()
+  return qs ? `?${qs}` : ""
+}
+
+export interface FetchProjectsParams {
+  q?: string
+  scope?: string
+  ordering?: string
+  page?: number
+  page_size?: number
+}
+
+export function fetchProjectsFiltered(
+  params: FetchProjectsParams = {},
+): Promise<PaginatedResponse<Projet> | Projet[]> {
+  const qs = buildQueryString({
+    q: params.q?.trim(),
+    scope: params.scope,
+    ordering: params.ordering,
+    page: params.page,
+    page_size: params.page_size,
+  })
+  return apiFetchGet(`projects/${qs}`)
+}
+
+export interface FetchPublicProjectsParams {
+  q?: string
+  ordering?: string
+  page?: number
+  page_size?: number
+}
+
+export function fetchPublicProjects(
+  params: FetchPublicProjectsParams = {},
+): Promise<PaginatedResponse<Projet> | Projet[]> {
+  const qs = buildQueryString({
+    q: params.q?.trim(),
+    ordering: params.ordering,
+    page: params.page,
+    page_size: params.page_size,
+  })
+  return apiFetchGet(`projects/public/${qs}`)
+}
+
+export function rotateShareToken(projectId: number): Promise<Projet> {
+  return apiFetchPost(`projects/${projectId}/rotate-share-token/`, {})
+}
+
+export function rotateCollabToken(projectId: number): Promise<Projet> {
+  return apiFetchPost(`projects/${projectId}/rotate-collab-token/`, {})
+}
+
+export function bulkUpdateCards(
+  updates: Array<{ id: number } & Partial<Card>>,
+): Promise<Card[]> {
+  return apiFetchPatch("cards/bulk/", { updates })
 }

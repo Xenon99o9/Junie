@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react"
-import CardItem from "./CardItem"
+import CardItem, { type RemoteCardSelector } from "./CardItem"
 import ContextMenu, { type ContextMenuState } from "./ContextMenu"
 import Minimap from "./Minimap"
 import RemoteCursors from "./RemoteCursors"
-import type { CursorStore } from "./useCollabSocket"
+import type { CursorStore, RemoteSelection } from "./useCollabSocket"
 import type {
   ArrowMode,
   BackgroundPattern,
@@ -15,6 +15,9 @@ import type {
   WireStyle,
 } from "./types"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
+import { hasStickerDragData, parseStickerDragData } from "./utils/stickerDrag"
+import type { AlignAction, DistributeAction } from "./utils/alignCards"
+import { useI18n } from "./i18nContext"
 
 type CardPositionSnapshot = { id: number; x: number; y: number }
 
@@ -23,8 +26,18 @@ type Props = {
   selectedIds: number[]
   setSelectedIds: (ids: number[]) => void
   toggleCardSelection: (id: number, shiftKey: boolean) => void
+  readOnly?: boolean
   snapToGrid: boolean
   addCardAt: (cardType: CardType, x: number, y: number) => void
+  onAddStickerAt?: (stickerId: string, defaultColor: string, x: number, y: number) => void
+  onDropImageFiles?: (files: File[], coords: { x: number; y: number }) => void
+  onQuickConnectCreateCard?: (fromId: number, fromSide: Side, x: number, y: number) => void
+  onAlignCards: (action: AlignAction) => void
+  onDistributeCards: (action: DistributeAction) => void
+  viewportCenterRef?: React.MutableRefObject<(() => { x: number; y: number }) | null>
+  mouseWorldPosRef?: React.MutableRefObject<{ x: number; y: number } | null>
+  autoEditCardId?: number | null
+  onAutoEditConsumed?: () => void
   updateCardsPositions: (positions: CardPositionSnapshot[]) => void
   saveCardsPositions: (
     nextPositions: CardPositionSnapshot[],
@@ -58,6 +71,10 @@ type Props = {
   focusTarget?: { x: number; y: number; seq: number } | null
   cameraCommand?: { kind: "zoom_in" | "zoom_out" | "zoom_reset" | "fit"; seq: number } | null
   cursorStore?: CursorStore
+  remoteSelections?: Record<string, RemoteSelection>
+  followedViewport?: { x: number; y: number; zoom: number } | null
+  onStopFollowing?: () => void
+  onViewportChange?: (x: number, y: number, zoom: number) => void
   onPointerMoveWorld?: (x: number, y: number) => void
   onRequestImageUrl?: (cardId: number, currentUrl: string) => void
   onEditingCardChange?: (cardId: number | null) => void
@@ -144,8 +161,18 @@ const Map = ({
   selectedIds,
   setSelectedIds,
   toggleCardSelection,
+  readOnly = false,
   snapToGrid,
   addCardAt,
+  onAddStickerAt,
+  onDropImageFiles,
+  onQuickConnectCreateCard,
+  onAlignCards,
+  onDistributeCards,
+  viewportCenterRef,
+  mouseWorldPosRef,
+  autoEditCardId,
+  onAutoEditConsumed,
   updateCardsPositions,
   saveCardsPositions,
   updateCardText,
@@ -169,21 +196,30 @@ const Map = ({
   focusTarget,
   cameraCommand,
   cursorStore,
+  remoteSelections,
+  followedViewport = null,
+  onStopFollowing,
+  onViewportChange,
   onPointerMoveWorld,
   onRequestImageUrl,
   onEditingCardChange,
 }: Props) => {
+  const { t } = useI18n()
   const [camera, setCamera] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
   const [draftWire, setDraftWire] = useState<DraftWire>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [lasso, setLasso] = useState<LassoRect>(null)
+  const [isStickerDragOver, setIsStickerDragOver] = useState(false)
+  const [isImageDragOver, setIsImageDragOver] = useState(false)
   const suppressNextCardClickRef = useRef(false)
   const suppressNextCanvasClickRef = useRef(false)
 
   // Références miroir pour accéder aux valeurs à jour dans les écouteurs fenêtre
   const cameraRef = useRef(camera)
   const zoomRef = useRef(zoom)
+  const readOnlyRef = useRef(readOnly)
+  const onStopFollowingRef = useRef(onStopFollowing)
 
   useEffect(() => {
     cameraRef.current = camera
@@ -194,7 +230,61 @@ const Map = ({
   }, [zoom])
 
   useEffect(() => {
+    readOnlyRef.current = readOnly
+  }, [readOnly])
+
+  useEffect(() => {
+    onStopFollowingRef.current = onStopFollowing
+  }, [onStopFollowing])
+
+  useEffect(() => {
+    onViewportChange?.(camera.x, camera.y, zoom)
+  }, [camera.x, camera.y, zoom, onViewportChange])
+
+  // Smooth camera sync while following a remote collaborator
+  useEffect(() => {
+    if (!followedViewport) return
+    let frameId = 0
+    const targetX = followedViewport.x
+    const targetY = followedViewport.y
+    const targetZoom = Math.min(Math.max(followedViewport.zoom, 0.1), 5)
+
+    const step = () => {
+      const curCam = cameraRef.current
+      const curZoom = zoomRef.current
+      const dx = targetX - curCam.x
+      const dy = targetY - curCam.y
+      const dz = targetZoom - curZoom
+
+      if (Math.hypot(dx, dy) < 0.5 && Math.abs(dz) < 0.002) {
+        cameraRef.current = { x: targetX, y: targetY }
+        zoomRef.current = targetZoom
+        setCamera({ x: targetX, y: targetY })
+        setZoom(targetZoom)
+        return
+      }
+
+      const nextCam = {
+        x: curCam.x + dx * 0.22,
+        y: curCam.y + dy * 0.22,
+      }
+      const nextZoom = curZoom + dz * 0.22
+      cameraRef.current = nextCam
+      zoomRef.current = nextZoom
+      setCamera(nextCam)
+      setZoom(nextZoom)
+      frameId = window.requestAnimationFrame(step)
+    }
+
+    frameId = window.requestAnimationFrame(step)
+    return () => {
+      window.cancelAnimationFrame(frameId)
+    }
+  }, [followedViewport])
+
+  useEffect(() => {
     if (!focusTarget) return
+    onStopFollowingRef.current?.()
     const nextCamera = {
       x: -focusTarget.x * zoomRef.current,
       y: -focusTarget.y * zoomRef.current,
@@ -226,6 +316,7 @@ const Map = ({
 
   useEffect(() => {
     if (!cameraCommand) return
+    onStopFollowingRef.current?.()
     if (cameraCommand.kind === "zoom_in") {
       const nextZoom = Math.min(Math.max(zoomRef.current * 1.2, 0.1), 5)
       zoomRef.current = nextZoom
@@ -278,6 +369,7 @@ const Map = ({
     const surMolette = (e: WheelEvent) => {
       if (!e.ctrlKey) return
       e.preventDefault()
+      onStopFollowingRef.current?.()
 
       const facteur = Math.exp(-e.deltaY * 0.0015)
       const zoomActuel = zoomRef.current
@@ -310,6 +402,77 @@ const Map = ({
     [],
   )
 
+  useEffect(() => {
+    if (!viewportCenterRef) return
+    viewportCenterRef.current = () => {
+      const world = screenToWorld(window.innerWidth / 2, window.innerHeight / 2)
+      return {
+        x: snapCoord(world.x, snapToGridRef.current),
+        y: snapCoord(world.y, snapToGridRef.current),
+      }
+    }
+    return () => {
+      viewportCenterRef.current = null
+    }
+  }, [viewportCenterRef, screenToWorld])
+
+  const hasFileDragData = (dataTransfer: DataTransfer | null) => {
+    if (!dataTransfer || hasStickerDragData(dataTransfer)) return false
+    return Array.from(dataTransfer.types).includes("Files")
+  }
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (readOnly) return
+    if (onAddStickerAt && hasStickerDragData(e.dataTransfer)) {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = "copy"
+      if (!isStickerDragOver) {
+        setIsStickerDragOver(true)
+      }
+      return
+    }
+    if (onDropImageFiles && hasFileDragData(e.dataTransfer)) {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = "copy"
+      if (!isImageDragOver) {
+        setIsImageDragOver(true)
+      }
+    }
+  }
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsStickerDragOver(false)
+      setIsImageDragOver(false)
+    }
+  }
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    setIsStickerDragOver(false)
+    setIsImageDragOver(false)
+    if (readOnly) return
+
+    if (onAddStickerAt) {
+      const payload = parseStickerDragData(e.dataTransfer)
+      if (payload) {
+        e.preventDefault()
+        const world = screenToWorld(e.clientX, e.clientY)
+        const x = snapCoord(world.x, snapToGridRef.current)
+        const y = snapCoord(world.y, snapToGridRef.current)
+        onAddStickerAt(payload.stickerId, payload.defaultColor, x, y)
+        return
+      }
+    }
+
+    if (onDropImageFiles && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      e.preventDefault()
+      const world = screenToWorld(e.clientX, e.clientY)
+      const x = snapCoord(world.x, snapToGridRef.current)
+      const y = snapCoord(world.y, snapToGridRef.current)
+      onDropImageFiles(Array.from(e.dataTransfer.files), { x, y })
+    }
+  }
+
   const blurActiveTextInput = useCallback(() => {
     const active = document.activeElement
     if (
@@ -337,6 +500,14 @@ const Map = ({
       if (e.button !== 0 || modeRef.current === "connect") return
       blurActiveTextInput()
       e.preventDefault()
+
+      if (readOnlyRef.current) {
+        if (!e.shiftKey) {
+          setSelectedIds([cardId])
+          setSelectedWire(null)
+        }
+        return
+      }
 
       const currentSelected = selectedIdsRef.current
       let dragIds: number[]
@@ -440,11 +611,18 @@ const Map = ({
     const sourisDepartY = e.clientY
     const cameraDepartX = camera.x
     const cameraDepartY = camera.y
+    let stoppedFollow = false
 
     attachWindowPointerDrag((evenementMouvement) => {
+      const dx = evenementMouvement.clientX - sourisDepartX
+      const dy = evenementMouvement.clientY - sourisDepartY
+      if (!stoppedFollow && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) {
+        stoppedFollow = true
+        onStopFollowingRef.current?.()
+      }
       setCamera({
-        x: cameraDepartX + (evenementMouvement.clientX - sourisDepartX),
-        y: cameraDepartY + (evenementMouvement.clientY - sourisDepartY),
+        x: cameraDepartX + dx,
+        y: cameraDepartY + dy,
       })
     })
   }
@@ -452,7 +630,7 @@ const Map = ({
   const handleStartConnect = useCallback(
     (cardId: number, side: Side, e: React.PointerEvent) => {
       e.stopPropagation()
-      if (e.button !== 0) return
+      if (readOnlyRef.current || e.button !== 0) return
       e.preventDefault()
 
       const worldPos = screenToWorld(e.clientX, e.clientY)
@@ -487,6 +665,77 @@ const Map = ({
     [screenToWorld, addWire],
   )
 
+  const handleStartQuickConnect = useCallback(
+    (cardId: number, side: Side, e: React.PointerEvent) => {
+      e.stopPropagation()
+      if (readOnlyRef.current || e.button !== 0) return
+      e.preventDefault()
+
+      const startClientX = e.clientX
+      const startClientY = e.clientY
+      const worldPos = screenToWorld(e.clientX, e.clientY)
+      setDraftWire({
+        fromId: cardId,
+        fromSide: side,
+        currentX: worldPos.x,
+        currentY: worldPos.y,
+      })
+
+      attachWindowPointerDrag(
+        (moveEv) => {
+          const pos = screenToWorld(moveEv.clientX, moveEv.clientY)
+          setDraftWire((prev) => (prev ? { ...prev, currentX: pos.x, currentY: pos.y } : null))
+        },
+        (upEv) => {
+          const target = document.elementFromPoint(upEv.clientX, upEv.clientY) as HTMLElement | null
+          setDraftWire(null)
+
+          if (target && target.dataset.isanchor === "true") {
+            const toId = Number(target.dataset.cardid)
+            const toSide = target.dataset.side as Side
+            if (toId && toId !== cardId) {
+              addWire(cardId, side, toId, toSide)
+            }
+            return
+          }
+
+          const cardEl = target?.closest("[data-cardid]") as HTMLElement | null
+          if (cardEl && cardEl.dataset.cardid) {
+            const toId = Number(cardEl.dataset.cardid)
+            if (toId && toId !== cardId) {
+              const targetCard = cardsRef.current.find((c) => c.id === toId)
+              const dropWorld = screenToWorld(upEv.clientX, upEv.clientY)
+              let bestSide: Side = "w"
+              if (targetCard) {
+                const sides: Side[] = ["n", "s", "e", "w"]
+                let bestDist = Infinity
+                for (const candidate of sides) {
+                  const anchor = getAnchorPosition(targetCard, candidate)
+                  const dist = Math.hypot(anchor.x - dropWorld.x, anchor.y - dropWorld.y)
+                  if (dist < bestDist) {
+                    bestDist = dist
+                    bestSide = candidate
+                  }
+                }
+              }
+              addWire(cardId, side, toId, bestSide)
+            }
+            return
+          }
+
+          const dragDist = Math.hypot(upEv.clientX - startClientX, upEv.clientY - startClientY)
+          if (dragDist >= 24 && onQuickConnectCreateCard) {
+            const dropWorld = screenToWorld(upEv.clientX, upEv.clientY)
+            const x = snapCoord(dropWorld.x, snapToGridRef.current)
+            const y = snapCoord(dropWorld.y, snapToGridRef.current)
+            onQuickConnectCreateCard(cardId, side, x, y)
+          }
+        },
+      )
+    },
+    [screenToWorld, addWire, onQuickConnectCreateCard],
+  )
+
   const handleMapContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
     const worldPos = screenToWorld(e.clientX, e.clientY)
@@ -503,6 +752,7 @@ const Map = ({
     (cardId: number, e: React.MouseEvent) => {
       e.preventDefault()
       e.stopPropagation()
+      if (readOnlyRef.current) return
       if (!selectedIdsRef.current.includes(cardId)) {
         setSelectedIds([cardId])
       }
@@ -518,23 +768,27 @@ const Map = ({
   )
 
   const adjustZoom = (factor: number) => {
+    onStopFollowingRef.current?.()
     const nextZoom = Math.min(Math.max(zoomRef.current * factor, 0.1), 5)
     zoomRef.current = nextZoom
     setZoom(nextZoom)
   }
 
   const resetZoom = () => {
+    onStopFollowingRef.current?.()
     zoomRef.current = 1
     setZoom(1)
   }
 
   const navigateToWorld = (worldX: number, worldY: number) => {
+    onStopFollowingRef.current?.()
     const nextCamera = { x: -worldX * zoomRef.current, y: -worldY * zoomRef.current }
     cameraRef.current = nextCamera
     setCamera(nextCamera)
   }
 
   const fitToView = () => {
+    onStopFollowingRef.current?.()
     if (cards.length === 0) {
       zoomRef.current = 1
       cameraRef.current = { x: 0, y: 0 }
@@ -572,6 +826,32 @@ const Map = ({
     [cards],
   )
 
+  const remoteSelectorsByCardId = useMemo(() => {
+    const map = new globalThis.Map<number, RemoteCardSelector[]>()
+    if (!remoteSelections) return map
+    for (const sel of Object.values(remoteSelections)) {
+      const ids = new Set<number>(sel.cardIds)
+      if (sel.editingCardId !== null) {
+        ids.add(sel.editingCardId)
+      }
+      for (const cardId of ids) {
+        const list = map.get(cardId)
+        const item: RemoteCardSelector = {
+          channel: sel.channel,
+          name: sel.name,
+          color: sel.color,
+          isEditing: sel.editingCardId === cardId,
+        }
+        if (list) {
+          list.push(item)
+        } else {
+          map.set(cardId, [item])
+        }
+      }
+    }
+    return map
+  }, [remoteSelections])
+
   const wireMarkers = useMemo(() => {
     const entries: { key: string; fill: string; className: string }[] = [
       { key: "selected", fill: "currentColor", className: "text-accent" },
@@ -606,14 +886,25 @@ const Map = ({
   return (
     <div
       onDragStart={(e) => e.preventDefault()}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       onPointerDown={(e) => {
         setContextMenu(null)
         quandPointeurEnfonceSurFond(e)
       }}
       onPointerMove={(e) => {
+        const pos = screenToWorld(e.clientX, e.clientY)
+        if (mouseWorldPosRef) {
+          mouseWorldPosRef.current = pos
+        }
         if (onPointerMoveWorld) {
-          const pos = screenToWorld(e.clientX, e.clientY)
           onPointerMoveWorld(pos.x, pos.y)
+        }
+      }}
+      onPointerLeave={() => {
+        if (mouseWorldPosRef) {
+          mouseWorldPosRef.current = null
         }
       }}
       onContextMenu={handleMapContextMenu}
@@ -629,7 +920,9 @@ const Map = ({
         setSelectedWire(null)
       }}
       style={bgStyle}
-      className="relative w-screen h-screen overflow-hidden bg-base-100 text-base-content touch-none"
+      className={`relative w-screen h-screen overflow-hidden bg-base-100 text-base-content touch-none ${
+        isStickerDragOver || isImageDragOver ? "ring-4 ring-inset ring-primary/50" : ""
+      }`}
     >
       <div
         style={{
@@ -782,6 +1075,8 @@ const Map = ({
             card={card}
             zoom={zoom}
             snapToGrid={snapToGrid}
+            readOnly={readOnly}
+            remoteSelectors={remoteSelectorsByCardId.get(card.id)}
             isSelected={selectedIds.includes(card.id)}
             onSelect={handleCardSelect}
             onPointerDown={handlePointerDown}
@@ -794,8 +1089,11 @@ const Map = ({
             saveCardPositionAndSize={saveCardPositionAndSize}
             mode={mode}
             onStartConnect={handleStartConnect}
+            onStartQuickConnect={handleStartQuickConnect}
             onContextMenu={handleCardContextMenu}
             onEditingCardChange={onEditingCardChange}
+            autoEdit={autoEditCardId === card.id}
+            onAutoEditConsumed={onAutoEditConsumed}
           />
         ))}
 
@@ -827,10 +1125,20 @@ const Map = ({
         onFitToView={fitToView}
       />
 
+      {isImageDragOver && (
+        <div className="fixed inset-4 z-50 rounded-2xl border-2 border-dashed border-primary bg-primary/10 backdrop-blur-[1px] pointer-events-none flex items-center justify-center">
+          <div className="px-5 py-3 rounded-xl bg-base-100/95 shadow-xl border border-primary/40 text-sm font-semibold text-primary">
+            {t("canvas.dropImages")}
+          </div>
+        </div>
+      )}
+
       {contextMenu && (
         <ContextMenu
           menu={contextMenu}
           zoom={zoom}
+          selectedCount={selectedIds.length}
+          readOnly={readOnly}
           onClose={() => setContextMenu(null)}
           onAddCardAt={addCardAt}
           onZoomIn={() => adjustZoom(1.2)}
@@ -839,6 +1147,8 @@ const Map = ({
           onDeleteCard={removeCard}
           onChangeZIndex={changeCardZIndex}
           onCustomizeCard={openCardCustomization}
+          onAlignCards={onAlignCards}
+          onDistributeCards={onDistributeCards}
         />
       )}
     </div>

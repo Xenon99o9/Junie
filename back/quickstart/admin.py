@@ -1,14 +1,21 @@
 from django.contrib import admin
 
-from .models import Card, Friendship, Project, Wire
+from .models import Card, Friendship, Project, ProjectCollaborator, Wire
 
 
 @admin.register(Project)
 class ProjectAdmin(admin.ModelAdmin):
-    list_display = ("id", "title", "owner", "public", "theme", "updated_at")
-    list_filter = ("public", "theme", "background_pattern", "wire_style")
+    list_display = ("id", "title", "owner", "public", "share_enabled", "collab_enabled", "theme", "updated_at")
+    list_filter = ("public", "share_enabled", "collab_enabled", "theme", "background_pattern", "wire_style")
     search_fields = ("title", "description", "owner__username", "owner__email")
     readonly_fields = ("share_token", "collab_token", "updated_at")
+
+
+@admin.register(ProjectCollaborator)
+class ProjectCollaboratorAdmin(admin.ModelAdmin):
+    list_display = ("id", "project", "user", "role", "created_at")
+    list_filter = ("role",)
+    search_fields = ("project__title", "user__username")
 
 
 @admin.register(Card)

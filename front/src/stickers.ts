@@ -22,45 +22,69 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import type { CardShadow, FontFamily } from "./types"
+import { translate, type Locale, type TranslationKey } from "./i18nContext"
 
 export const DEFAULT_THEME = "junie"
 
-export const STICKERS: { id: string; label: string; icon: LucideIcon; defaultColor: string }[] = [
-  { id: "star", label: "Étoile", icon: Star, defaultColor: "#eab308" },
-  { id: "heart", label: "Cœur", icon: Heart, defaultColor: "#ef4444" },
-  { id: "flame", label: "Flamme", icon: Flame, defaultColor: "#f97316" },
-  { id: "sparkles", label: "Étincelles", icon: Sparkles, defaultColor: "#a855f7" },
-  { id: "zap", label: "Éclair", icon: Zap, defaultColor: "#facc15" },
-  { id: "check", label: "Validé", icon: CheckCircle2, defaultColor: "#22c55e" },
-  { id: "alert", label: "Attention", icon: AlertTriangle, defaultColor: "#f59e0b" },
-  { id: "lightbulb", label: "Idée", icon: Lightbulb, defaultColor: "#fbbf24" },
-  { id: "rocket", label: "Fusée", icon: Rocket, defaultColor: "#3b82f6" },
-  { id: "flag", label: "Drapeau", icon: Flag, defaultColor: "#ec4899" },
-  { id: "bookmark", label: "Signet", icon: Bookmark, defaultColor: "#6366f1" },
-  { id: "smile", label: "Sourire", icon: Smile, defaultColor: "#14b8a6" },
-  { id: "crown", label: "Couronne", icon: Crown, defaultColor: "#eab308" },
-  { id: "target", label: "Cible", icon: Target, defaultColor: "#ef4444" },
-  { id: "compass", label: "Boussole", icon: Compass, defaultColor: "#0ea5e9" },
-  { id: "coffee", label: "Café", icon: Coffee, defaultColor: "#92400e" },
-  { id: "music", label: "Musique", icon: Music, defaultColor: "#8b5cf6" },
-  { id: "camera", label: "Photo", icon: Camera, defaultColor: "#06b6d4" },
-  { id: "code", label: "Code", icon: Code2, defaultColor: "#10b981" },
-  { id: "trophy", label: "Trophée", icon: Trophy, defaultColor: "#f59e0b" },
+export const STICKERS: {
+  id: string
+  labelKey: TranslationKey
+  icon: LucideIcon
+  defaultColor: string
+}[] = [
+  { id: "star", labelKey: "sticker.star", icon: Star, defaultColor: "#eab308" },
+  { id: "heart", labelKey: "sticker.heart", icon: Heart, defaultColor: "#ef4444" },
+  { id: "flame", labelKey: "sticker.flame", icon: Flame, defaultColor: "#f97316" },
+  { id: "sparkles", labelKey: "sticker.sparkles", icon: Sparkles, defaultColor: "#a855f7" },
+  { id: "zap", labelKey: "sticker.zap", icon: Zap, defaultColor: "#facc15" },
+  { id: "check", labelKey: "sticker.check", icon: CheckCircle2, defaultColor: "#22c55e" },
+  { id: "alert", labelKey: "sticker.alert", icon: AlertTriangle, defaultColor: "#f59e0b" },
+  { id: "lightbulb", labelKey: "sticker.lightbulb", icon: Lightbulb, defaultColor: "#fbbf24" },
+  { id: "rocket", labelKey: "sticker.rocket", icon: Rocket, defaultColor: "#3b82f6" },
+  { id: "flag", labelKey: "sticker.flag", icon: Flag, defaultColor: "#ec4899" },
+  { id: "bookmark", labelKey: "sticker.bookmark", icon: Bookmark, defaultColor: "#6366f1" },
+  { id: "smile", labelKey: "sticker.smile", icon: Smile, defaultColor: "#14b8a6" },
+  { id: "crown", labelKey: "sticker.crown", icon: Crown, defaultColor: "#eab308" },
+  { id: "target", labelKey: "sticker.target", icon: Target, defaultColor: "#ef4444" },
+  { id: "compass", labelKey: "sticker.compass", icon: Compass, defaultColor: "#0ea5e9" },
+  { id: "coffee", labelKey: "sticker.coffee", icon: Coffee, defaultColor: "#92400e" },
+  { id: "music", labelKey: "sticker.music", icon: Music, defaultColor: "#8b5cf6" },
+  { id: "camera", labelKey: "sticker.camera", icon: Camera, defaultColor: "#06b6d4" },
+  { id: "code", labelKey: "sticker.code", icon: Code2, defaultColor: "#10b981" },
+  { id: "trophy", labelKey: "sticker.trophy", icon: Trophy, defaultColor: "#f59e0b" },
 ]
 
 export function getStickerById(id?: string) {
   return STICKERS.find((sticker) => sticker.id === id) ?? STICKERS[0]
 }
 
-export const FONT_FAMILIES: { value: FontFamily; label: string; css: string }[] = [
-  { value: "sans", label: "Sans-serif", css: "ui-sans-serif, system-ui, sans-serif" },
-  { value: "rounded", label: "Arrondie", css: "'Nunito', 'Quicksand', ui-rounded, system-ui, sans-serif" },
-  { value: "serif", label: "Serif", css: "Georgia, Cambria, 'Times New Roman', serif" },
-  { value: "elegant", label: "Élégante", css: "'Palatino Linotype', 'Book Antiqua', Palatino, serif" },
-  { value: "mono", label: "Monospace", css: "ui-monospace, SFMono-Regular, Menlo, monospace" },
-  { value: "cursive", label: "Manuscrite", css: "'Comic Sans MS', 'Segoe Print', cursive" },
-  { value: "display", label: "Display", css: "Impact, 'Arial Black', sans-serif" },
-  { value: "condensed", label: "Condensée", css: "'Arial Narrow', 'Roboto Condensed', sans-serif" },
+export function getStickerLabel(id?: string, locale?: Locale): string {
+  const sticker = STICKERS.find((s) => s.id === id)
+  if (!sticker) return id || ""
+  return translate(sticker.labelKey, undefined, locale)
+}
+
+export const FONT_FAMILIES: { value: FontFamily; labelKey: TranslationKey; css: string }[] = [
+  { value: "sans", labelKey: "font.sans", css: "ui-sans-serif, system-ui, sans-serif" },
+  {
+    value: "rounded",
+    labelKey: "font.rounded",
+    css: "'Nunito', 'Quicksand', ui-rounded, system-ui, sans-serif",
+  },
+  { value: "serif", labelKey: "font.serif", css: "Georgia, Cambria, 'Times New Roman', serif" },
+  {
+    value: "elegant",
+    labelKey: "font.elegant",
+    css: "'Palatino Linotype', 'Book Antiqua', Palatino, serif",
+  },
+  { value: "mono", labelKey: "font.mono", css: "ui-monospace, SFMono-Regular, Menlo, monospace" },
+  { value: "cursive", labelKey: "font.cursive", css: "'Comic Sans MS', 'Segoe Print', cursive" },
+  { value: "display", labelKey: "font.display", css: "Impact, 'Arial Black', sans-serif" },
+  {
+    value: "condensed",
+    labelKey: "font.condensed",
+    css: "'Arial Narrow', 'Roboto Condensed', sans-serif",
+  },
 ]
 
 export function getFontCss(family?: string): string {
@@ -94,25 +118,36 @@ export const COLOR_SWATCHES = [
   "#0f172a",
 ] as const
 
-export const PROJECT_THEMES: { label: string; value: string; group: "Clair" | "Sombre" }[] = [
-  { label: "Junie Blanc (Défaut)", value: "junie", group: "Clair" },
-  { label: "Nord", value: "nord", group: "Clair" },
-  { label: "Light", value: "light", group: "Clair" },
-  { label: "Cupcake", value: "cupcake", group: "Clair" },
-  { label: "Pastel", value: "pastel", group: "Clair" },
-  { label: "Winter", value: "winter", group: "Clair" },
-  { label: "Emerald", value: "emerald", group: "Clair" },
-  { label: "Garden", value: "garden", group: "Clair" },
-  { label: "Retro", value: "retro", group: "Clair" },
-  { label: "Valentine", value: "valentine", group: "Clair" },
-  { label: "Lofi", value: "lofi", group: "Clair" },
-  { label: "Caramel Latte", value: "caramellatte", group: "Clair" },
-  { label: "Night", value: "night", group: "Sombre" },
-  { label: "Dim", value: "dim", group: "Sombre" },
-  { label: "Dracula", value: "dracula", group: "Sombre" },
-  { label: "Sunset", value: "sunset", group: "Sombre" },
-  { label: "Synthwave", value: "synthwave", group: "Sombre" },
-  { label: "Cyberpunk", value: "cyberpunk", group: "Sombre" },
-  { label: "Aqua", value: "aqua", group: "Sombre" },
-  { label: "Coffee", value: "coffee", group: "Sombre" },
+export interface ProjectThemeItem {
+  label: string
+  labelKey?: TranslationKey
+  value: string
+  group: "light" | "dark"
+}
+
+export const PROJECT_THEMES: ProjectThemeItem[] = [
+  { label: "Junie", labelKey: "theme.junieDefault", value: "junie", group: "light" },
+  { label: "Nord", value: "nord", group: "light" },
+  { label: "Light", value: "light", group: "light" },
+  { label: "Cupcake", value: "cupcake", group: "light" },
+  { label: "Pastel", value: "pastel", group: "light" },
+  { label: "Winter", value: "winter", group: "light" },
+  { label: "Emerald", value: "emerald", group: "light" },
+  { label: "Garden", value: "garden", group: "light" },
+  { label: "Retro", value: "retro", group: "light" },
+  { label: "Valentine", value: "valentine", group: "light" },
+  { label: "Lofi", value: "lofi", group: "light" },
+  { label: "Caramel Latte", value: "caramellatte", group: "light" },
+  { label: "Night", value: "night", group: "dark" },
+  { label: "Dim", value: "dim", group: "dark" },
+  { label: "Dracula", value: "dracula", group: "dark" },
+  { label: "Sunset", value: "sunset", group: "dark" },
+  { label: "Synthwave", value: "synthwave", group: "dark" },
+  { label: "Cyberpunk", value: "cyberpunk", group: "dark" },
+  { label: "Aqua", value: "aqua", group: "dark" },
+  { label: "Coffee", value: "coffee", group: "dark" },
 ]
+
+export function getThemeLabel(theme: ProjectThemeItem, locale?: Locale): string {
+  return theme.labelKey ? translate(theme.labelKey, undefined, locale) : theme.label
+}

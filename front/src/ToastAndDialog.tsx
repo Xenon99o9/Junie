@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react"
 import { CheckCircle2, AlertCircle, Info, X } from "lucide-react"
+import { useI18n } from "./i18nContext"
 
 export type ToastItem = {
   id: number
@@ -35,6 +36,7 @@ export function ToastStack({
   onDismiss: (id: number) => void
   inline?: boolean
 }) {
+  const { t } = useI18n()
   if (toasts.length === 0) return null
 
   return (
@@ -70,7 +72,7 @@ export function ToastStack({
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}
-              aria-label="Fermer la notification"
+              aria-label={t("toast.dismiss")}
               className="opacity-80 hover:opacity-100 ml-1"
             >
               <X className="w-3.5 h-3.5" />
@@ -89,6 +91,7 @@ export function DialogModal({
   dialog: DialogRequest
   onClose: () => void
 }) {
+  const { t } = useI18n()
   const [inputValue, setInputValue] = useState(
     dialog.kind === "prompt" ? dialog.initialValue : "",
   )
@@ -129,7 +132,7 @@ export function DialogModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fermer"
+            aria-label={t("common.close")}
             className="btn btn-ghost btn-xs btn-circle"
           >
             <X className="w-4 h-4" />
@@ -157,7 +160,7 @@ export function DialogModal({
 
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="btn btn-ghost btn-sm">
-            Annuler
+            {t("common.cancel")}
           </button>
           <button
             type="button"
@@ -166,7 +169,7 @@ export function DialogModal({
               dialog.kind === "confirm" && dialog.danger ? "btn-error" : "btn-primary"
             }`}
           >
-            {dialog.confirmLabel || "Confirmer"}
+            {dialog.confirmLabel || t("common.confirm")}
           </button>
         </div>
       </div>

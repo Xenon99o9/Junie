@@ -21,8 +21,7 @@ export default function AccountModal({
   onChangePassword,
   onDeleteAccount,
 }: AccountModalProps) {
-  const { locale, t } = useI18n();
-  const isEn = locale === 'en';
+  const { t } = useI18n();
   const [username, setUsername] = useState(user.username);
   const [email, setEmail] = useState(user.email);
   const [profileStatus, setProfileStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -48,11 +47,11 @@ export default function AccountModal({
     setProfileStatus(null);
     try {
       await onUpdateProfile({ username: username.trim(), email: email.trim() });
-      setProfileStatus({ type: 'ok', text: isEn ? 'Profile updated.' : 'Profil mis à jour.' });
+      setProfileStatus({ type: 'ok', text: t('account.profileUpdated') });
     } catch (error) {
       setProfileStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'Erreur lors de la mise à jour du profil.',
+        text: error instanceof Error ? error.message : t('account.profileError'),
       });
     }
   };
@@ -63,9 +62,7 @@ export default function AccountModal({
     if (newPassword !== confirmPassword) {
       setPasswordStatus({
         type: 'err',
-        text: isEn
-          ? 'New passwords do not match.'
-          : 'Les nouveaux mots de passe ne correspondent pas.',
+        text: t('account.passwordMismatch'),
       });
       return;
     }
@@ -76,12 +73,12 @@ export default function AccountModal({
       setConfirmPassword('');
       setPasswordStatus({
         type: 'ok',
-        text: isEn ? 'Password updated successfully.' : 'Mot de passe modifié avec succès.',
+        text: t('account.passwordUpdated'),
       });
     } catch (error) {
       setPasswordStatus({
         type: 'err',
-        text: error instanceof Error ? error.message : 'Erreur lors du changement de mot de passe.',
+        text: error instanceof Error ? error.message : t('account.passwordError'),
       });
     }
   };
@@ -91,9 +88,7 @@ export default function AccountModal({
     try {
       await onDeleteAccount();
     } catch (error) {
-      setDeleteError(
-        error instanceof Error ? error.message : 'Erreur lors de la suppression du compte.',
-      );
+      setDeleteError(error instanceof Error ? error.message : t('account.deleteError'));
       setConfirmingDelete(false);
     }
   };
@@ -112,7 +107,7 @@ export default function AccountModal({
       >
         <div className="flex items-center justify-between border-b border-gray-200 pb-4">
           <h2 id="account-modal-title" className="text-xl font-bold text-gray-900">
-            {isEn ? 'Account settings' : 'Gestion du compte'}
+            {t('account.title')}
           </h2>
           <button
             type="button"
@@ -127,7 +122,7 @@ export default function AccountModal({
         <form onSubmit={handleProfileSubmit} className="space-y-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-gray-800">
             <User className="w-4 h-4 text-indigo-600" />
-            {isEn ? 'Profile information' : 'Informations du profil'}
+            {t('account.profileSection')}
           </div>
           {profileStatus && (
             <div
@@ -168,14 +163,14 @@ export default function AccountModal({
             type="submit"
             className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors"
           >
-            {isEn ? 'Save profile' : 'Enregistrer le profil'}
+            {t('account.saveProfile')}
           </button>
         </form>
 
         <form onSubmit={handlePasswordSubmit} className="space-y-3 border-t border-gray-200 pt-5">
           <div className="flex items-center gap-2 text-sm font-semibold text-gray-800">
             <KeyRound className="w-4 h-4 text-indigo-600" />
-            {isEn ? 'Change password' : 'Changer le mot de passe'}
+            {t('account.passwordSection')}
           </div>
           {passwordStatus && (
             <div
@@ -190,7 +185,7 @@ export default function AccountModal({
           )}
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">
-              {isEn ? 'Current password' : 'Mot de passe actuel'}
+              {t('account.currentPassword')}
             </label>
             <input
               type="password"
@@ -202,7 +197,7 @@ export default function AccountModal({
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">
-              {isEn ? 'New password' : 'Nouveau mot de passe'}
+              {t('account.newPassword')}
             </label>
             <input
               type="password"
@@ -214,7 +209,7 @@ export default function AccountModal({
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1">
-              {isEn ? 'Confirm new password' : 'Confirmer le nouveau mot de passe'}
+              {t('account.confirmPassword')}
             </label>
             <input
               type="password"
@@ -228,31 +223,25 @@ export default function AccountModal({
             type="submit"
             className="px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 transition-colors"
           >
-            {isEn ? 'Update password' : 'Mettre à jour le mot de passe'}
+            {t('account.updatePassword')}
           </button>
         </form>
 
         <div className="border-t border-gray-200 pt-5 space-y-3">
-          <div className="text-sm font-semibold text-red-600">
-            {isEn ? 'Danger zone' : 'Zone de danger'}
-          </div>
+          <div className="text-sm font-semibold text-red-600">{t('account.dangerZone')}</div>
           {deleteError && (
             <div className="p-2.5 text-xs rounded-lg bg-red-50 text-red-700">{deleteError}</div>
           )}
           {confirmingDelete ? (
             <div className="rounded-lg bg-red-50 border border-red-200 p-3 space-y-2.5">
-              <p className="text-xs text-red-800">
-                {isEn
-                  ? 'Confirm permanent deletion of your account and all your projects?'
-                  : 'Confirmer la suppression définitive de votre compte et de tous vos projets ?'}
-              </p>
+              <p className="text-xs text-red-800">{t('account.deleteConfirmBody')}</p>
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => void handleDelete()}
                   className="px-3 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700"
                 >
-                  {isEn ? 'Yes, delete' : 'Oui, supprimer'}
+                  {t('account.deleteConfirmYes')}
                 </button>
                 <button
                   type="button"
@@ -270,7 +259,7 @@ export default function AccountModal({
               className="flex items-center gap-2 px-4 py-2 border border-red-300 text-red-600 text-sm font-medium rounded-lg hover:bg-red-50 transition-colors"
             >
               <Trash2 className="w-4 h-4" />
-              {isEn ? 'Delete my account' : 'Supprimer mon compte'}
+              {t('account.deleteButton')}
             </button>
           )}
         </div>

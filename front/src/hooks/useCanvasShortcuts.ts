@@ -1,12 +1,15 @@
-import { useEffect, useRef, type Dispatch, type SetStateAction } from "react"
+import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import type { ToastItem } from "../ToastAndDialog"
-import type { Card, CardType, Mode } from "../types"
+import type { Card, CardType, Mode, Wire } from "../types"
+import { translate } from "../i18nContext"
 
 type CameraCommandKind = "zoom_in" | "zoom_out" | "zoom_reset" | "fit"
 
 type UseCanvasShortcutsOptions = {
   enabled: boolean
+  readOnly?: boolean
   cards: Card[]
+  wires: Wire[]
   selectedIds: number[]
   selectedWire: number | null
   mode: Mode
@@ -14,6 +17,8 @@ type UseCanvasShortcutsOptions = {
   shortcutsOpen: boolean
   searchOpen: boolean
   stylePanelOpen: boolean
+  mouseWorldPosRef: MutableRefObject<{ x: number; y: number } | null>
+  viewportCenterRef: MutableRefObject<(() => { x: number; y: number }) | null>
   setSelectedIds: Dispatch<SetStateAction<number[]>>
   setSelectedWire: Dispatch<SetStateAction<number | null>>
   setMode: Dispatch<SetStateAction<Mode>>
@@ -24,6 +29,12 @@ type UseCanvasShortcutsOptions = {
   setToolbarCollapsed: Dispatch<SetStateAction<boolean>>
   handleUndo: () => void
   handleRedo: () => void
+  copySelectedCards: () => void
+  hasClipboardCards: () => boolean
+  pasteClipboard: (targetWorldPos?: { x: number; y: number } | null) => Promise<void>
+  addImageCardsFromFiles: (files: File[], coords?: { x: number; y: number }) => Promise<void>
+  onMindmapTab: (cardId: number) => Promise<void>
+  onMindmapEnter: (cardId: number) => Promise<void>
   duplicateSelectedCards: () => Promise<void>
   removeCard: (id: number) => Promise<void>
   removeWire: (id: number) => Promise<void>
@@ -49,7 +60,9 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function useCanvasShortcuts({
   enabled,
+  readOnly = false,
   cards,
+  wires,
   selectedIds,
   selectedWire,
   mode,
@@ -57,6 +70,8 @@ export function useCanvasShortcuts({
   shortcutsOpen,
   searchOpen,
   stylePanelOpen,
+  mouseWorldPosRef,
+  viewportCenterRef,
   setSelectedIds,
   setSelectedWire,
   setMode,
@@ -67,6 +82,12 @@ export function useCanvasShortcuts({
   setToolbarCollapsed,
   handleUndo,
   handleRedo,
+  copySelectedCards,
+  hasClipboardCards,
+  pasteClipboard,
+  addImageCardsFromFiles,
+  onMindmapTab,
+  onMindmapEnter,
   duplicateSelectedCards,
   removeCard,
   removeWire,
@@ -77,6 +98,7 @@ export function useCanvasShortcuts({
   pushToast,
 }: UseCanvasShortcutsOptions) {
   const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {})
+  const pasteHandlerRef = useRef<(event: ClipboardEvent) => void>(() => {})
 
   useEffect(() => {
     keyHandlerRef.current = (event: KeyboardEvent) => {
@@ -95,15 +117,43 @@ export function useCanvasShortcuts({
         setSelectedIds(cards.map((c) => c.id))
         setSelectedWire(null)
       } else if (mod && key === "z" && !event.shiftKey) {
+        if (readOnly) return
         event.preventDefault()
         handleUndo()
       } else if ((mod && key === "y") || (mod && key === "z" && event.shiftKey)) {
+        if (readOnly) return
         event.preventDefault()
         handleRedo()
+      } else if (mod && key === "c" && selectedIds.length > 0) {
+        if (readOnly) return
+        const nativeSelection = window.getSelection()?.toString()
+        if (!nativeSelection) {
+          event.preventDefault()
+          copySelectedCards()
+        }
       } else if (mod && key === "d" && selectedIds.length > 0) {
+        if (readOnly) return
         event.preventDefault()
         void duplicateSelectedCards()
+      } else if (!mod && !event.altKey && event.key === "Tab" && selectedIds.length === 1) {
+        if (readOnly) return
+        event.preventDefault()
+        void onMindmapTab(selectedIds[0])
+      } else if (
+        !mod &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key === "Enter" &&
+        selectedIds.length === 1
+      ) {
+        if (readOnly) return
+        const hasParent = wires.some((w) => w.toId === selectedIds[0])
+        if (hasParent) {
+          event.preventDefault()
+          void onMindmapEnter(selectedIds[0])
+        }
       } else if (event.key === "Delete" || event.key === "Backspace") {
+        if (readOnly) return
         if (selectedWire !== null) {
           event.preventDefault()
           void removeWire(selectedWire)
@@ -129,6 +179,7 @@ export function useCanvasShortcuts({
         }
       } else if (!mod && !event.altKey) {
         if (key === "c") {
+          if (readOnly) return
           event.preventDefault()
           const next = mode === "connect" ? "select" : "connect"
           setMode(next)
@@ -141,17 +192,24 @@ export function useCanvasShortcuts({
             setMode("select")
           }
         } else if (key === "n") {
+          if (readOnly) return
           event.preventDefault()
           void addCard("text")
+        } else if (key === "i") {
+          if (readOnly) return
+          event.preventDefault()
+          void addCard("image")
         } else if (key === "g") {
+          if (readOnly) return
           event.preventDefault()
           const next = !snapToGrid
           setSnapToGrid(next)
           pushToast(
-            next ? "Aimantation grille activée (20px)." : "Aimantation grille désactivée.",
+            translate(next ? "toast.gridSnapOn" : "toast.gridSnapOff"),
             "info",
           )
         } else if (key === "p") {
+          if (readOnly) return
           event.preventDefault()
           setStylePanelOpen((prev) => !prev)
         } else if (key === "h") {
@@ -173,6 +231,7 @@ export function useCanvasShortcuts({
           event.preventDefault()
           triggerCameraCommand("zoom_reset")
         } else if (
+          !readOnly &&
           selectedIds.length > 0 &&
           ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)
         ) {
@@ -197,9 +256,53 @@ export function useCanvasShortcuts({
   })
 
   useEffect(() => {
+    pasteHandlerRef.current = (event: ClipboardEvent) => {
+      if (readOnly || isEditableTarget(event.target)) {
+        return
+      }
+      const clipboardData = event.clipboardData
+      const imageFiles: File[] = []
+      if (clipboardData) {
+        if (clipboardData.items && clipboardData.items.length > 0) {
+          for (const item of Array.from(clipboardData.items)) {
+            if (item.kind === "file" && item.type.startsWith("image/")) {
+              const file = item.getAsFile()
+              if (file) imageFiles.push(file)
+            }
+          }
+        }
+        if (imageFiles.length === 0 && clipboardData.files && clipboardData.files.length > 0) {
+          for (const file of Array.from(clipboardData.files)) {
+            if (file.type.startsWith("image/")) {
+              imageFiles.push(file)
+            }
+          }
+        }
+      }
+
+      if (imageFiles.length > 0) {
+        event.preventDefault()
+        const coords = mouseWorldPosRef.current ?? viewportCenterRef.current?.() ?? { x: 0, y: 0 }
+        void addImageCardsFromFiles(imageFiles, coords)
+        return
+      }
+
+      if (hasClipboardCards()) {
+        event.preventDefault()
+        void pasteClipboard(mouseWorldPosRef.current)
+      }
+    }
+  })
+
+  useEffect(() => {
     if (!enabled) return
-    const listener = (event: KeyboardEvent) => keyHandlerRef.current(event)
-    window.addEventListener("keydown", listener)
-    return () => window.removeEventListener("keydown", listener)
+    const onKeyDown = (event: KeyboardEvent) => keyHandlerRef.current(event)
+    const onPaste = (event: ClipboardEvent) => pasteHandlerRef.current(event)
+    window.addEventListener("keydown", onKeyDown)
+    window.addEventListener("paste", onPaste)
+    return () => {
+      window.removeEventListener("keydown", onKeyDown)
+      window.removeEventListener("paste", onPaste)
+    }
   }, [enabled])
 }

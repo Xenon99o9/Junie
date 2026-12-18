@@ -144,7 +144,7 @@ export default function Minimap({
         <button
           type="button"
           onClick={onZoomOut}
-          title="Dézoomer"
+          title={t("minimap.zoomOut")}
           className="btn btn-ghost btn-xs btn-square"
         >
           <ZoomOut className="w-3.5 h-3.5" />
@@ -152,7 +152,7 @@ export default function Minimap({
         <button
           type="button"
           onClick={onZoomReset}
-          title="Réinitialiser le zoom (100%)"
+          title={t("minimap.zoomReset")}
           className="btn btn-ghost btn-xs font-mono px-1.5"
         >
           {Math.round(zoom * 100)}%
@@ -160,7 +160,7 @@ export default function Minimap({
         <button
           type="button"
           onClick={onZoomIn}
-          title="Zoomer"
+          title={t("minimap.zoomIn")}
           className="btn btn-ghost btn-xs btn-square"
         >
           <ZoomIn className="w-3.5 h-3.5" />

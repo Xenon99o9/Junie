@@ -4,10 +4,20 @@ import { ImagePlus, Link as LinkIcon } from "lucide-react"
 import type { Card, Direction, Mode, Side } from "./types"
 import { CARD_SHADOW_CSS, getFontCss, getStickerById } from "./stickers"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
+import { useI18n } from "./i18nContext"
+
+export type RemoteCardSelector = {
+  channel: string
+  name: string
+  color: string
+  isEditing: boolean
+}
 
 type Props = {
   card: Card
   isSelected: boolean
+  readOnly?: boolean
+  remoteSelectors?: RemoteCardSelector[]
   zoom: number
   snapToGrid: boolean
   onSelect: (id: number, shiftKey: boolean) => void
@@ -28,8 +38,11 @@ type Props = {
   ) => void
   mode: Mode
   onStartConnect: (cardId: number, side: Side, e: React.PointerEvent) => void
+  onStartQuickConnect?: (cardId: number, side: Side, e: React.PointerEvent) => void
   onContextMenu: (cardId: number, e: React.MouseEvent) => void
   onEditingCardChange?: (cardId: number | null) => void
+  autoEdit?: boolean
+  onAutoEditConsumed?: () => void
 }
 
 const RESIZE_HANDLES: { dir: Direction; positionClass: string }[] = [
@@ -50,6 +63,13 @@ const CONNECT_ANCHORS: { side: Side; positionClass: string }[] = [
   { side: "e", positionClass: "top-1/2 -translate-y-1/2 -right-2" },
 ]
 
+const QUICK_CONNECT_HANDLES: { side: Side; positionClass: string }[] = [
+  { side: "n", positionClass: "-top-5 left-1/2 -translate-x-1/2" },
+  { side: "s", positionClass: "-bottom-5 left-1/2 -translate-x-1/2" },
+  { side: "w", positionClass: "top-1/2 -translate-y-1/2 -left-5" },
+  { side: "e", positionClass: "top-1/2 -translate-y-1/2 -right-5" },
+]
+
 const MIN_CARD_SIZE = 50
 const GRID_STEP = 20
 const snapValue = (value: number, enabled: boolean) =>
@@ -58,6 +78,8 @@ const snapValue = (value: number, enabled: boolean) =>
 const CardItem = memo(({
   card,
   isSelected,
+  readOnly = false,
+  remoteSelectors,
   zoom,
   snapToGrid,
   onSelect,
@@ -71,17 +93,42 @@ const CardItem = memo(({
   saveCardPositionAndSize,
   mode,
   onStartConnect,
+  onStartQuickConnect,
   onContextMenu,
   onEditingCardChange,
+  autoEdit = false,
+  onAutoEditConsumed,
 }: Props) => {
+  const { t } = useI18n()
   const [isEditing, setIsEditing] = useState(false)
   const initialTextRef = useRef(card.text)
+  const latestTextRef = useRef(card.text)
+  const wasEditingRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const editing = isSelected && isEditing
+  const cardType = card.card_type || "text"
+  const isSticker = cardType === "sticker"
+  const hasImage = cardType === "image" || cardType === "image_text"
+  const hasText = cardType === "text" || cardType === "image_text"
+  const editing = !readOnly && isSelected && hasText && (isEditing || autoEdit)
+  const primaryRemoteSelector =
+    remoteSelectors && remoteSelectors.length > 0
+      ? (remoteSelectors.find((s) => s.isEditing) ?? remoteSelectors[0])
+      : null
 
   useEffect(() => {
-    if (!editing) return
+    latestTextRef.current = card.text
+  }, [card.text])
+
+  useEffect(() => {
+    if (!editing) {
+      wasEditingRef.current = false
+      return
+    }
+    if (!wasEditingRef.current) {
+      initialTextRef.current = latestTextRef.current || ""
+      wasEditingRef.current = true
+    }
     onEditingCardChange?.(card.id)
     const frame = window.requestAnimationFrame(() => {
       const el = textareaRef.current
@@ -94,10 +141,6 @@ const CardItem = memo(({
       onEditingCardChange?.(null)
     }
   }, [editing, card.id, onEditingCardChange])
-  const cardType = card.card_type || "text"
-  const isSticker = cardType === "sticker"
-  const hasImage = cardType === "image" || cardType === "image_text"
-  const hasText = cardType === "text" || cardType === "image_text"
   const imgSrc = card.image || card.image_url || ""
   const sticker = isSticker ? getStickerById(card.sticker_name) : null
   const StickerIcon = sticker?.icon
@@ -187,6 +230,7 @@ const CardItem = memo(({
 
   return (
     <div
+      data-cardid={card.id}
       onClick={(e) => {
         e.stopPropagation()
         if (mode === "select") {
@@ -195,7 +239,7 @@ const CardItem = memo(({
       }}
       onDoubleClick={(e) => {
         e.stopPropagation()
-        if (!hasText) return
+        if (readOnly || !hasText) return
         if (!isSelected) {
           onSelect(card.id, false)
         }
@@ -217,7 +261,9 @@ const CardItem = memo(({
         boxShadow,
         backgroundColor: !isSticker && card.background_color ? card.background_color : undefined,
       }}
-      className={`absolute -translate-x-1/2 -translate-y-1/2 select-none cursor-grab active:cursor-grabbing ${
+      className={`group absolute -translate-x-1/2 -translate-y-1/2 select-none ${
+        readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
+      } ${
         isSticker ? "bg-transparent" : card.background_color ? "" : "bg-secondary"
       }`}
     >
@@ -254,17 +300,17 @@ const CardItem = memo(({
             {imgSrc ? (
               <img
                 src={imgSrc}
-                alt={card.text || "Card image"}
+                alt={card.text || t("card.imageAlt")}
                 draggable={false}
                 onDragStart={(e) => e.preventDefault()}
                 className="w-full h-full object-cover select-none pointer-events-none"
               />
             ) : (
               <span className="text-xs text-base-content/60 select-none text-center px-2">
-                Aucune image
+                {t("card.noImage")}
               </span>
             )}
-            {isSelected && (
+            {isSelected && !readOnly && (
               <div
                 className="absolute bottom-1.5 right-1.5 flex gap-1 z-20"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -285,7 +331,7 @@ const CardItem = memo(({
                 />
                 <button
                   type="button"
-                  title="Importer une image"
+                  title={t("card.uploadImage")}
                   onClick={() => fileInputRef.current?.click()}
                   className="p-1.5 rounded bg-base-100/90 text-base-content hover:bg-base-100 shadow"
                 >
@@ -293,12 +339,12 @@ const CardItem = memo(({
                 </button>
                 <button
                   type="button"
-                  title="Définir une URL d'image"
+                  title={t("card.setImageUrl")}
                   onClick={() => {
                     if (onRequestImageUrl) {
                       onRequestImageUrl(card.id, card.image_url || "")
                     } else {
-                      const url = window.prompt("URL de l'image :", card.image_url || "")
+                      const url = window.prompt(t("card.imageUrlPrompt"), card.image_url || "")
                       if (url !== null) {
                         saveCardImageUrl(card.id, url.trim())
                       }
@@ -323,7 +369,7 @@ const CardItem = memo(({
                 onPointerDown={(e) => e.stopPropagation()}
                 onDoubleClick={(e) => e.stopPropagation()}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
+                  if ((e.key === "Enter" && !e.shiftKey) || e.key === "Escape") {
                     e.preventDefault()
                     e.currentTarget.blur()
                   }
@@ -333,6 +379,9 @@ const CardItem = memo(({
                     saveCardText(card.id, e.currentTarget.value, initialTextRef.current)
                   }
                   setIsEditing(false)
+                  if (autoEdit) {
+                    onAutoEditConsumed?.()
+                  }
                 }}
                 style={textStyle}
                 className="w-full h-full bg-transparent text-secondary-content text-center outline-none resize-none overflow-hidden cursor-text select-text"
@@ -350,6 +399,7 @@ const CardItem = memo(({
         )}
 
         {isSelected &&
+          !readOnly &&
           RESIZE_HANDLES.map(({ dir, positionClass }) => (
             <div
               key={dir}
@@ -359,8 +409,39 @@ const CardItem = memo(({
           ))}
       </div>
 
+      {/* Indicateur de sélection / édition distante (Collaboration v2) */}
+      {primaryRemoteSelector && (
+        <>
+          <div
+            aria-hidden="true"
+            style={{
+              borderRadius: `${borderRadius + 2}px`,
+              boxShadow: `0 0 0 2.5px ${primaryRemoteSelector.color}`,
+            }}
+            className="pointer-events-none absolute -inset-0.5 z-20"
+          />
+          <div
+            style={{ backgroundColor: primaryRemoteSelector.color }}
+            className="pointer-events-none absolute -top-6 left-0 z-30 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white shadow-md whitespace-nowrap"
+          >
+            {primaryRemoteSelector.isEditing && (
+              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
+            )}
+            <span>
+              {primaryRemoteSelector.isEditing
+                ? `${primaryRemoteSelector.name} (${t("collab.editingSuffix")})`
+                : primaryRemoteSelector.name}
+            </span>
+            {remoteSelectors && remoteSelectors.length > 1 && (
+              <span className="opacity-85">+{remoteSelectors.length - 1}</span>
+            )}
+          </div>
+        </>
+      )}
+
       {/* Pastilles de connexion (visibles uniquement en mode "connect") */}
-      {mode === "connect" &&
+      {!readOnly &&
+        mode === "connect" &&
         CONNECT_ANCHORS.map(({ side, positionClass }) => (
           <div
             key={side}
@@ -370,6 +451,30 @@ const CardItem = memo(({
             onPointerDown={(e) => onStartConnect(card.id, side, e)}
             className={`absolute w-4 h-4 bg-accent border-2 border-base-100 rounded-full cursor-crosshair z-30 hover:scale-125 transition-transform ${positionClass}`}
           />
+        ))}
+
+      {/* Poignées Quick-Connect subtiles (hors mode "connect", au survol ou sélection) */}
+      {!readOnly &&
+        mode !== "connect" &&
+        !editing &&
+        onStartQuickConnect &&
+        QUICK_CONNECT_HANDLES.map(({ side, positionClass }) => (
+          <div
+            key={`qc-${side}`}
+            data-side={side}
+            data-cardid={card.id}
+            data-isanchor="true"
+            title={t("card.quickConnectHint")}
+            onPointerDown={(e) => onStartQuickConnect(card.id, side, e)}
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute w-3.5 h-3.5 rounded-full bg-primary/80 hover:bg-primary border-2 border-base-100 shadow-sm cursor-crosshair z-30 flex items-center justify-center transition-all hover:scale-125 ${
+              isSelected
+                ? "opacity-75 group-hover:opacity-100"
+                : "opacity-0 group-hover:opacity-85 hover:!opacity-100"
+            } ${positionClass}`}
+          >
+            <span className="w-1 h-1 rounded-full bg-primary-content pointer-events-none" />
+          </div>
         ))}
     </div>
   )
