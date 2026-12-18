@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react"
 import { apiFetchDelete, apiFetchPost, apiFetchUpdate, bulkUpdateCards } from "../fetch"
+import { translate } from "../i18nContext"
 import type { Card, Projet, Wire } from "../types"
 
 const MAX_UNDO_HISTORY = 30
@@ -277,7 +278,7 @@ export function useCanvasHistory({
           }
         })(),
       ).catch((error: unknown) => {
-        onError(getErrorMessage(error, "Erreur lors de la restauration de la card"))
+        onError(getErrorMessage(error, translate("error.restoreCard")))
       })
     },
     [isLocalOnly, setCards, setWires, trackSave, remapCardIdInStacks, remapWireIdInStacks, onError],
@@ -291,7 +292,7 @@ export function useCanvasHistory({
       setSelectedWire(null)
       if (!isLocalOnly) {
         void trackSave(apiFetchDelete("cards", cardId)).catch((error: unknown) => {
-          onError(getErrorMessage(error, "Erreur lors de la suppression de la card"))
+          onError(getErrorMessage(error, translate("error.deleteCard")))
         })
       }
     },
@@ -312,7 +313,7 @@ export function useCanvasHistory({
           )
         })
         .catch((error: unknown) => {
-          onError(getErrorMessage(error, "Erreur lors de la restauration du wire"))
+          onError(getErrorMessage(error, translate("error.restoreWire")))
         })
     },
     [isLocalOnly, setWires, trackSave, remapWireIdInStacks, onError],
@@ -324,7 +325,7 @@ export function useCanvasHistory({
       setSelectedWire((prev) => (prev === wireId ? null : prev))
       if (!isLocalOnly) {
         void trackSave(apiFetchDelete("wires", wireId)).catch((error: unknown) => {
-          onError(getErrorMessage(error, "Erreur lors de la suppression du wire"))
+          onError(getErrorMessage(error, translate("error.deleteWire")))
         })
       }
     },
@@ -377,7 +378,7 @@ export function useCanvasHistory({
           }
         })(),
       ).catch((error: unknown) => {
-        onError(getErrorMessage(error, "Erreur lors de la restauration des éléments"))
+        onError(getErrorMessage(error, translate("error.restoreItems")))
       })
     },
     [isLocalOnly, setCards, setWires, trackSave, remapCardIdInStacks, remapWireIdInStacks, onError],
@@ -397,7 +398,7 @@ export function useCanvasHistory({
         void trackSave(
           Promise.all(batchCards.map((c) => apiFetchDelete("cards", c.id))),
         ).catch((error: unknown) => {
-          onError(getErrorMessage(error, "Erreur lors de la suppression des éléments"))
+          onError(getErrorMessage(error, translate("error.deleteItems")))
         })
       }
     },
@@ -413,7 +414,7 @@ export function useCanvasHistory({
         )
         if (!isLocalOnly) {
           void trackSave(apiFetchUpdate("cards", action.id, patch)).catch((error: unknown) => {
-            onError(getErrorMessage(error, "Erreur lors de la synchronisation"))
+            onError(getErrorMessage(error, translate("error.sync")))
           })
         }
       } else if (action.target === "cards_move") {
@@ -427,7 +428,7 @@ export function useCanvasHistory({
         )
         if (!isLocalOnly && list.length > 0) {
           void trackSave(bulkUpdateCards(list)).catch((error: unknown) => {
-            onError(getErrorMessage(error, "Erreur lors de la synchronisation"))
+            onError(getErrorMessage(error, translate("error.sync")))
           })
         }
       } else if (action.target === "cards_bulk_update") {
@@ -441,7 +442,7 @@ export function useCanvasHistory({
         )
         if (!isLocalOnly && updates.length > 0) {
           void trackSave(bulkUpdateCards(updates)).catch((error: unknown) => {
-            onError(getErrorMessage(error, "Erreur lors de la synchronisation"))
+            onError(getErrorMessage(error, translate("error.sync")))
           })
         }
       } else if (action.target === "batch_create") {
@@ -467,7 +468,7 @@ export function useCanvasHistory({
             )
           }
           void trackSave(apiFetchUpdate("projects", action.id, patch)).catch((error: unknown) => {
-            onError(getErrorMessage(error, "Erreur lors de la synchronisation"))
+            onError(getErrorMessage(error, translate("error.sync")))
           })
         }
       } else if (action.target === "wire") {
@@ -477,7 +478,7 @@ export function useCanvasHistory({
         )
         if (!isLocalOnly) {
           void trackSave(apiFetchUpdate("wires", action.id, patch)).catch((error: unknown) => {
-            onError(getErrorMessage(error, "Erreur lors de la synchronisation"))
+            onError(getErrorMessage(error, translate("error.sync")))
           })
         }
       } else if (action.target === "card_create") {

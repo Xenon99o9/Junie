@@ -23,12 +23,12 @@ interface OAuthProvidersResponse {
 const INPUT_CLASS =
   'w-full px-4 py-2.5 bg-gray-50 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-colors outline-none';
 
-function formatErrorResponse(errorData: unknown): string {
+function formatErrorResponse(errorData: unknown, fallback: string): string {
   if (!errorData || typeof errorData !== 'object') {
-    return 'Une erreur est survenue.';
+    return fallback;
   }
   const entries = Object.entries(errorData as Record<string, unknown>);
-  if (entries.length === 0) return 'Une erreur est survenue.';
+  if (entries.length === 0) return fallback;
   return entries
     .map(([field, value]) => {
       const text = Array.isArray(value) ? value.join(', ') : String(value);
@@ -102,19 +102,19 @@ export default function AuthPage({
       .then(async (res) => {
         const data = await res.json();
         if (!res.ok) {
-          throw new Error(formatErrorResponse(data));
+          throw new Error(formatErrorResponse(data, t('auth.genericError')));
         }
         setAuthTokens(data.access, data.refresh);
         onLoginSuccess();
       })
       .catch((error: unknown) => {
         setStatusMessage({
-          text: error instanceof Error ? error.message : 'Erreur lors de la connexion rapide.',
+          text: error instanceof Error ? error.message : t('auth.oauthError'),
           isSuccess: false,
         });
       })
       .finally(() => setOauthLoading(false));
-  }, [onLoginSuccess]);
+  }, [onLoginSuccess, t]);
 
   const startOAuth = (provider: 'google' | 'github') => {
     const config = oauthProviders?.[provider];
@@ -162,7 +162,7 @@ export default function AuthPage({
           onLoginSuccess();
         } else {
           setStatusMessage({
-            text: 'Compte créé avec succès ! Vous pouvez vous connecter.',
+            text: t('auth.registerSuccess'),
             isSuccess: true,
           });
           setIsLoginView(true);
@@ -170,7 +170,7 @@ export default function AuthPage({
         }
       } else if (response.status >= 500) {
         setStatusMessage({
-          text: `Erreur serveur (HTTP ${response.status}). Vérifiez que le backend Django est démarré et migré.`,
+          text: t('auth.serverError', { status: response.status }),
           isSuccess: false,
         });
       } else {
@@ -180,15 +180,13 @@ export default function AuthPage({
           setStatusMessage({
             text:
               isLoginView && response.status === 401
-                ? 'Identifiant ou mot de passe incorrect.'
-                : formatErrorResponse(errorData),
+                ? t('auth.invalidCredentials')
+                : formatErrorResponse(errorData, t('auth.genericError')),
             isSuccess: false,
           });
         } catch {
           setStatusMessage({
-            text: isLoginView
-              ? 'Identifiant ou mot de passe incorrect.'
-              : 'Erreur lors de la création du compte.',
+            text: isLoginView ? t('auth.invalidCredentials') : t('auth.registerError'),
             isSuccess: false,
           });
         }
@@ -196,9 +194,7 @@ export default function AuthPage({
     } catch (error) {
       console.error(error);
       setStatusMessage({
-        text: isLoginView
-          ? 'Erreur de connexion au serveur.'
-          : 'Erreur lors de la création du compte.',
+        text: isLoginView ? t('auth.connectionError') : t('auth.registerError'),
         isSuccess: false,
       });
     }
@@ -238,7 +234,9 @@ export default function AuthPage({
             </label>
             <input
               type="text"
-              placeholder={isLoginView ? 'username / you@example.com' : 'designer_pro'}
+              placeholder={
+                isLoginView ? t('auth.usernameOrEmailPlaceholder') : t('auth.usernamePlaceholder')
+              }
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -253,7 +251,7 @@ export default function AuthPage({
               </label>
               <input
                 type="email"
-                placeholder="you@example.com"
+                placeholder={t('auth.emailPlaceholder')}
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}

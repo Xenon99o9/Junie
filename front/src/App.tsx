@@ -193,12 +193,9 @@ function App() {
       setStylePanelOpen(false)
       setFollowingChannel(null)
       navigateRoute({ kind: "dashboard", tab: data.isGuest ? "accueil" : "projets" }, locale, true)
-      pushToast(
-        locale === "en" ? "This project was deleted." : "Ce projet a été supprimé.",
-        "error",
-      )
+      pushToast(t("toast.projectDeletedRemote"), "error")
     },
-    [clearRemoteProjectView, setProjects, data.isGuest, locale, pushToast],
+    [clearRemoteProjectView, setProjects, data.isGuest, locale, pushToast, t],
   )
 
   const handleCollabRevoked = useCallback(() => {
@@ -223,7 +220,7 @@ function App() {
     isLocalOnly: data.isLocalOnly,
     projects: data.projects,
     activeProjectId: data.activeProjectId,
-    displayName: user?.username || "Invité",
+    displayName: user?.username || t("common.guest"),
     editingCardIdRef,
     selectedIds,
     editingCardId: isReadOnly ? null : editingCardId,
@@ -393,37 +390,36 @@ function App() {
       navigateRoute({ kind: "dashboard", tab: "projets" }, locale, true)
       setDialog({
         kind: "confirm",
-        title: "Importer votre canevas invité ?",
-        message:
-          "Vous avez des éléments dans votre canevas invité. Voulez-vous les importer dans un nouveau projet sauvegardé ?",
-        confirmLabel: "Importer",
+        title: t("guest.importTitle"),
+        message: t("guest.importMessage"),
+        confirmLabel: t("guest.importConfirm"),
         onConfirm: () => {
           void data.importGuestCanvas(guestSnap, guestCards, guestWires).then(() =>
-            pushToast("Canevas invité importé dans votre compte.", "success"),
+            pushToast(t("guest.importSuccess"), "success"),
           )
         },
       })
     } else {
       navigateRoute({ kind: "dashboard", tab: "projets" }, locale, true)
     }
-  }, [data, locale, pushToast])
+  }, [data, locale, pushToast, t])
 
   const handleRequestImageUrl = useCallback(
     (cardId: number, currentUrl: string) => {
       setDialog({
         kind: "prompt",
-        title: "URL de l'image",
-        message: "Saisissez l'adresse d'une image publique (PNG, JPEG, WebP, GIF).",
+        title: t("card.imageUrlTitle"),
+        message: t("card.imageUrlMessage"),
         initialValue: currentUrl,
         placeholder: "https://...",
-        confirmLabel: "Appliquer",
+        confirmLabel: t("common.apply"),
         onConfirm: (value) => {
           saveCardImageUrl(cardId, value.trim())
-          pushToast("Image mise à jour.", "success")
+          pushToast(t("card.imageUrlUpdated"), "success")
         },
       })
     },
-    [saveCardImageUrl, pushToast],
+    [saveCardImageUrl, pushToast, t],
   )
 
   useEffect(() => {
@@ -630,22 +626,22 @@ function App() {
         onExportPng={() => {
           if (data.activeProject) {
             void exportBoardAsPng(data.activeProject, data.cards, data.wires)
-              .then(() => pushToast("Export PNG téléchargé.", "success"))
+              .then(() => pushToast(t("export.pngSuccess"), "success"))
               .catch((err: unknown) =>
-                pushToast(getErrorMessage(err, "Erreur lors de l'export PNG"), "error"),
+                pushToast(getErrorMessage(err, t("export.pngError")), "error"),
               )
           }
         }}
         onExportSvg={() => {
           if (data.activeProject) {
             void exportBoardAsSvg(data.activeProject, data.cards, data.wires)
-            pushToast("Export SVG téléchargé.", "success")
+            pushToast(t("export.svgSuccess"), "success")
           }
         }}
         onExportJson={() => {
           if (data.activeProject) {
             exportBoardAsJson(data.activeProject, data.cards, data.wires)
-            pushToast("Export JSON téléchargé.", "success")
+            pushToast(t("export.jsonSuccess"), "success")
           }
         }}
         onImportJson={(file) => void data.importBoardJson(file)}

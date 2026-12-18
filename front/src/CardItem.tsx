@@ -300,14 +300,14 @@ const CardItem = memo(({
             {imgSrc ? (
               <img
                 src={imgSrc}
-                alt={card.text || "Card image"}
+                alt={card.text || t("card.imageAlt")}
                 draggable={false}
                 onDragStart={(e) => e.preventDefault()}
                 className="w-full h-full object-cover select-none pointer-events-none"
               />
             ) : (
               <span className="text-xs text-base-content/60 select-none text-center px-2">
-                Aucune image
+                {t("card.noImage")}
               </span>
             )}
             {isSelected && !readOnly && (
@@ -331,7 +331,7 @@ const CardItem = memo(({
                 />
                 <button
                   type="button"
-                  title="Importer une image"
+                  title={t("card.uploadImage")}
                   onClick={() => fileInputRef.current?.click()}
                   className="p-1.5 rounded bg-base-100/90 text-base-content hover:bg-base-100 shadow"
                 >
@@ -339,12 +339,12 @@ const CardItem = memo(({
                 </button>
                 <button
                   type="button"
-                  title="Définir une URL d'image"
+                  title={t("card.setImageUrl")}
                   onClick={() => {
                     if (onRequestImageUrl) {
                       onRequestImageUrl(card.id, card.image_url || "")
                     } else {
-                      const url = window.prompt("URL de l'image :", card.image_url || "")
+                      const url = window.prompt(t("card.imageUrlPrompt"), card.image_url || "")
                       if (url !== null) {
                         saveCardImageUrl(card.id, url.trim())
                       }
@@ -464,7 +464,7 @@ const CardItem = memo(({
             data-side={side}
             data-cardid={card.id}
             data-isanchor="true"
-            title="Glisser pour relier ou créer une carte"
+            title={t("card.quickConnectHint")}
             onPointerDown={(e) => onStartQuickConnect(card.id, side, e)}
             onClick={(e) => e.stopPropagation()}
             className={`absolute w-3.5 h-3.5 rounded-full bg-primary/80 hover:bg-primary border-2 border-base-100 shadow-sm cursor-crosshair z-30 flex items-center justify-center transition-all hover:scale-125 ${

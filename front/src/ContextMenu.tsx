@@ -148,7 +148,7 @@ export default function ContextMenu({
           )}
 
           <div className="px-3 py-1 text-xs font-semibold opacity-60">
-            Zoom ({Math.round(zoom * 100)}%)
+            {t("ctx.zoomLabel", { percent: Math.round(zoom * 100) })}
           </div>
           <button
             type="button"

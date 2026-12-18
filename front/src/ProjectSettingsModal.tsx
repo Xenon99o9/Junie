@@ -25,7 +25,7 @@ import type {
   SoftUser,
   UserProfile,
 } from './types';
-import { COLOR_SWATCHES, DEFAULT_THEME, PROJECT_THEMES } from './stickers';
+import { COLOR_SWATCHES, DEFAULT_THEME, getThemeLabel, PROJECT_THEMES } from './stickers';
 import { apiFetchGet, rotateCollabToken, rotateShareToken } from './fetch';
 import { useI18n } from './i18nContext';
 import ProjectPreview from './ProjectPreview';
@@ -73,7 +73,6 @@ export default function ProjectSettingsModal({
   onProjectUpdated,
 }: ProjectSettingsModalProps) {
   const { locale, t } = useI18n();
-  const isEn = locale === 'en';
   const isOwner = !isGuest && (!project.owner || project.owner === currentUser?.id);
 
   const [title, setTitle] = useState(project.title);
@@ -188,7 +187,10 @@ export default function ProjectSettingsModal({
       setCopiedKey(kind);
       window.setTimeout(() => setCopiedKey((prev) => (prev === kind ? null : prev)), 2000);
     } catch {
-      window.prompt(kind === 'share' ? 'Share link:' : 'Collab link:', url);
+      window.prompt(
+        kind === 'share' ? t('toolbar.shareLinkPrompt') : t('toolbar.collabLinkPrompt'),
+        url,
+      );
     }
   };
 
@@ -205,34 +207,20 @@ export default function ProjectSettingsModal({
         onProjectUpdated?.({ ...previewProject, share_enabled: nextEnabled });
         setLinkFeedback(
           nextEnabled
-            ? isEn
-              ? 'Share link re-enabled.'
-              : 'Lien de partage réactivé.'
-            : isEn
-              ? 'Share link disabled.'
-              : 'Lien de partage désactivé.',
+            ? t('settings.shareEnabledFeedback')
+            : t('settings.shareDisabledFeedback'),
         );
       } else {
         setCollabEnabled(nextEnabled);
         onProjectUpdated?.({ ...previewProject, collab_enabled: nextEnabled });
         setLinkFeedback(
           nextEnabled
-            ? isEn
-              ? 'Collaboration link re-enabled.'
-              : 'Lien collaboratif réactivé.'
-            : isEn
-              ? 'Collaboration link disabled.'
-              : 'Lien collaboratif désactivé.',
+            ? t('settings.collabEnabledFeedback')
+            : t('settings.collabDisabledFeedback'),
         );
       }
     } catch (error) {
-      setLinkError(
-        error instanceof Error
-          ? error.message
-          : isEn
-            ? 'Failed to update link status.'
-            : 'Impossible de modifier le statut du lien.',
-      );
+      setLinkError(error instanceof Error ? error.message : t('settings.linkStatusError'));
     } finally {
       setLinkActionBusy(null);
     }
@@ -254,21 +242,11 @@ export default function ProjectSettingsModal({
       onProjectUpdated?.(updated);
       setLinkFeedback(
         kind === 'share'
-          ? isEn
-            ? 'Share link regenerated. The previous link no longer works.'
-            : "Lien de partage régénéré. L'ancien lien n'est plus valide."
-          : isEn
-            ? 'Collaboration link regenerated. Active link-only sessions were disconnected.'
-            : "Lien collaboratif régénéré. Les sessions actives via l'ancien lien ont été déconnectées.",
+          ? t('settings.shareRotatedFeedback')
+          : t('settings.collabRotatedFeedback'),
       );
     } catch (error) {
-      setLinkError(
-        error instanceof Error
-          ? error.message
-          : isEn
-            ? 'Failed to regenerate link.'
-            : 'Impossible de régénérer le lien.',
-      );
+      setLinkError(error instanceof Error ? error.message : t('settings.linkRotateError'));
     } finally {
       setLinkActionBusy(null);
     }
@@ -316,13 +294,11 @@ export default function ProjectSettingsModal({
   };
 
   const ownerName =
-    project.owner_info?.username ||
-    currentUser?.username ||
-    (isEn ? 'Guest' : 'Invité');
+    project.owner_info?.username || currentUser?.username || t('common.guest');
 
   const roleLabel = (role?: CollaboratorRole) => {
-    if (role === 'viewer') return isEn ? 'Viewer' : 'Lecteur';
-    return isEn ? 'Editor' : 'Éditeur';
+    if (role === 'viewer') return t('settings.roleViewer');
+    return t('settings.roleEditor');
   };
 
   return (
@@ -343,13 +319,13 @@ export default function ProjectSettingsModal({
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 via-black/20 to-transparent px-6 py-3 flex items-end justify-between text-white">
             <div>
               <h2 id="project-settings-modal-title" className="text-lg font-bold leading-tight">
-                {isEn ? 'Project settings' : 'Paramètres du projet'}
+                {t('settings.title')}
               </h2>
               <p className="text-xs text-white/80">
-                {project.cards_count ?? project.preview_cards?.length ?? 0}{' '}
-                {isEn ? 'cards' : 'cartes'} ·{' '}
-                {project.wires_count ?? project.preview_wires?.length ?? 0}{' '}
-                {isEn ? 'connections' : 'connexions'}
+                {t('settings.stats', {
+                  cards: project.cards_count ?? project.preview_cards?.length ?? 0,
+                  wires: project.wires_count ?? project.preview_wires?.length ?? 0,
+                })}
               </p>
             </div>
             <button
@@ -368,7 +344,7 @@ export default function ProjectSettingsModal({
           <div className="space-y-4">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">
-                {isEn ? 'Project title' : 'Nom du projet'}
+                {t('settings.projectTitle')}
               </label>
               <input
                 type="text"
@@ -381,17 +357,13 @@ export default function ProjectSettingsModal({
 
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">
-                {isEn ? 'Description' : 'Description'}
+                {t('settings.description')}
               </label>
               <textarea
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder={
-                  isEn
-                    ? 'Add context, goals, or notes about this board...'
-                    : 'Décrivez l’objectif, le contexte ou les notes de ce projet...'
-                }
+                placeholder={t('settings.descriptionPlaceholder')}
                 className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none resize-none"
               />
             </div>
@@ -408,22 +380,10 @@ export default function ProjectSettingsModal({
                 )}
                 <div>
                   <p className="text-sm font-semibold text-gray-900">
-                    {isPublic
-                      ? isEn
-                        ? 'Public project'
-                        : 'Projet public'
-                      : isEn
-                        ? 'Private project'
-                        : 'Projet privé'}
+                    {isPublic ? t('settings.publicTitle') : t('settings.privateTitle')}
                   </p>
                   <p className="text-xs text-gray-500">
-                    {isPublic
-                      ? isEn
-                        ? 'Visible on your community profile and copyable by others.'
-                        : 'Visible sur votre profil communauté et copiable par les autres.'
-                      : isEn
-                        ? 'Only you and invited collaborators can access it.'
-                        : 'Accessible uniquement à vous et aux collaborateurs invités.'}
+                    {isPublic ? t('settings.publicDesc') : t('settings.privateDesc')}
                   </p>
                 </div>
               </div>
@@ -436,13 +396,7 @@ export default function ProjectSettingsModal({
                     : 'bg-white border border-gray-300 text-gray-700 hover:bg-gray-100'
                 }`}
               >
-                {isPublic
-                  ? isEn
-                    ? 'Make private'
-                    : 'Rendre privé'
-                  : isEn
-                    ? 'Make public'
-                    : 'Rendre public'}
+                {isPublic ? t('settings.makePrivate') : t('settings.makePublic')}
               </button>
             </div>
           )}
@@ -451,7 +405,7 @@ export default function ProjectSettingsModal({
           <div className="space-y-3 border-t border-gray-200 pt-5">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
               <Palette className="w-4 h-4 text-indigo-600" />
-              {isEn ? 'Canvas appearance' : 'Apparence du canevas'}
+              {t('settings.appearance')}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -466,7 +420,7 @@ export default function ProjectSettingsModal({
                 >
                   {PROJECT_THEMES.map((item) => (
                     <option key={item.value} value={item.value}>
-                      {item.label}
+                      {getThemeLabel(item, locale)}
                     </option>
                   ))}
                 </select>
@@ -536,7 +490,7 @@ export default function ProjectSettingsModal({
           <div className="space-y-3 border-t border-gray-200 pt-5">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
               <Users className="w-4 h-4 text-indigo-600" />
-              {isEn ? 'People involved' : 'Personnes concernées'} ({1 + collaborators.length})
+              {t('settings.peopleTitle')} ({1 + collaborators.length})
             </div>
 
             <div className="space-y-2">
@@ -549,7 +503,7 @@ export default function ProjectSettingsModal({
                   <span className="text-sm font-medium text-gray-900">{ownerName}</span>
                 </div>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
-                  {isEn ? 'Owner' : 'Propriétaire'}
+                  {t('settings.roleOwner')}
                 </span>
               </div>
 
@@ -574,15 +528,11 @@ export default function ProjectSettingsModal({
                         onChange={(e) =>
                           updateCollaboratorRole(collab.id, e.target.value as CollaboratorRole)
                         }
-                        aria-label={
-                          isEn
-                            ? `Role for ${collab.username}`
-                            : `Rôle de ${collab.username}`
-                        }
+                        aria-label={t('settings.roleForAria', { username: collab.username })}
                         className="text-xs font-medium px-2.5 py-1 rounded-lg border border-gray-300 bg-gray-50 text-gray-700 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
                       >
-                        <option value="editor">{isEn ? 'Editor' : 'Éditeur'}</option>
-                        <option value="viewer">{isEn ? 'Viewer' : 'Lecteur'}</option>
+                        <option value="editor">{t('settings.roleEditor')}</option>
+                        <option value="viewer">{t('settings.roleViewer')}</option>
                       </select>
                     ) : (
                       <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
@@ -593,7 +543,7 @@ export default function ProjectSettingsModal({
                       <button
                         type="button"
                         onClick={() => removeCollaborator(collab.id)}
-                        aria-label={isEn ? 'Remove collaborator' : 'Retirer'}
+                        aria-label={t('settings.removeCollabAria')}
                         className="p-1 text-gray-400 hover:text-red-600 rounded"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -620,11 +570,7 @@ export default function ProjectSettingsModal({
                           void handleSearchUsers();
                         }
                       }}
-                      placeholder={
-                        isEn
-                          ? 'Add a collaborator by username...'
-                          : 'Ajouter un collaborateur par pseudo...'
-                      }
+                      placeholder={t('settings.addCollabPlaceholder')}
                       className="w-full pl-9 pr-3 py-1.5 text-sm border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
@@ -634,7 +580,7 @@ export default function ProjectSettingsModal({
                     disabled={searchingUsers}
                     className="px-3 py-1.5 text-xs font-semibold bg-gray-900 text-white rounded-lg hover:bg-gray-800"
                   >
-                    {isEn ? 'Find' : 'Chercher'}
+                    {t('common.search')}
                   </button>
                 </div>
 
@@ -652,7 +598,7 @@ export default function ProjectSettingsModal({
                           className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-indigo-600 hover:bg-indigo-50 rounded-md"
                         >
                           <UserPlus className="w-3.5 h-3.5" />
-                          {isEn ? 'Add' : 'Ajouter'}
+                          {t('common.add')}
                         </button>
                       </div>
                     ))}
@@ -666,7 +612,7 @@ export default function ProjectSettingsModal({
               <div className="space-y-3 pt-3 border-t border-gray-100">
                 <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
                   <LinkIcon className="w-3.5 h-3.5 text-indigo-600" />
-                  {isEn ? 'Access links' : "Liens d'accès"}
+                  {t('settings.accessLinks')}
                 </div>
 
                 {linkFeedback && (
@@ -706,7 +652,7 @@ export default function ProjectSettingsModal({
                                 shareEnabled ? 'text-gray-900' : 'text-gray-500 line-through'
                               }`}
                             >
-                              {isEn ? 'Read-only share link' : 'Lien de partage (lecture seule)'}
+                              {t('settings.shareLinkLabel')}
                             </p>
                           </div>
                         </div>
@@ -717,13 +663,7 @@ export default function ProjectSettingsModal({
                               : 'bg-red-50 text-red-700 border border-red-200'
                           }`}
                         >
-                          {shareEnabled
-                            ? isEn
-                              ? 'Active'
-                              : 'Actif'
-                            : isEn
-                              ? 'Disabled'
-                              : 'Désactivé'}
+                          {shareEnabled ? t('settings.linkActive') : t('settings.linkDisabled')}
                         </span>
                       </div>
 
@@ -759,7 +699,7 @@ export default function ProjectSettingsModal({
                               ) : (
                                 <RefreshCw className="w-3.5 h-3.5" />
                               )}
-                              {isEn ? 'Regenerate link' : 'Régénérer le lien'}
+                              {t('settings.regenerateLink')}
                             </button>
 
                             {shareEnabled ? (
@@ -772,7 +712,7 @@ export default function ProjectSettingsModal({
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 disabled:opacity-50"
                               >
                                 <ShieldOff className="w-3.5 h-3.5" />
-                                {isEn ? 'Disable link' : 'Désactiver le lien'}
+                                {t('settings.disableLink')}
                               </button>
                             ) : (
                               <button
@@ -782,7 +722,7 @@ export default function ProjectSettingsModal({
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
                               >
                                 <ShieldCheck className="w-3.5 h-3.5" />
-                                {isEn ? 'Enable link' : 'Activer le lien'}
+                                {t('settings.enableLink')}
                               </button>
                             )}
                           </>
@@ -813,7 +753,7 @@ export default function ProjectSettingsModal({
                                 collabEnabled ? 'text-gray-900' : 'text-gray-500 line-through'
                               }`}
                             >
-                              {isEn ? 'Collaboration link (live edit)' : 'Lien collaboratif (édition temps réel)'}
+                              {t('settings.collabLinkLabel')}
                             </p>
                           </div>
                         </div>
@@ -824,13 +764,7 @@ export default function ProjectSettingsModal({
                               : 'bg-red-50 text-red-700 border border-red-200'
                           }`}
                         >
-                          {collabEnabled
-                            ? isEn
-                              ? 'Active'
-                              : 'Actif'
-                            : isEn
-                              ? 'Disabled'
-                              : 'Désactivé'}
+                          {collabEnabled ? t('settings.linkActive') : t('settings.linkDisabled')}
                         </span>
                       </div>
 
@@ -866,7 +800,7 @@ export default function ProjectSettingsModal({
                               ) : (
                                 <RefreshCw className="w-3.5 h-3.5" />
                               )}
-                              {isEn ? 'Regenerate link' : 'Régénérer le lien'}
+                              {t('settings.regenerateLink')}
                             </button>
 
                             {collabEnabled ? (
@@ -879,7 +813,7 @@ export default function ProjectSettingsModal({
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 disabled:opacity-50"
                               >
                                 <ShieldOff className="w-3.5 h-3.5" />
-                                {isEn ? 'Disable link' : 'Désactiver le lien'}
+                                {t('settings.disableLink')}
                               </button>
                             ) : (
                               <button
@@ -889,7 +823,7 @@ export default function ProjectSettingsModal({
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
                               >
                                 <ShieldCheck className="w-3.5 h-3.5" />
-                                {isEn ? 'Enable link' : 'Activer le lien'}
+                                {t('settings.enableLink')}
                               </button>
                             )}
                           </>
@@ -946,36 +880,20 @@ export default function ProjectSettingsModal({
                 <h3 id="confirm-link-action-title" className="text-base font-bold text-gray-900">
                   {confirmLinkAction.action === 'rotate'
                     ? confirmLinkAction.kind === 'share'
-                      ? isEn
-                        ? 'Regenerate share link?'
-                        : 'Régénérer le lien de partage ?'
-                      : isEn
-                        ? 'Regenerate collaboration link?'
-                        : 'Régénérer le lien collaboratif ?'
+                      ? t('settings.confirmRotateShareTitle')
+                      : t('settings.confirmRotateCollabTitle')
                     : confirmLinkAction.kind === 'share'
-                      ? isEn
-                        ? 'Disable share link?'
-                        : 'Désactiver le lien de partage ?'
-                      : isEn
-                        ? 'Disable collaboration link?'
-                        : 'Désactiver le lien collaboratif ?'}
+                      ? t('settings.confirmDisableShareTitle')
+                      : t('settings.confirmDisableCollabTitle')}
                 </h3>
                 <p className="text-sm text-gray-600">
                   {confirmLinkAction.action === 'rotate'
                     ? confirmLinkAction.kind === 'share'
-                      ? isEn
-                        ? 'Anyone using the previous share link will no longer be able to view this project.'
-                        : "Toute personne utilisant l'ancien lien de partage ne pourra plus consulter ce projet."
-                      : isEn
-                        ? 'The current collaboration link will stop working and active link-only sessions will be disconnected immediately.'
-                        : "Le lien collaboratif actuel cessera de fonctionner et les sessions actives via ce lien seront immédiatement déconnectées."
+                      ? t('settings.confirmRotateShareBody')
+                      : t('settings.confirmRotateCollabBody')
                     : confirmLinkAction.kind === 'share'
-                      ? isEn
-                        ? 'This link will immediately stop granting read-only access until you re-enable it.'
-                        : "Ce lien n'autorisera plus l'accès en lecture seule tant que vous ne le réactiverez pas."
-                      : isEn
-                        ? 'This link will immediately stop granting collaborative access and disconnect active link-only sessions.'
-                        : "Ce lien n'autorisera plus l'accès collaboratif et déconnectera immédiatement les sessions actives via ce lien."}
+                      ? t('settings.confirmDisableShareBody')
+                      : t('settings.confirmDisableCollabBody')}
                 </p>
               </div>
             </div>
@@ -998,12 +916,8 @@ export default function ProjectSettingsModal({
                 }`}
               >
                 {confirmLinkAction.action === 'rotate'
-                  ? isEn
-                    ? 'Regenerate'
-                    : 'Régénérer'
-                  : isEn
-                    ? 'Disable link'
-                    : 'Désactiver'}
+                  ? t('settings.confirmRotateBtn')
+                  : t('settings.confirmDisableBtn')}
               </button>
             </div>
           </div>

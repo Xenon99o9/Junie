@@ -33,6 +33,7 @@ import {
   COLOR_SWATCHES,
   DEFAULT_THEME,
   FONT_FAMILIES,
+  getThemeLabel,
   PROJECT_THEMES,
   STICKERS,
 } from "./stickers"
@@ -77,6 +78,7 @@ function ColorSwatchPicker({
   onChange: (color: string) => void
   onReset: () => void
 }) {
+  const { t } = useI18n()
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
@@ -91,7 +93,7 @@ function ColorSwatchPicker({
           {value && (
             <button
               type="button"
-              title="Réinitialiser"
+              title={t("common.reset")}
               onClick={onReset}
               className="btn btn-ghost btn-xs px-1"
             >
@@ -139,9 +141,9 @@ export default function StylePanel({
   onCommitWire,
   onAddSticker,
 }: StylePanelProps) {
-  const { t } = useI18n()
-  const lightThemes = PROJECT_THEMES.filter((th) => th.group === "Clair")
-  const darkThemes = PROJECT_THEMES.filter((th) => th.group === "Sombre")
+  const { t, locale } = useI18n()
+  const lightThemes = PROJECT_THEMES.filter((th) => th.group === "light")
+  const darkThemes = PROJECT_THEMES.filter((th) => th.group === "dark")
 
   const isMultiSelect = selectedCards.length > 1
   const primaryCard = selectedCards.length > 0 ? selectedCards[0] : null
@@ -289,14 +291,14 @@ export default function StylePanel({
             <optgroup label={t("style.lightThemes")}>
               {lightThemes.map((th) => (
                 <option key={th.value} value={th.value}>
-                  {th.label}
+                  {getThemeLabel(th, locale)}
                 </option>
               ))}
             </optgroup>
             <optgroup label={t("style.darkThemes")}>
               {darkThemes.map((th) => (
                 <option key={th.value} value={th.value}>
-                  {th.label}
+                  {getThemeLabel(th, locale)}
                 </option>
               ))}
             </optgroup>
@@ -620,7 +622,7 @@ export default function StylePanel({
                   >
                     {FONT_FAMILIES.map((f) => (
                       <option key={f.value} value={f.value}>
-                        {f.label}
+                        {t(f.labelKey)}
                       </option>
                     ))}
                   </select>
@@ -650,7 +652,7 @@ export default function StylePanel({
                 <div className="flex gap-1.5">
                   <button
                     type="button"
-                    title="Gras"
+                    title={t("style.bold")}
                     onClick={() => applyCardPatch({ font_bold: !primaryCard.font_bold })}
                     className={`btn btn-xs flex-1 ${
                       primaryCard.font_bold ? "btn-primary" : "btn-outline"
@@ -660,7 +662,7 @@ export default function StylePanel({
                   </button>
                   <button
                     type="button"
-                    title="Italique"
+                    title={t("style.italic")}
                     onClick={() => applyCardPatch({ font_italic: !primaryCard.font_italic })}
                     className={`btn btn-xs flex-1 ${
                       primaryCard.font_italic ? "btn-primary" : "btn-outline"
@@ -670,7 +672,7 @@ export default function StylePanel({
                   </button>
                   <button
                     type="button"
-                    title="Souligné"
+                    title={t("style.underline")}
                     onClick={() =>
                       applyCardPatch({
                         font_underline: !primaryCard.font_underline,
@@ -687,9 +689,9 @@ export default function StylePanel({
                 <div className="flex gap-1.5">
                   {(
                     [
-                      { value: "left", icon: AlignLeft, label: "Aligner à gauche" },
-                      { value: "center", icon: AlignCenter, label: "Centrer" },
-                      { value: "right", icon: AlignRight, label: "Aligner à droite" },
+                      { value: "left", icon: AlignLeft, label: t("style.alignLeft") },
+                      { value: "center", icon: AlignCenter, label: t("style.textAlignCenter") },
+                      { value: "right", icon: AlignRight, label: t("style.alignRight") },
                     ] as { value: TextAlign; icon: typeof AlignLeft; label: string }[]
                   ).map(({ value, icon: Icon, label }) => (
                     <button
@@ -723,7 +725,7 @@ export default function StylePanel({
             <label className="block text-xs font-medium mb-1">{t("style.wireLabel")}</label>
             <input
               type="text"
-              placeholder="ex: Yes, Step 2..."
+              placeholder={t("style.wireLabelPlaceholder")}
               value={selectedWire.label || ""}
               onFocus={() => {
                 wireLabelStartRef.current = {

@@ -42,7 +42,6 @@ export default function PageCommunaute({
   onCopyPublicProject,
 }: PageCommunauteProps) {
   const { locale, t } = useI18n();
-  const isEn = locale === 'en';
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SoftUser[]>([]);
   const [friendsData, setFriendsData] = useState<FriendsPayload>({
@@ -100,11 +99,7 @@ export default function PageCommunaute({
       .catch((error: unknown) => {
         if (!active) return;
         setDiscoverError(
-          error instanceof Error
-            ? error.message
-            : isEn
-              ? 'Failed to load public projects.'
-              : 'Erreur lors du chargement des projets publics.',
+          error instanceof Error ? error.message : t('community.loadPublicError'),
         );
       })
       .finally(() => {
@@ -113,7 +108,7 @@ export default function PageCommunaute({
     return () => {
       active = false;
     };
-  }, [isGuest, discoverQuery, discoverOrdering, discoverPage, discoverRequestKey, isEn]);
+  }, [isGuest, discoverQuery, discoverOrdering, discoverPage, discoverRequestKey, t]);
 
   const loadFriends = useCallback(async () => {
     if (isGuest) return;
@@ -122,10 +117,10 @@ export default function PageCommunaute({
       setFriendsData(data);
     } catch (error) {
       setErrorMessage(
-        error instanceof Error ? error.message : 'Erreur lors du chargement des amis.',
+        error instanceof Error ? error.message : t('community.loadFriendsError'),
       );
     }
-  }, [isGuest]);
+  }, [isGuest, t]);
 
   const searchUsers = useCallback(
     async (searchText: string) => {
@@ -136,12 +131,10 @@ export default function PageCommunaute({
         );
         setResults(data.filter((u) => u.id !== currentUser?.id));
       } catch (error) {
-        setErrorMessage(
-          error instanceof Error ? error.message : 'Erreur lors de la recherche.',
-        );
+        setErrorMessage(error instanceof Error ? error.message : t('community.searchError'));
       }
     },
-    [isGuest, currentUser?.id],
+    [isGuest, currentUser?.id, t],
   );
 
   useEffect(() => {
@@ -169,11 +162,7 @@ export default function PageCommunaute({
       const projects: Projet[] = await apiFetchGet(`users/${user.id}/projects/`);
       setPublicProjects(projects);
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : 'Erreur lors du chargement des projets publics.',
-      );
+      setErrorMessage(error instanceof Error ? error.message : t('community.loadPublicError'));
     }
   };
 
@@ -191,11 +180,11 @@ export default function PageCommunaute({
     setErrorMessage(null);
     try {
       await apiFetchPost('friends/request/', { to_user: toUserId });
-      setStatusMessage(isEn ? 'Friend request sent.' : "Demande d'ami envoyée.");
+      setStatusMessage(t('community.friendRequestSent'));
       await loadFriends();
     } catch (error) {
       setErrorMessage(
-        error instanceof Error ? error.message : "Impossible d'envoyer la demande.",
+        error instanceof Error ? error.message : t('community.friendRequestSendError'),
       );
     }
   };
@@ -205,11 +194,11 @@ export default function PageCommunaute({
     setErrorMessage(null);
     try {
       await apiFetchPost(`friends/${friendshipId}/accept/`, {});
-      setStatusMessage(isEn ? 'Friend request accepted.' : "Demande d'ami acceptée.");
+      setStatusMessage(t('community.friendRequestAccepted'));
       await loadFriends();
     } catch (error) {
       setErrorMessage(
-        error instanceof Error ? error.message : "Impossible d'accepter la demande.",
+        error instanceof Error ? error.message : t('community.friendRequestAcceptError'),
       );
     }
   };
@@ -222,7 +211,7 @@ export default function PageCommunaute({
       await loadFriends();
     } catch (error) {
       setErrorMessage(
-        error instanceof Error ? error.message : 'Impossible de supprimer cette relation.',
+        error instanceof Error ? error.message : t('community.friendRemoveError'),
       );
     }
   };
@@ -270,11 +259,7 @@ export default function PageCommunaute({
     <div className="p-6 md:p-8 space-y-8">
       <div>
         <h2 className="text-2xl md:text-3xl font-bold text-gray-900 mb-2">{t('nav.community')}</h2>
-        <p className="text-sm text-gray-500">
-          {isEn
-            ? 'Find creators, manage your friends, and explore public projects from the community.'
-            : 'Recherchez des créateurs, gérez vos amis et explorez les projets publics de la communauté.'}
-        </p>
+        <p className="text-sm text-gray-500">{t('community.subtitle')}</p>
       </div>
 
       {statusMessage && (
@@ -297,16 +282,17 @@ export default function PageCommunaute({
             </span>
             <div>
               <h3 className="font-semibold text-gray-900 text-base">
-                {isEn ? 'Discover public projects' : 'Découvrir les projets publics'}
+                {t('community.discoverTitle')}
               </h3>
               <p className="text-xs text-gray-500">
                 {discoverTotal > 0
-                  ? isEn
-                    ? `${discoverTotal} public project${discoverTotal === 1 ? '' : 's'} available to clone`
-                    : `${discoverTotal} projet${discoverTotal === 1 ? '' : 's'} public${discoverTotal === 1 ? '' : 's'} à explorer`
-                  : isEn
-                    ? 'Browse and copy boards shared by the community.'
-                    : 'Parcourez et copiez les tableaux partagés par la communauté.'}
+                  ? t(
+                      discoverTotal === 1
+                        ? 'community.discoverCountOne'
+                        : 'community.discoverCountMany',
+                      { count: discoverTotal },
+                    )
+                  : t('community.discoverSubtitle')}
               </p>
             </div>
           </div>
@@ -314,7 +300,7 @@ export default function PageCommunaute({
           {discoverLoading && (
             <span className="inline-flex items-center gap-1.5 text-xs text-gray-400">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              {isEn ? 'Loading...' : 'Chargement...'}
+              {t('common.loading')}
             </span>
           )}
         </div>
@@ -330,12 +316,8 @@ export default function PageCommunaute({
                 setDiscoverInput(e.target.value);
                 setDiscoverPage(1);
               }}
-              placeholder={
-                isEn
-                  ? 'Search public projects by title or description...'
-                  : 'Rechercher un projet public par titre ou description...'
-              }
-              aria-label={isEn ? 'Search public projects' : 'Rechercher des projets publics'}
+              placeholder={t('community.discoverSearchPlaceholder')}
+              aria-label={t('community.discoverSearchAria')}
               className="w-full pl-9 pr-9 py-2 text-sm bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
             />
             {discoverInput && (
@@ -345,7 +327,7 @@ export default function PageCommunaute({
                   setDiscoverInput('');
                   setDiscoverPage(1);
                 }}
-                aria-label={isEn ? 'Clear search' : 'Effacer la recherche'}
+                aria-label={t('common.clearSearch')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-600 rounded"
               >
                 <X className="w-4 h-4" />
@@ -361,14 +343,12 @@ export default function PageCommunaute({
                 setDiscoverOrdering(e.target.value as PublicOrdering);
                 setDiscoverPage(1);
               }}
-              aria-label={isEn ? 'Sort public projects' : 'Trier les projets publics'}
+              aria-label={t('community.discoverSortAria')}
               className="px-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-lg text-gray-700 outline-none focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
             >
-              <option value="-updated_at">
-                {isEn ? 'Last modified' : 'Dernière modification'}
-              </option>
-              <option value="title">{isEn ? 'Title (A–Z)' : 'Titre (A–Z)'}</option>
-              <option value="-cards_count">{isEn ? 'Card count' : 'Nombre de cartes'}</option>
+              <option value="-updated_at">{t('projects.sortUpdated')}</option>
+              <option value="title">{t('projects.sortTitle')}</option>
+              <option value="-cards_count">{t('projects.sortCards')}</option>
             </select>
           </div>
         </div>
@@ -382,12 +362,8 @@ export default function PageCommunaute({
         {discoverItems.length === 0 && !discoverLoading ? (
           <div className="rounded-lg border border-dashed border-gray-200 p-8 text-center text-sm text-gray-400">
             {discoverInput.trim()
-              ? isEn
-                ? 'No public projects match your search.'
-                : 'Aucun projet public ne correspond à votre recherche.'
-              : isEn
-                ? 'No public projects yet.'
-                : 'Aucun projet public pour le moment.'}
+              ? t('community.discoverEmptySearch')
+              : t('community.discoverEmpty')}
           </div>
         ) : (
           <>
@@ -431,7 +407,7 @@ export default function PageCommunaute({
                         <span className="text-[11px] text-gray-400">
                           {projet.updated_at
                             ? new Date(projet.updated_at).toLocaleDateString(
-                                isEn ? 'en-US' : 'fr-FR',
+                                locale === 'en' ? 'en-US' : 'fr-FR',
                               )
                             : ''}
                         </span>
@@ -446,7 +422,7 @@ export default function PageCommunaute({
                           ) : (
                             <Copy className="w-3 h-3" />
                           )}
-                          {isEn ? 'Copy' : 'Copier'}
+                          {t('common.copy')}
                         </button>
                       </div>
                     </div>
@@ -457,15 +433,15 @@ export default function PageCommunaute({
 
             {discoverTotal > DISCOVER_PAGE_SIZE && (
               <nav
-                aria-label={
-                  isEn ? 'Public projects pagination' : 'Pagination des projets publics'
-                }
+                aria-label={t('community.discoverPaginationAria')}
                 className="flex items-center justify-between pt-3 border-t border-gray-100"
               >
                 <p className="text-xs text-gray-500">
-                  {isEn
-                    ? `Page ${safeDiscoverPage} of ${discoverTotalPages} (${discoverTotal} total)`
-                    : `Page ${safeDiscoverPage} sur ${discoverTotalPages} (${discoverTotal} au total)`}
+                  {t('projects.paginationSummary', {
+                    page: safeDiscoverPage,
+                    totalPages: discoverTotalPages,
+                    total: discoverTotal,
+                  })}
                 </p>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -475,7 +451,7 @@ export default function PageCommunaute({
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
-                    {isEn ? 'Previous' : 'Précédent'}
+                    {t('common.previous')}
                   </button>
                   <button
                     type="button"
@@ -483,7 +459,7 @@ export default function PageCommunaute({
                     onClick={() => setDiscoverPage((p) => Math.min(discoverTotalPages, p + 1))}
                     className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    {isEn ? 'Next' : 'Suivant'}
+                    {t('common.next')}
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -496,9 +472,7 @@ export default function PageCommunaute({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Recherche d'utilisateurs */}
         <section className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
-          <h3 className="font-semibold text-gray-900">
-            {isEn ? 'Search users' : 'Rechercher un utilisateur'}
-          </h3>
+          <h3 className="font-semibold text-gray-900">{t('community.searchUsersTitle')}</h3>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -512,7 +486,7 @@ export default function PageCommunaute({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={isEn ? 'Username...' : 'Pseudo...'}
+                placeholder={t('community.usernamePlaceholder')}
                 className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
@@ -520,15 +494,13 @@ export default function PageCommunaute({
               type="submit"
               className="px-3 py-2 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700"
             >
-              {isEn ? 'Search' : 'Chercher'}
+              {t('common.search')}
             </button>
           </form>
 
           <div className="space-y-2 max-h-72 overflow-y-auto">
             {results.length === 0 ? (
-              <p className="text-xs text-gray-400">
-                {isEn ? 'No users found.' : 'Aucun utilisateur trouvé.'}
-              </p>
+              <p className="text-xs text-gray-400">{t('community.noUsersFound')}</p>
             ) : (
               results.map((u) => {
                 const rel = getRelationshipStatus(u.id);
@@ -547,7 +519,7 @@ export default function PageCommunaute({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        title="Voir les projets publics"
+                        title={t('community.viewPublicProjects')}
                         onClick={() => void openUserProjects(u)}
                         className="p-1.5 text-gray-500 hover:text-indigo-600 rounded"
                       >
@@ -556,7 +528,7 @@ export default function PageCommunaute({
                       {rel === 'none' && (
                         <button
                           type="button"
-                          title="Ajouter en ami"
+                          title={t('community.addFriend')}
                           onClick={() => void sendFriendRequest(u.id)}
                           className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded"
                         >
@@ -565,12 +537,12 @@ export default function PageCommunaute({
                       )}
                       {rel === 'outgoing' && (
                         <span className="text-xs text-amber-600 font-medium">
-                          {isEn ? 'Sent' : 'Envoyée'}
+                          {t('community.statusSent')}
                         </span>
                       )}
                       {rel === 'friend' && (
                         <span className="text-xs text-emerald-600 font-medium">
-                          {isEn ? 'Friend' : 'Ami'}
+                          {t('community.statusFriend')}
                         </span>
                       )}
                     </div>
@@ -585,12 +557,10 @@ export default function PageCommunaute({
         <section className="bg-white rounded-xl border border-gray-200 p-5 space-y-5">
           <div>
             <h3 className="font-semibold text-gray-900 mb-3">
-              {isEn ? 'My friends' : 'Mes amis'} ({friendsData.friends.length})
+              {t('community.myFriends')} ({friendsData.friends.length})
             </h3>
             {friendsData.friends.length === 0 ? (
-              <p className="text-xs text-gray-400">
-                {isEn ? 'No friends yet.' : 'Aucun ami pour le moment.'}
-              </p>
+              <p className="text-xs text-gray-400">{t('community.noFriends')}</p>
             ) : (
               <div className="space-y-2">
                 {friendsData.friends.map((item) => {
@@ -611,7 +581,7 @@ export default function PageCommunaute({
                       <div className="flex gap-1">
                         <button
                           type="button"
-                          title="Voir ses projets publics"
+                          title={t('community.viewFriendProjects')}
                           onClick={() => void openUserProjects(friend)}
                           className="p-1 text-gray-500 hover:text-indigo-600"
                         >
@@ -619,7 +589,7 @@ export default function PageCommunaute({
                         </button>
                         <button
                           type="button"
-                          title="Retirer des amis"
+                          title={t('community.removeFriend')}
                           onClick={() => void removeFriendship(item.id)}
                           className="p-1 text-gray-400 hover:text-red-600"
                         >
@@ -636,7 +606,7 @@ export default function PageCommunaute({
           {friendsData.incoming.length > 0 && (
             <div className="border-t border-gray-100 pt-4">
               <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">
-                {isEn ? 'Incoming requests' : 'Demandes reçues'} ({friendsData.incoming.length})
+                {t('community.incomingRequests')} ({friendsData.incoming.length})
               </h4>
               <div className="space-y-2">
                 {friendsData.incoming.map((item) => (
@@ -650,7 +620,7 @@ export default function PageCommunaute({
                     <div className="flex gap-1">
                       <button
                         type="button"
-                        title="Accepter"
+                        title={t('community.acceptRequest')}
                         onClick={() => void acceptRequest(item.id)}
                         className="p-1 text-emerald-600 hover:bg-emerald-100 rounded"
                       >
@@ -658,7 +628,7 @@ export default function PageCommunaute({
                       </button>
                       <button
                         type="button"
-                        title="Refuser"
+                        title={t('community.declineRequest')}
                         onClick={() => void removeFriendship(item.id)}
                         className="p-1 text-red-600 hover:bg-red-100 rounded"
                       >
@@ -674,7 +644,7 @@ export default function PageCommunaute({
           {friendsData.outgoing.length > 0 && (
             <div className="border-t border-gray-100 pt-4">
               <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">
-                {isEn ? 'Sent requests' : 'Demandes envoyées'} ({friendsData.outgoing.length})
+                {t('community.sentRequests')} ({friendsData.outgoing.length})
               </h4>
               <div className="space-y-2">
                 {friendsData.outgoing.map((item) => (
@@ -685,7 +655,7 @@ export default function PageCommunaute({
                     <span className="text-sm text-gray-700">{item.to_user.username}</span>
                     <button
                       type="button"
-                      title="Annuler la demande"
+                      title={t('community.cancelRequest')}
                       onClick={() => void removeFriendship(item.id)}
                       className="text-xs text-gray-500 hover:text-red-600"
                     >
@@ -702,24 +672,14 @@ export default function PageCommunaute({
         <section className="bg-white rounded-xl border border-gray-200 p-5 space-y-4">
           <h3 className="font-semibold text-gray-900">
             {selectedUser
-              ? isEn
-                ? `${selectedUser.username}'s public projects`
-                : `Projets publics de ${selectedUser.username}`
-              : isEn
-                ? 'Creator public projects'
-                : 'Projets publics du créateur'}
+              ? t('community.userPublicProjects', { username: selectedUser.username })
+              : t('community.creatorPublicProjects')}
           </h3>
           {!selectedUser ? (
-            <p className="text-xs text-gray-400">
-              {isEn
-                ? 'Click a user or friend to browse their public projects.'
-                : 'Cliquez sur un utilisateur ou un ami pour voir ses projets publics.'}
-            </p>
+            <p className="text-xs text-gray-400">{t('community.selectUserHint')}</p>
           ) : publicProjects.length === 0 ? (
             <p className="text-xs text-gray-400">
-              {isEn
-                ? `${selectedUser.username} has no public projects yet.`
-                : `${selectedUser.username} n'a aucun projet public pour le moment.`}
+              {t('community.userNoPublicProjects', { username: selectedUser.username })}
             </p>
           ) : (
             <div className="space-y-2.5">
@@ -733,7 +693,7 @@ export default function PageCommunaute({
                     {projet.updated_at && (
                       <p className="text-xs text-gray-400">
                         {new Date(projet.updated_at).toLocaleDateString(
-                          isEn ? 'en-US' : 'fr-FR',
+                          locale === 'en' ? 'en-US' : 'fr-FR',
                         )}
                       </p>
                     )}
@@ -744,7 +704,7 @@ export default function PageCommunaute({
                     className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 shrink-0"
                   >
                     <Copy className="w-3.5 h-3.5" />
-                    {isEn ? 'Copy' : 'Copier'}
+                    {t('common.copy')}
                   </button>
                 </div>
               ))}

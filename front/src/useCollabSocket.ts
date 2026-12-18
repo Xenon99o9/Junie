@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { getAccessToken, WS_BASE_URL } from "./fetch"
+import { translate } from "./i18nContext"
 import type { Card, Projet, Wire } from "./types"
 
 export type RemoteCursor = {
@@ -168,7 +169,7 @@ export function useCollabSocket(
     displayNameRef.current = displayName
     const socket = socketRef.current
     if (socket && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "update_name", name: displayName || "Invité" }))
+      socket.send(JSON.stringify({ type: "update_name", name: displayName || translate("common.guest") }))
     }
   }, [displayName])
 
@@ -281,7 +282,7 @@ export function useCollabSocket(
       if (disposed || revoked) return
 
       const params = new URLSearchParams()
-      params.set("name", displayNameRef.current || "Invité")
+      params.set("name", displayNameRef.current || translate("common.guest"))
       const accessToken = getAccessToken()
       if (accessToken) {
         params.set("token", accessToken)

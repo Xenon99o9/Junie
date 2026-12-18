@@ -1,10 +1,42 @@
 import type { ArrowMode, BackgroundPattern, Card, Side, WireStyle } from "./types"
+import { translate, type Locale, type TranslationKey } from "./i18nContext"
 
 export type TemplateId = "blank" | "mindmap" | "kanban" | "flowchart"
 
-export type TemplateCardSpec = Omit<Card, "id" | "project"> & { tempId: number }
+export type TemplateCardSpec = Omit<Card, "id" | "project" | "text"> & {
+  tempId: number
+  textKey?: TranslationKey
+  text?: string
+}
 
 export type TemplateWireSpec = {
+  fromTempId: number
+  fromSide: Side
+  toTempId: number
+  toSide: Side
+  labelKey?: TranslationKey
+  label?: string
+  arrow_mode?: ArrowMode
+  style?: WireStyle | ""
+  color?: string
+}
+
+export type ProjectTemplate = {
+  id: TemplateId
+  nameKey: TranslationKey
+  descriptionKey: TranslationKey
+  accentClass: string
+  defaultTitleKey: TranslationKey
+  theme: string
+  background_pattern: BackgroundPattern
+  wire_style: WireStyle
+  cards: TemplateCardSpec[]
+  wires: TemplateWireSpec[]
+}
+
+export type ResolvedTemplateCardSpec = Omit<Card, "id" | "project"> & { tempId: number }
+
+export type ResolvedTemplateWireSpec = {
   fromTempId: number
   fromSide: Side
   toTempId: number
@@ -15,32 +47,26 @@ export type TemplateWireSpec = {
   color?: string
 }
 
-export type ProjectTemplate = {
+export type ResolvedProjectTemplate = {
   id: TemplateId
   name: string
-  nameEn: string
   description: string
-  descriptionEn: string
   accentClass: string
   defaultTitle: string
-  defaultTitleEn: string
   theme: string
   background_pattern: BackgroundPattern
   wire_style: WireStyle
-  cards: TemplateCardSpec[]
-  wires: TemplateWireSpec[]
+  cards: ResolvedTemplateCardSpec[]
+  wires: ResolvedTemplateWireSpec[]
 }
 
 export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   {
     id: "blank",
-    name: "Canevas vierge",
-    nameEn: "Blank canvas",
-    description: "Partez d'une feuille blanche infinie.",
-    descriptionEn: "Start from a clean infinite whiteboard.",
+    nameKey: "template.blank.name",
+    descriptionKey: "template.blank.desc",
     accentClass: "from-slate-500 to-slate-700",
-    defaultTitle: "Nouveau projet",
-    defaultTitleEn: "New project",
+    defaultTitleKey: "template.blank.defaultTitle",
     theme: "junie",
     background_pattern: "dots",
     wire_style: "curved",
@@ -49,13 +75,10 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   },
   {
     id: "mindmap",
-    name: "Mindmap",
-    nameEn: "Mindmap",
-    description: "Idée centrale entourée de branches thématiques reliées.",
-    descriptionEn: "Central idea surrounded by connected topic branches.",
+    nameKey: "template.mindmap.name",
+    descriptionKey: "template.mindmap.desc",
     accentClass: "from-indigo-500 to-purple-600",
-    defaultTitle: "Mindmap",
-    defaultTitleEn: "Mindmap",
+    defaultTitleKey: "template.mindmap.defaultTitle",
     theme: "junie",
     background_pattern: "dots",
     wire_style: "curved",
@@ -63,7 +86,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 1,
         card_type: "text",
-        text: "Idée centrale",
+        textKey: "template.mindmap.center",
         background_color: "#6366f1",
         text_color: "#ffffff",
         border_color: "#4338ca",
@@ -82,7 +105,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 2,
         card_type: "text",
-        text: "Objectifs",
+        textKey: "template.mindmap.goals",
         background_color: "#bae6fd",
         text_color: "#0f172a",
         border_color: "#0ea5e9",
@@ -100,7 +123,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 3,
         card_type: "text",
-        text: "Fonctionnalités",
+        textKey: "template.mindmap.features",
         background_color: "#bbf7d0",
         text_color: "#0f172a",
         border_color: "#10b981",
@@ -118,7 +141,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 4,
         card_type: "text",
-        text: "Risques",
+        textKey: "template.mindmap.risks",
         background_color: "#fecdd3",
         text_color: "#0f172a",
         border_color: "#ec4899",
@@ -136,7 +159,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 5,
         card_type: "text",
-        text: "Prochaines étapes",
+        textKey: "template.mindmap.nextSteps",
         background_color: "#fef3c7",
         text_color: "#0f172a",
         border_color: "#f59e0b",
@@ -161,13 +184,10 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   },
   {
     id: "kanban",
-    name: "Kanban",
-    nameEn: "Kanban",
-    description: "Colonnes À faire, En cours et Terminé prêtes à organiser.",
-    descriptionEn: "Ready-to-use To Do, In Progress, and Done columns.",
+    nameKey: "template.kanban.name",
+    descriptionKey: "template.kanban.desc",
     accentClass: "from-emerald-500 to-teal-600",
-    defaultTitle: "Tableau Kanban",
-    defaultTitleEn: "Kanban Board",
+    defaultTitleKey: "template.kanban.defaultTitle",
     theme: "junie",
     background_pattern: "grid",
     wire_style: "straight",
@@ -175,7 +195,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 1,
         card_type: "text",
-        text: "À FAIRE",
+        textKey: "template.kanban.todo",
         background_color: "#e2e8f0",
         text_color: "#0f172a",
         border_color: "#64748b",
@@ -193,7 +213,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 2,
         card_type: "text",
-        text: "EN COURS",
+        textKey: "template.kanban.inProgress",
         background_color: "#fef3c7",
         text_color: "#78350f",
         border_color: "#f59e0b",
@@ -211,7 +231,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 3,
         card_type: "text",
-        text: "TERMINÉ",
+        textKey: "template.kanban.done",
         background_color: "#bbf7d0",
         text_color: "#14532d",
         border_color: "#10b981",
@@ -229,7 +249,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 4,
         card_type: "text",
-        text: "Définir les besoins",
+        textKey: "template.kanban.task1",
         background_color: "#ffffff",
         text_color: "#1e293b",
         border_color: "#cbd5e1",
@@ -245,7 +265,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 5,
         card_type: "text",
-        text: "Maquette UI",
+        textKey: "template.kanban.task2",
         background_color: "#ffffff",
         text_color: "#1e293b",
         border_color: "#fcd34d",
@@ -261,7 +281,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 6,
         card_type: "text",
-        text: "Initialisation dépôt",
+        textKey: "template.kanban.task3",
         background_color: "#ffffff",
         text_color: "#1e293b",
         border_color: "#6ee7b7",
@@ -279,13 +299,10 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
   },
   {
     id: "flowchart",
-    name: "Flowchart",
-    nameEn: "Flowchart",
-    description: "Diagramme de flux avec étapes, décision Oui/Non et flèches étiquetées.",
-    descriptionEn: "Process flow diagram with steps, Yes/No decision, and labeled arrows.",
+    nameKey: "template.flowchart.name",
+    descriptionKey: "template.flowchart.desc",
     accentClass: "from-sky-500 to-blue-600",
-    defaultTitle: "Flowchart",
-    defaultTitleEn: "Flowchart",
+    defaultTitleKey: "template.flowchart.defaultTitle",
     theme: "junie",
     background_pattern: "grid",
     wire_style: "curved",
@@ -293,7 +310,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 1,
         card_type: "text",
-        text: "Début",
+        textKey: "template.flowchart.start",
         background_color: "#6366f1",
         text_color: "#ffffff",
         border_color: "#4338ca",
@@ -310,7 +327,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 2,
         card_type: "text",
-        text: "Validation requise ?",
+        textKey: "template.flowchart.decision",
         background_color: "#fef3c7",
         text_color: "#0f172a",
         border_color: "#f59e0b",
@@ -327,7 +344,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 3,
         card_type: "text",
-        text: "Déployer",
+        textKey: "template.flowchart.deploy",
         background_color: "#bbf7d0",
         text_color: "#14532d",
         border_color: "#10b981",
@@ -344,7 +361,7 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
       {
         tempId: 4,
         card_type: "text",
-        text: "Corriger",
+        textKey: "template.flowchart.fix",
         background_color: "#fecdd3",
         text_color: "#881337",
         border_color: "#ec4899",
@@ -361,12 +378,50 @@ export const PROJECT_TEMPLATES: ProjectTemplate[] = [
     ],
     wires: [
       { fromTempId: 1, fromSide: "s", toTempId: 2, toSide: "n", arrow_mode: "end" },
-      { fromTempId: 2, fromSide: "w", toTempId: 3, toSide: "n", label: "Oui", arrow_mode: "end", color: "#10b981" },
-      { fromTempId: 2, fromSide: "e", toTempId: 4, toSide: "n", label: "Non", arrow_mode: "end", color: "#ec4899" },
+      {
+        fromTempId: 2,
+        fromSide: "w",
+        toTempId: 3,
+        toSide: "n",
+        labelKey: "template.flowchart.yes",
+        arrow_mode: "end",
+        color: "#10b981",
+      },
+      {
+        fromTempId: 2,
+        fromSide: "e",
+        toTempId: 4,
+        toSide: "n",
+        labelKey: "template.flowchart.no",
+        arrow_mode: "end",
+        color: "#ec4899",
+      },
     ],
   },
 ]
 
 export function getTemplateById(id: TemplateId): ProjectTemplate {
   return PROJECT_TEMPLATES.find((t) => t.id === id) ?? PROJECT_TEMPLATES[0]
+}
+
+export function getLocalizedTemplate(id: TemplateId, locale: Locale): ResolvedProjectTemplate {
+  const tpl = getTemplateById(id)
+  return {
+    id: tpl.id,
+    name: translate(tpl.nameKey, undefined, locale),
+    description: translate(tpl.descriptionKey, undefined, locale),
+    accentClass: tpl.accentClass,
+    defaultTitle: translate(tpl.defaultTitleKey, undefined, locale),
+    theme: tpl.theme,
+    background_pattern: tpl.background_pattern,
+    wire_style: tpl.wire_style,
+    cards: tpl.cards.map(({ textKey, text, ...rest }) => ({
+      ...rest,
+      text: textKey ? translate(textKey, undefined, locale) : (text ?? ""),
+    })),
+    wires: tpl.wires.map(({ labelKey, label, ...rest }) => ({
+      ...rest,
+      label: labelKey ? translate(labelKey, undefined, locale) : label,
+    })),
+  }
 }

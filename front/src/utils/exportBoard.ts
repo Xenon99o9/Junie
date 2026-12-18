@@ -1,6 +1,7 @@
 import { createElement, type ReactElement } from "react"
 import type { ArrowMode, Card, Projet, Side, Wire, WireStyle } from "../types"
 import { DEFAULT_THEME, getFontCss, getStickerById } from "../stickers"
+import { translate } from "../i18nContext"
 
 type RenderStaticFn = (element: ReactElement) => string
 
@@ -551,7 +552,7 @@ export async function exportBoardAsPng(project: Projet, cards: Card[], wires: Wi
     const img = new Image()
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve()
-      img.onerror = () => reject(new Error("Impossible de convertir le canevas en PNG."))
+      img.onerror = () => reject(new Error(translate("export.pngConvertError")))
       img.src = url
     })
     const scale = 2
@@ -559,7 +560,7 @@ export async function exportBoardAsPng(project: Projet, cards: Card[], wires: Wi
     canvas.width = width * scale
     canvas.height = height * scale
     const ctx = canvas.getContext("2d")
-    if (!ctx) throw new Error("Contexte canvas indisponible.")
+    if (!ctx) throw new Error(translate("export.canvasContextError"))
     ctx.imageSmoothingEnabled = true
     ctx.imageSmoothingQuality = "high"
     ctx.scale(scale, scale)
@@ -567,7 +568,7 @@ export async function exportBoardAsPng(project: Projet, cards: Card[], wires: Wi
     const pngBlob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob((blob) => resolve(blob), "image/png"),
     )
-    if (!pngBlob) throw new Error("Échec de génération du PNG.")
+    if (!pngBlob) throw new Error(translate("export.pngGenerateError"))
     triggerDownload(pngBlob, `${slugifyTitle(project.title)}.png`)
   } finally {
     URL.revokeObjectURL(url)
@@ -602,7 +603,7 @@ export function parseImportedBoardJson(rawText: string): {
 } {
   const parsed = JSON.parse(rawText) as { cards?: unknown; wires?: unknown }
   if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.cards)) {
-    throw new Error("Fichier JSON Junie invalide (tableau 'cards' manquant).")
+    throw new Error(translate("export.invalidJsonError"))
   }
   return {
     cards: parsed.cards as Partial<Card>[],

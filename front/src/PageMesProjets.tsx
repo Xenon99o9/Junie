@@ -111,7 +111,6 @@ export default function PageMesProjets({
   onSupprimerProjet,
 }: PageMesProjetsProps) {
   const { t, locale } = useI18n();
-  const isEn = locale === 'en';
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -242,7 +241,7 @@ export default function PageMesProjets({
       setCopiedId(projet.id);
       window.setTimeout(() => setCopiedId((prev) => (prev === projet.id ? null : prev)), 2000);
     } catch {
-      window.prompt('Lien de partage :', shareUrl);
+      window.prompt(t('toolbar.shareLinkPrompt'), shareUrl);
     }
   };
 
@@ -259,11 +258,11 @@ export default function PageMesProjets({
   };
 
   const scopePills: { value: ProjectScope; label: string }[] = [
-    { value: 'all', label: isEn ? 'All' : 'Tous' },
-    { value: 'mine', label: isEn ? 'My projects' : 'Mes projets' },
-    { value: 'shared', label: isEn ? 'Shared with me' : 'Partagés avec moi' },
-    { value: 'public', label: isEn ? 'Public' : 'Publics' },
-    { value: 'private', label: isEn ? 'Private' : 'Privés' },
+    { value: 'all', label: t('projects.scopeAll') },
+    { value: 'mine', label: t('projects.scopeMine') },
+    { value: 'shared', label: t('projects.scopeShared') },
+    { value: 'public', label: t('projects.scopePublic') },
+    { value: 'private', label: t('projects.scopePrivate') },
   ];
 
   return (
@@ -274,14 +273,9 @@ export default function PageMesProjets({
           <h2 className="text-2xl md:text-3xl font-bold text-gray-900">{t('projects.title')}</h2>
           {totalCount > 0 && (
             <p className="text-xs text-gray-500 mt-1">
-              {totalCount}{' '}
-              {isEn
-                ? totalCount === 1
-                  ? 'project'
-                  : 'projects'
-                : totalCount === 1
-                  ? 'projet'
-                  : 'projets'}
+              {t(totalCount === 1 ? 'projects.countOne' : 'projects.countMany', {
+                count: totalCount,
+              })}
             </p>
           )}
         </div>
@@ -309,19 +303,15 @@ export default function PageMesProjets({
               type="text"
               value={searchInput}
               onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder={
-                isEn
-                  ? 'Search projects by title or description...'
-                  : 'Rechercher par titre ou description...'
-              }
-              aria-label={isEn ? 'Search projects' : 'Rechercher des projets'}
+              placeholder={t('projects.searchPlaceholder')}
+              aria-label={t('projects.searchAria')}
               className="w-full pl-9 pr-9 py-2 text-sm bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 transition-all"
             />
             {searchInput && (
               <button
                 type="button"
                 onClick={() => handleSearchChange('')}
-                aria-label={isEn ? 'Clear search' : 'Effacer la recherche'}
+                aria-label={t('common.clearSearch')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-600 rounded"
               >
                 <X className="w-4 h-4" />
@@ -335,21 +325,23 @@ export default function PageMesProjets({
             <select
               value={ordering}
               onChange={(e) => handleOrderingChange(e.target.value as ProjectOrdering)}
-              aria-label={isEn ? 'Sort projects' : 'Trier les projets'}
+              aria-label={t('projects.sortAria')}
               className="px-3 py-2 text-sm bg-gray-50 border border-gray-200 rounded-lg text-gray-700 outline-none focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
             >
-              <option value="-updated_at">
-                {isEn ? 'Last modified' : 'Dernière modification'}
-              </option>
-              <option value="title">{isEn ? 'Title (A–Z)' : 'Titre (A–Z)'}</option>
-              <option value="-cards_count">{isEn ? 'Card count' : 'Nombre de cartes'}</option>
+              <option value="-updated_at">{t('projects.sortUpdated')}</option>
+              <option value="title">{t('projects.sortTitle')}</option>
+              <option value="-cards_count">{t('projects.sortCards')}</option>
             </select>
           </div>
         </div>
 
         {/* Quick Filter Pills */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={isEn ? 'Filter projects' : 'Filtrer les projets'}>
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label={t('projects.filterAria')}
+          >
             {scopePills.map((pill) => {
               const active = scope === pill.value;
               return (
@@ -372,7 +364,7 @@ export default function PageMesProjets({
           {isLoadingList && (
             <span className="inline-flex items-center gap-1.5 text-xs text-gray-400">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              {isEn ? 'Updating...' : 'Mise à jour...'}
+              {t('common.updating')}
             </span>
           )}
         </div>
@@ -382,11 +374,7 @@ export default function PageMesProjets({
       {displayedProjects.length === 0 ? (
         <div className="bg-white rounded-xl border border-dashed border-gray-300 p-12 text-center space-y-3">
           <p className="text-gray-500 text-sm">
-            {hasActiveFilters
-              ? isEn
-                ? 'No projects match your current search or filter.'
-                : 'Aucun projet ne correspond à votre recherche ou filtre.'
-              : t('projects.empty')}
+            {hasActiveFilters ? t('projects.emptyFiltered') : t('projects.empty')}
           </p>
           {hasActiveFilters && (
             <button
@@ -395,7 +383,7 @@ export default function PageMesProjets({
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors"
             >
               <X className="w-3.5 h-3.5" />
-              {isEn ? 'Reset filters' : 'Réinitialiser les filtres'}
+              {t('projects.resetFilters')}
             </button>
           )}
         </div>
@@ -407,9 +395,7 @@ export default function PageMesProjets({
               const cardsCount = projet.cards_count ?? projet.preview_cards?.length ?? 0;
               const people: { id: string; username: string; isOwner?: boolean }[] = [];
               const ownerName =
-                projet.owner_info?.username ||
-                currentUser?.username ||
-                (isEn ? 'Guest' : 'Invité');
+                projet.owner_info?.username || currentUser?.username || t('common.guest');
               people.push({ id: `owner-${projet.id}`, username: ownerName, isOwner: true });
               for (const c of projet.collaborators ?? []) {
                 people.push({ id: `collab-${c.id}`, username: c.username });
@@ -445,11 +431,11 @@ export default function PageMesProjets({
                         >
                           {projet.public ? (
                             <>
-                              <Globe className="w-3 h-3" /> {isEn ? 'Public' : 'Public'}
+                              <Globe className="w-3 h-3" /> {t('projects.badgePublic')}
                             </>
                           ) : (
                             <>
-                              <Lock className="w-3 h-3" /> {isEn ? 'Private' : 'Privé'}
+                              <Lock className="w-3 h-3" /> {t('projects.badgePrivate')}
                             </>
                           )}
                         </span>
@@ -464,11 +450,11 @@ export default function PageMesProjets({
                           e.stopPropagation();
                           onOuvrirProjet(projet.id);
                         }}
-                        aria-label={`Ouvrir ${projet.title}`}
+                        aria-label={t('projects.openAria', { title: projet.title })}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white rounded-full hover:bg-gray-50 shadow-lg text-xs font-semibold text-gray-900"
                       >
                         <Play className="w-3.5 h-3.5 fill-current text-indigo-600" />
-                        {isEn ? 'Open' : 'Ouvrir'}
+                        {t('common.open')}
                       </button>
                       <button
                         type="button"
@@ -476,7 +462,7 @@ export default function PageMesProjets({
                           e.stopPropagation();
                           setSettingsProject(projet);
                         }}
-                        aria-label={isEn ? 'Project settings' : 'Paramètres du projet'}
+                        aria-label={t('projects.settingsAria')}
                         className="p-2 bg-white/95 rounded-full hover:bg-white shadow-lg text-gray-700 hover:text-indigo-600"
                       >
                         <SlidersHorizontal className="w-4 h-4" />
@@ -502,14 +488,14 @@ export default function PageMesProjets({
                           />
                           <button
                             onClick={() => void confirmRename(projet.id)}
-                            aria-label="Valider"
+                            aria-label={t('common.validate')}
                             className="text-emerald-600 p-1"
                           >
                             <Check className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => setEditingId(null)}
-                            aria-label="Annuler"
+                            aria-label={t('common.cancel')}
                             className="text-gray-400 p-1"
                           >
                             <X className="w-4 h-4" />
@@ -529,7 +515,7 @@ export default function PageMesProjets({
                           onClick={() => setSettingsProject(projet)}
                           className="text-xs text-gray-400 hover:text-indigo-600 italic text-left"
                         >
-                          {isEn ? '+ Add a description...' : '+ Ajouter une description...'}
+                          {t('projects.addDescription')}
                         </button>
                       )}
                     </div>
@@ -575,7 +561,7 @@ export default function PageMesProjets({
                           <button
                             type="button"
                             onClick={() => setSettingsProject(projet)}
-                            title={isEn ? 'Project settings & people' : 'Paramètres et participants'}
+                            title={t('projects.settingsPeopleTitle')}
                             className="text-gray-400 hover:text-indigo-600 p-1 rounded"
                           >
                             <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -585,14 +571,10 @@ export default function PageMesProjets({
                               onClick={() => void onTogglePublic(projet.id, !projet.public)}
                               title={
                                 projet.public
-                                  ? isEn
-                                    ? 'Public (click to make private)'
-                                    : 'Public (cliquer pour rendre privé)'
-                                  : isEn
-                                    ? 'Private (click to make public)'
-                                    : 'Privé (cliquer pour rendre public)'
+                                  ? t('projects.publicToggleTitle')
+                                  : t('projects.privateToggleTitle')
                               }
-                              aria-label={`Visibilité de ${projet.title}`}
+                              aria-label={t('projects.visibilityAria', { title: projet.title })}
                               className={`p-1 rounded ${
                                 projet.public
                                   ? 'text-emerald-600 hover:text-emerald-700'
@@ -612,14 +594,12 @@ export default function PageMesProjets({
                               onClick={() => void handleShare(projet)}
                               title={
                                 shareDisabled
-                                  ? isEn
-                                    ? 'Share link disabled'
-                                    : 'Lien de partage désactivé'
+                                  ? t('projects.shareDisabledTitle')
                                   : copiedId === projet.id
                                     ? t('toolbar.shareCopied')
                                     : t('toolbar.share')
                               }
-                              aria-label={`Partager ${projet.title}`}
+                              aria-label={t('projects.shareAria', { title: projet.title })}
                               className={`p-1 rounded ${
                                 shareDisabled
                                   ? 'text-gray-300 cursor-not-allowed'
@@ -637,14 +617,14 @@ export default function PageMesProjets({
                           )}
                           <button
                             onClick={() => startRename(projet)}
-                            aria-label={`Renommer ${projet.title}`}
+                            aria-label={t('projects.renameAria', { title: projet.title })}
                             className="text-gray-400 hover:text-indigo-600 p-1 rounded"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
                           <button
                             onClick={() => setConfirmDeleteProject(projet)}
-                            aria-label={`Supprimer ${projet.title}`}
+                            aria-label={t('projects.deleteAria', { title: projet.title })}
                             className="text-gray-400 hover:text-red-600 p-1 rounded"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -661,13 +641,15 @@ export default function PageMesProjets({
           {/* Pagination Controls */}
           {totalCount > PAGE_SIZE && (
             <nav
-              aria-label={isEn ? 'Projects pagination' : 'Pagination des projets'}
+              aria-label={t('projects.paginationAria')}
               className="flex items-center justify-between pt-4 border-t border-gray-200"
             >
               <p className="text-xs text-gray-500">
-                {isEn
-                  ? `Page ${safePage} of ${totalPages} (${totalCount} total)`
-                  : `Page ${safePage} sur ${totalPages} (${totalCount} au total)`}
+                {t('projects.paginationSummary', {
+                  page: safePage,
+                  totalPages,
+                  total: totalCount,
+                })}
               </p>
               <div className="flex items-center gap-1.5">
                 <button
@@ -677,7 +659,7 @@ export default function PageMesProjets({
                   className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
-                  {isEn ? 'Previous' : 'Précédent'}
+                  {t('common.previous')}
                 </button>
                 <button
                   type="button"
@@ -685,7 +667,7 @@ export default function PageMesProjets({
                   onClick={() => setPage(Math.min(totalPages, safePage + 1))}
                   className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  {isEn ? 'Next' : 'Suivant'}
+                  {t('common.next')}
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>

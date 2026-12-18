@@ -1,6 +1,7 @@
 import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import type { ToastItem } from "../ToastAndDialog"
 import type { Card, CardType, Mode, Wire } from "../types"
+import { translate } from "../i18nContext"
 
 type CameraCommandKind = "zoom_in" | "zoom_out" | "zoom_reset" | "fit"
 
@@ -204,7 +205,7 @@ export function useCanvasShortcuts({
           const next = !snapToGrid
           setSnapToGrid(next)
           pushToast(
-            next ? "Aimantation grille activée (20px)." : "Aimantation grille désactivée.",
+            translate(next ? "toast.gridSnapOn" : "toast.gridSnapOff"),
             "info",
           )
         } else if (key === "p") {

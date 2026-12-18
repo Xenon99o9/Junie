@@ -1,12 +1,14 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
 import { Globe } from "lucide-react"
 import {
   detectInitialLocale,
   I18nContext,
   LOCALE_STORAGE_KEY,
-  MESSAGES,
+  translate,
   useI18n,
   type Locale,
+  type TranslationKey,
+  type TranslationParams,
 } from "./i18nContext"
 import { buildRoutePath, navigateTo, parseLocation } from "./router"
 
@@ -43,16 +45,19 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     }
   }, [locale])
 
-  const setLocale = (next: Locale) => {
+  const setLocale = useCallback((next: Locale) => {
     localStorage.setItem(LOCALE_STORAGE_KEY, next)
     setLocaleState(next)
     const { route } = parseLocation(window.location.pathname, window.location.search)
     if (route.kind !== "not_found") {
       navigateTo(buildRoutePath(route, next), true)
     }
-  }
+  }, [])
 
-  const t = (key: string) => MESSAGES[locale][key] ?? MESSAGES.fr[key] ?? key
+  const t = useCallback(
+    (key: TranslationKey, params?: TranslationParams) => translate(key, params, locale),
+    [locale],
+  )
 
   return (
     <I18nContext.Provider value={{ locale, setLocale, t }}>{children}</I18nContext.Provider>
@@ -60,12 +65,12 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 }
 
 export function LanguageToggle({ compact = false }: { compact?: boolean }) {
-  const { locale, setLocale } = useI18n()
+  const { locale, setLocale, t } = useI18n()
 
   return (
     <div
       className="inline-flex items-center rounded-lg border border-base-300 bg-base-100 p-0.5 text-xs font-semibold"
-      title={locale === "fr" ? "Changer de langue" : "Switch language"}
+      title={t("lang.switch")}
     >
       {!compact && <Globe className="w-3.5 h-3.5 mx-1.5 opacity-60" />}
       <button

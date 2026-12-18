@@ -22,7 +22,7 @@ import {
   Users,
   X,
 } from "lucide-react"
-import { PROJECT_THEMES } from "./stickers"
+import { getThemeLabel, PROJECT_THEMES } from "./stickers"
 import { useI18n } from "./i18nContext"
 import type { ConnectionStatus, RemoteParticipant } from "./useCollabSocket"
 
@@ -169,7 +169,7 @@ export default function TopBar({
       setShareCopied(true)
       window.setTimeout(() => setShareCopied(false), 2000)
     } catch {
-      window.prompt("Share link:", shareUrl)
+      window.prompt(t("toolbar.shareLinkPrompt"), shareUrl)
     }
   }
 
@@ -180,13 +180,14 @@ export default function TopBar({
       setCollabCopied(true)
       window.setTimeout(() => setCollabCopied(false), 2000)
     } catch {
-      window.prompt("Collaborative link:", collabUrl)
+      window.prompt(t("toolbar.collabLinkPrompt"), collabUrl)
     }
   }
 
-  const lightThemes = PROJECT_THEMES.filter((th) => th.group === "Clair")
-  const darkThemes = PROJECT_THEMES.filter((th) => th.group === "Sombre")
-  const currentThemeLabel = PROJECT_THEMES.find((th) => th.value === theme)?.label ?? theme
+  const lightThemes = PROJECT_THEMES.filter((th) => th.group === "light")
+  const darkThemes = PROJECT_THEMES.filter((th) => th.group === "dark")
+  const currentThemeItem = PROJECT_THEMES.find((th) => th.value === theme)
+  const currentThemeLabel = currentThemeItem ? getThemeLabel(currentThemeItem, locale) : theme
 
   return (
     <header
@@ -363,20 +364,20 @@ export default function TopBar({
                           {t("style.lightThemes")}
                         </div>
                         <div className="grid grid-cols-2 gap-1">
-                          {lightThemes.map(({ label, value }) => (
+                          {lightThemes.map((th) => (
                             <button
-                              key={value}
+                              key={th.value}
                               type="button"
                               onClick={() => {
-                                onChangeTheme(value)
+                                onChangeTheme(th.value)
                                 onClosePopovers()
                               }}
                               className={`btn btn-xs justify-between rounded-lg px-2 ${
-                                theme === value ? "btn-primary" : "btn-ghost"
+                                theme === th.value ? "btn-primary" : "btn-ghost"
                               }`}
                             >
-                              <span className="truncate">{label}</span>
-                              {theme === value && <Check className="w-3 h-3 shrink-0" />}
+                              <span className="truncate">{getThemeLabel(th, locale)}</span>
+                              {theme === th.value && <Check className="w-3 h-3 shrink-0" />}
                             </button>
                           ))}
                         </div>
@@ -386,20 +387,20 @@ export default function TopBar({
                           {t("style.darkThemes")}
                         </div>
                         <div className="grid grid-cols-2 gap-1">
-                          {darkThemes.map(({ label, value }) => (
+                          {darkThemes.map((th) => (
                             <button
-                              key={value}
+                              key={th.value}
                               type="button"
                               onClick={() => {
-                                onChangeTheme(value)
+                                onChangeTheme(th.value)
                                 onClosePopovers()
                               }}
                               className={`btn btn-xs justify-between rounded-lg px-2 ${
-                                theme === value ? "btn-primary" : "btn-ghost"
+                                theme === th.value ? "btn-primary" : "btn-ghost"
                               }`}
                             >
-                              <span className="truncate">{label}</span>
-                              {theme === value && <Check className="w-3 h-3 shrink-0" />}
+                              <span className="truncate">{getThemeLabel(th, locale)}</span>
+                              {theme === th.value && <Check className="w-3 h-3 shrink-0" />}
                             </button>
                           ))}
                         </div>

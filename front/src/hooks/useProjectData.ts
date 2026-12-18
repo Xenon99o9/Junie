@@ -17,11 +17,11 @@ import {
   bulkUpdateCards,
   hasStoredSession,
 } from "../fetch"
-import type { Locale } from "../i18nContext"
+import { translate, type Locale } from "../i18nContext"
 import type { ProjectDetailsPatch } from "../ProjectSettingsModal"
 import { navigateRoute, type AppRoute } from "../router"
 import { DEFAULT_THEME } from "../stickers"
-import { getTemplateById, type TemplateId } from "../templates"
+import { getLocalizedTemplate, type TemplateId } from "../templates"
 import type { ToastItem } from "../ToastAndDialog"
 import type { ArrowMode, Card, CardType, Projet, Side, Wire } from "../types"
 import { parseImportedBoardJson } from "../utils/exportBoard"
@@ -127,10 +127,10 @@ function readFileAsDataUrl(file: File): Promise<string> {
       if (typeof reader.result === "string") {
         resolve(reader.result)
       } else {
-        reject(new Error("Impossible de lire le fichier image"))
+        reject(new Error(translate("error.readImage")))
       }
     }
-    reader.onerror = () => reject(new Error("Impossible de lire le fichier image"))
+    reader.onerror = () => reject(new Error(translate("error.readImage")))
     reader.readAsDataURL(file)
   })
 }
@@ -143,9 +143,9 @@ async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
 export const getErrorMessage = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback
 
-const createDefaultGuestProject = (): Projet => ({
+const createDefaultGuestProject = (locale?: Locale): Projet => ({
   id: GUEST_PROJECT_ID,
-  title: "Canevas invité (non sauvegardé)",
+  title: translate("guest.defaultProjectTitle", undefined, locale),
   description: "",
   public: false,
   theme: DEFAULT_THEME,
@@ -227,7 +227,7 @@ export function useProjectData({
       const saved = loadGuestCanvas()
       if (saved) return saved.project
     }
-    return createDefaultGuestProject()
+    return createDefaultGuestProject(locale)
   })
   const [sharedProject, setSharedProject] = useState<Projet | null>(null)
   const [collabProject, setCollabProject] = useState<Projet | null>(null)
@@ -392,9 +392,9 @@ export function useProjectData({
       setProjects(data)
       setProjectError(null)
     } catch (error) {
-      setProjectError(getErrorMessage(error, "Erreur lors du chargement des projets"))
+      setProjectError(getErrorMessage(error, translate("error.loadProjects", undefined, locale)))
     }
-  }, [])
+  }, [locale])
 
   useEffect(() => {
     if (!isAuthenticated) return
@@ -409,14 +409,16 @@ export function useProjectData({
       })
       .catch((error: unknown) => {
         if (active) {
-          setProjectError(getErrorMessage(error, "Erreur lors du chargement des projets"))
+          setProjectError(
+            getErrorMessage(error, translate("error.loadProjects", undefined, locale)),
+          )
         }
       })
 
     return () => {
       active = false
     }
-  }, [isAuthenticated])
+  }, [isAuthenticated, locale])
 
   useEffect(() => {
     if (!sharedToken) return
@@ -425,7 +427,7 @@ export function useProjectData({
     fetch(`${API_BASE_URL}shared/${sharedToken}/`)
       .then(async (res) => {
         if (!res.ok) {
-          throw new Error("Lien de partage invalide ou projet introuvable.")
+          throw new Error(translate("error.sharedInvalid", undefined, locale))
         }
         return (await res.json()) as { project: Projet; cards: Card[]; wires: Wire[] }
       })
@@ -439,7 +441,7 @@ export function useProjectData({
       })
       .catch((error: unknown) => {
         if (active) {
-          setProjectError(getErrorMessage(error, "Impossible de charger le projet partagé"))
+          setProjectError(getErrorMessage(error, translate("error.sharedLoad", undefined, locale)))
           navigateRoute({ kind: "dashboard", tab: "accueil" }, locale, true)
         }
       })
@@ -456,7 +458,7 @@ export function useProjectData({
     fetch(`${API_BASE_URL}collab/${collabToken}/`)
       .then(async (res) => {
         if (!res.ok) {
-          throw new Error("Lien collaboratif invalide ou projet introuvable.")
+          throw new Error(translate("error.collabInvalid", undefined, locale))
         }
         return (await res.json()) as { project: Projet; cards: Card[]; wires: Wire[] }
       })
@@ -471,7 +473,7 @@ export function useProjectData({
       .catch((error: unknown) => {
         if (active) {
           setProjectError(
-            getErrorMessage(error, "Impossible de rejoindre la session collaborative"),
+            getErrorMessage(error, translate("error.collabLoad", undefined, locale)),
           )
           navigateRoute({ kind: "dashboard", tab: "accueil" }, locale, true)
         }
@@ -499,7 +501,7 @@ export function useProjectData({
       })
       .catch((error: unknown) => {
         if (active) {
-          reportError(getErrorMessage(error, "Erreur lors du chargement du projet"))
+          reportError(getErrorMessage(error, translate("error.loadProject", undefined, locale)))
           setLoadedRouteKey(`project:${targetProjectId}`)
         }
       })
@@ -507,7 +509,7 @@ export function useProjectData({
     return () => {
       active = false
     }
-  }, [isAuthenticated, route, reportError])
+  }, [isAuthenticated, route, reportError, locale])
 
   const resetSessionData = useCallback(() => {
     setProjects([])
@@ -548,12 +550,13 @@ export function useProjectData({
 
   const createProject = useCallback(
     async (title?: string, templateId: TemplateId = "blank") => {
-      const template = getTemplateById(templateId)
+      const template = getLocalizedTemplate(templateId, locale)
 
       if (isGuest) {
-        const nextTitle = (title ?? "").trim() || `${template.defaultTitle} (non sauvegardé)`
+        const unsavedSuffix = translate("guest.unsavedSuffix", undefined, locale)
+        const nextTitle = (title ?? "").trim() || `${template.defaultTitle} (${unsavedSuffix})`
         setGuestProject({
-          ...createDefaultGuestProject(),
+          ...createDefaultGuestProject(locale),
           title: nextTitle,
           theme: template.theme,
           background_pattern: template.background_pattern,
@@ -599,7 +602,7 @@ export function useProjectData({
       const nextTitle =
         (title ?? "").trim() ||
         (templateId === "blank"
-          ? `Nouveau projet ${projects.length + 1}`
+          ? translate("projects.defaultNameNumbered", { n: projects.length + 1 }, locale)
           : `${template.defaultTitle} ${projects.length + 1}`)
       setIsCreatingProject(true)
       try {
@@ -651,7 +654,7 @@ export function useProjectData({
 
         openProject(created.id)
       } catch (error) {
-        setProjectError(getErrorMessage(error, "Erreur lors de la création du projet"))
+        setProjectError(getErrorMessage(error, translate("error.createProject", undefined, locale)))
       } finally {
         setIsCreatingProject(false)
       }
@@ -672,10 +675,10 @@ export function useProjectData({
         setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)))
         setProjectError(null)
       } catch (error) {
-        setProjectError(getErrorMessage(error, "Erreur lors du renommage du projet"))
+        setProjectError(getErrorMessage(error, translate("error.renameProject", undefined, locale)))
       }
     },
-    [isGuest],
+    [isGuest, locale],
   )
 
   const updateProjectDetails = useCallback(
@@ -697,10 +700,10 @@ export function useProjectData({
         setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)))
         setProjectError(null)
       } catch (error) {
-        setProjectError(getErrorMessage(error, "Erreur lors de la mise à jour du projet"))
+        setProjectError(getErrorMessage(error, translate("error.updateProject", undefined, locale)))
       }
     },
-    [isGuest],
+    [isGuest, locale],
   )
 
   const toggleProjectPublic = useCallback(
@@ -714,11 +717,11 @@ export function useProjectData({
         setProjectError(null)
       } catch (error) {
         setProjectError(
-          getErrorMessage(error, "Erreur lors du changement de visibilité du projet"),
+          getErrorMessage(error, translate("error.togglePublic", undefined, locale)),
         )
       }
     },
-    [isGuest],
+    [isGuest, locale],
   )
 
   const copyPublicProject = useCallback(
@@ -736,7 +739,9 @@ export function useProjectData({
         navigateRoute({ kind: "project", projectId: copied.project.id }, locale)
         setProjectError(null)
       } catch (error) {
-        setProjectError(getErrorMessage(error, "Erreur lors de la copie du projet public"))
+        setProjectError(
+          getErrorMessage(error, translate("error.copyPublicProject", undefined, locale)),
+        )
       }
     },
     [locale],
@@ -746,7 +751,7 @@ export function useProjectData({
     async (projectId: number) => {
       if (isGuest || projectId === GUEST_PROJECT_ID) {
         clearGuestCanvasStorage()
-        setGuestProject(createDefaultGuestProject())
+        setGuestProject(createDefaultGuestProject(locale))
         setCards([])
         setWires([])
         clearHistory()
@@ -762,7 +767,7 @@ export function useProjectData({
         }
         setProjectError(null)
       } catch (error) {
-        setProjectError(getErrorMessage(error, "Erreur lors de la suppression du projet"))
+        setProjectError(getErrorMessage(error, translate("error.deleteProject", undefined, locale)))
       }
     },
     [isGuest, activeProjectId, locale, clearHistory],
@@ -787,10 +792,10 @@ export function useProjectData({
           pushHistory({ target: "wire_delete", wire: targetWire })
         }
       } catch (error) {
-        reportError(getErrorMessage(error, "Erreur lors de la suppression du wire"))
+        reportError(getErrorMessage(error, translate("error.deleteWire", undefined, locale)))
       }
     },
-    [isLocalOnly, setSelectedWire, pushHistory, trackSave, reportError],
+    [isLocalOnly, setSelectedWire, pushHistory, trackSave, reportError, locale],
   )
 
   const patchCardLocal = useCallback((id: number, patch: Partial<Card>) => {
@@ -803,10 +808,10 @@ export function useProjectData({
     (id: number, patch: Partial<Card>) => {
       if (isLocalOnly) return
       void trackSave(apiFetchUpdate("cards", id, patch)).catch((error: unknown) => {
-        reportError(getErrorMessage(error, "Erreur lors de la mise à jour de la card"))
+        reportError(getErrorMessage(error, translate("error.updateCard", undefined, locale)))
       })
     },
-    [isLocalOnly, trackSave, reportError],
+    [isLocalOnly, trackSave, reportError, locale],
   )
 
   const updateCardsPositions = useCallback((positions: { id: number; x: number; y: number }[]) => {
@@ -855,14 +860,14 @@ export function useProjectData({
     async (id: number, file: File) => {
       if (isLocalOnly) {
         if (file.size > MAX_IMAGE_BYTES) {
-          reportError("L'image dépasse la taille maximale autorisée (5 Mo).")
+          reportError(translate("error.imageTooLarge", undefined, locale))
           return
         }
         try {
           const dataUrl = await readFileAsDataUrl(file)
           patchCardLocal(id, { image: dataUrl, image_url: null })
         } catch (error) {
-          reportError(getErrorMessage(error, "Erreur lors de la lecture de l'image"))
+          reportError(getErrorMessage(error, translate("error.readImageGeneric", undefined, locale)))
         }
         return
       }
@@ -872,10 +877,10 @@ export function useProjectData({
         const updated: Card = await trackSave(apiFetchPatchFormData("cards", id, formData))
         setCards((prevCards) => prevCards.map((card) => (card.id === id ? updated : card)))
       } catch (error) {
-        reportError(getErrorMessage(error, "Erreur lors de l'envoi de l'image"))
+        reportError(getErrorMessage(error, translate("error.uploadImage", undefined, locale)))
       }
     },
-    [isLocalOnly, patchCardLocal, trackSave, reportError],
+    [isLocalOnly, patchCardLocal, trackSave, reportError, locale],
   )
 
   const saveCardImageUrl = useCallback(
@@ -946,11 +951,11 @@ export function useProjectData({
       )
       if (!isLocalOnly) {
         void trackSave(bulkUpdateCards(updates)).catch((error: unknown) => {
-          reportError(getErrorMessage(error, "Erreur lors de la mise à jour groupée des cartes"))
+          reportError(getErrorMessage(error, translate("error.bulkUpdateCards", undefined, locale)))
         })
       }
     },
-    [pushHistory, isLocalOnly, trackSave, reportError],
+    [pushHistory, isLocalOnly, trackSave, reportError, locale],
   )
 
   const updateCardsStyleBulk = useCallback(
@@ -1034,7 +1039,7 @@ export function useProjectData({
         .then(() => setProjectError(null))
         .catch((error: unknown) => {
           reportError(
-            getErrorMessage(error, "Erreur lors de la mise à jour du style du projet"),
+            getErrorMessage(error, translate("error.updateProjectStyle", undefined, locale)),
           )
         })
     },
@@ -1050,6 +1055,7 @@ export function useProjectData({
       pushHistory,
       trackSave,
       reportError,
+      locale,
     ],
   )
 
@@ -1063,10 +1069,10 @@ export function useProjectData({
       setWires((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)))
       if (isLocalOnly) return
       void trackSave(apiFetchUpdate("wires", id, patch)).catch((error: unknown) => {
-        reportError(getErrorMessage(error, "Erreur lors de la mise à jour du wire"))
+        reportError(getErrorMessage(error, translate("error.updateWire", undefined, locale)))
       })
     },
-    [pushHistory, isLocalOnly, trackSave, reportError],
+    [pushHistory, isLocalOnly, trackSave, reportError, locale],
   )
 
   const updateWireStyle = useCallback(
@@ -1083,10 +1089,10 @@ export function useProjectData({
       setWires((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)))
       if (isLocalOnly) return
       void trackSave(apiFetchUpdate("wires", id, patch)).catch((error: unknown) => {
-        reportError(getErrorMessage(error, "Erreur lors de la mise à jour du wire"))
+        reportError(getErrorMessage(error, translate("error.updateWire", undefined, locale)))
       })
     },
-    [pushHistory, isLocalOnly, trackSave, reportError],
+    [pushHistory, isLocalOnly, trackSave, reportError, locale],
   )
 
   const addSticker = useCallback(
@@ -1119,10 +1125,10 @@ export function useProjectData({
         setSelectedIds([savedCard.id])
         pushHistory({ target: "card_create", card: savedCard })
       } catch (error) {
-        reportError(getErrorMessage(error, "Erreur lors de l'ajout du sticker"))
+        reportError(getErrorMessage(error, translate("error.addSticker", undefined, locale)))
       }
     },
-    [activeProjectId, isLocalOnly, nextLocalId, setSelectedIds, pushHistory, trackSave, reportError],
+    [activeProjectId, isLocalOnly, nextLocalId, setSelectedIds, pushHistory, trackSave, reportError, locale],
   )
 
   const updateCardPositionAndSize = useCallback(
@@ -1155,7 +1161,7 @@ export function useProjectData({
       const defaultCard = {
         project: activeProjectId,
         card_type: cardType,
-        text: cardType === "image" ? "" : "Text",
+        text: cardType === "image" ? "" : translate("card.defaultText", undefined, locale),
         x: position?.x ?? 0,
         y: position?.y ?? 0,
         width: isImageCard ? 220 : 120,
@@ -1177,10 +1183,10 @@ export function useProjectData({
         )
         pushHistory({ target: "card_create", card: savedCard })
       } catch (error) {
-        reportError(getErrorMessage(error, "Erreur lors de l'enregistrement de la card"))
+        reportError(getErrorMessage(error, translate("error.saveCard", undefined, locale)))
       }
     },
-    [activeProjectId, isLocalOnly, nextLocalId, pushHistory, trackSave, reportError],
+    [activeProjectId, isLocalOnly, nextLocalId, pushHistory, trackSave, reportError, locale],
   )
 
   const addCardAt = useCallback(
@@ -1252,14 +1258,14 @@ export function useProjectData({
           pushHistory({ target: "card_create", card: saved })
           createdIds.push(saved.id)
         } catch (error) {
-          reportError(getErrorMessage(error, "Erreur lors de la duplication"))
+          reportError(getErrorMessage(error, translate("error.duplicateCards", undefined, locale)))
         }
       }
     }
     if (createdIds.length > 0) {
       setSelectedIds(createdIds)
     }
-  }, [activeProjectId, selectedIds, isLocalOnly, nextLocalId, setSelectedIds, pushHistory, trackSave, reportError])
+  }, [activeProjectId, selectedIds, isLocalOnly, nextLocalId, setSelectedIds, pushHistory, trackSave, reportError, locale])
 
   const removeCard = useCallback(
     async (id: number) => {
@@ -1292,10 +1298,10 @@ export function useProjectData({
           pushHistory({ target: "card_delete", card: targetCard, wires: attachedWires })
         }
       } catch (error) {
-        reportError(getErrorMessage(error, "Erreur lors de la suppression de la card"))
+        reportError(getErrorMessage(error, translate("error.deleteCard", undefined, locale)))
       }
     },
-    [isLocalOnly, setSelectedIds, setSelectedWire, pushHistory, trackSave, reportError],
+    [isLocalOnly, setSelectedIds, setSelectedWire, pushHistory, trackSave, reportError, locale],
   )
 
   const addWire = useCallback(
@@ -1336,10 +1342,10 @@ export function useProjectData({
         )
         pushHistory({ target: "wire_create", wire: savedWire })
       } catch (error) {
-        reportError(getErrorMessage(error, "Erreur lors de l'enregistrement du wire"))
+        reportError(getErrorMessage(error, translate("error.saveWire", undefined, locale)))
       }
     },
-    [activeProjectId, defaultArrowMode, isLocalOnly, nextLocalId, pushHistory, trackSave, reportError],
+    [activeProjectId, defaultArrowMode, isLocalOnly, nextLocalId, pushHistory, trackSave, reportError, locale],
   )
 
   const copySelectedCards = useCallback(() => {
@@ -1356,12 +1362,7 @@ export function useProjectData({
       pasteCount: 0,
       lastTargetKey: null,
     }
-    pushToast(
-      locale === "en"
-        ? `${copiedCards.length} card(s) copied.`
-        : `${copiedCards.length} carte(s) copiée(s).`,
-      "info",
-    )
+    pushToast(translate("toast.cardsCopied", { count: copiedCards.length }, locale), "info")
   }, [selectedIds, pushToast, locale])
 
   const hasClipboardCards = useCallback(() => {
@@ -1500,7 +1501,7 @@ export function useProjectData({
           pushHistory({ target: "batch_create", cards: createdCards, wires: createdWires })
         }
       } catch (error) {
-        reportError(getErrorMessage(error, "Erreur lors du collage des éléments"))
+        reportError(getErrorMessage(error, translate("error.pasteItems", undefined, locale)))
       }
     },
     [
@@ -1512,6 +1513,7 @@ export function useProjectData({
       setSelectedWire,
       pushHistory,
       reportError,
+      locale,
     ],
   )
 
@@ -1536,18 +1538,10 @@ export function useProjectData({
       }
 
       if (rejectedType > 0) {
-        reportError(
-          locale === "en"
-            ? "Only JPEG, PNG, WebP, and GIF images are supported."
-            : "Seules les images JPEG, PNG, WebP et GIF sont prises en charge.",
-        )
+        reportError(translate("error.imageUnsupportedType", undefined, locale))
       }
       if (rejectedSize > 0) {
-        reportError(
-          locale === "en"
-            ? "Image exceeds the maximum allowed size (5 MB)."
-            : "L'image dépasse la taille maximale autorisée (5 Mo).",
-        )
+        reportError(translate("error.imageTooLarge", undefined, locale))
       }
       if (validFiles.length === 0) return
 
@@ -1618,7 +1612,7 @@ export function useProjectData({
           }
         }
       } catch (error) {
-        reportError(getErrorMessage(error, "Erreur lors de l'importation de l'image"))
+        reportError(getErrorMessage(error, translate("error.importImage", undefined, locale)))
       }
     },
     [
@@ -1648,7 +1642,7 @@ export function useProjectData({
       const cardPayload = {
         project: activeProjectId,
         card_type: "text" as const,
-        text: "Text",
+        text: translate("card.defaultText", undefined, locale),
         x: Math.round(x),
         y: Math.round(y),
         width,
@@ -1705,7 +1699,7 @@ export function useProjectData({
         })
         return result.savedCard.id
       } catch (error) {
-        reportError(getErrorMessage(error, "Erreur lors de la création de la carte liée"))
+        reportError(getErrorMessage(error, translate("error.createLinkedCard", undefined, locale)))
         return null
       }
     },
@@ -1719,6 +1713,7 @@ export function useProjectData({
       setSelectedWire,
       pushHistory,
       reportError,
+      locale,
     ],
   )
 
@@ -1787,8 +1782,12 @@ export function useProjectData({
   const importGuestCanvas = useCallback(
     async (guestSnap: Projet, guestCards: Card[], guestWires: Wire[]) => {
       try {
+        const cleanedTitle = guestSnap.title
+          .replace(" (non sauvegardé)", "")
+          .replace(" (unsaved)", "")
+          .trim()
         const created: Projet = await apiFetchPost("projects/", {
-          title: guestSnap.title.replace(" (non sauvegardé)", "") || "Projet importé",
+          title: cleanedTitle || translate("guest.importedProjectFallback", undefined, locale),
           description: guestSnap.description || "",
           public: false,
           theme: guestSnap.theme || "default",
@@ -1864,13 +1863,15 @@ export function useProjectData({
 
         setProjects((prev) => [created, ...prev])
         clearGuestCanvasStorage()
-        setGuestProject(createDefaultGuestProject())
+        setGuestProject(createDefaultGuestProject(locale))
         setCards(savedCards)
         setWires(savedWires)
         setLoadedRouteKey(`project:${created.id}`)
         navigateRoute({ kind: "project", projectId: created.id }, locale, true)
       } catch (error) {
-        setProjectError(getErrorMessage(error, "Erreur lors de l'import du canevas invité"))
+        setProjectError(
+          getErrorMessage(error, translate("error.importGuestCanvas", undefined, locale)),
+        )
       }
     },
     [locale],
@@ -1879,10 +1880,11 @@ export function useProjectData({
   const cloneSharedProject = useCallback(
     async (token: string, projectSnap: Projet, cardsSnap: Card[], wiresSnap: Wire[]) => {
       try {
+        const copySuffix = translate("projects.copySuffix", undefined, locale)
         const cloned = (await apiFetchPost(`shared/${token}/clone/`, {
-          title: `${projectSnap.title} (copie)`,
+          title: `${projectSnap.title} (${copySuffix})`,
           project: {
-            title: `${projectSnap.title} (copie)`,
+            title: `${projectSnap.title} (${copySuffix})`,
             description: projectSnap.description || "",
             theme: projectSnap.theme || "default",
             background_color: projectSnap.background_color || "",
@@ -1903,7 +1905,7 @@ export function useProjectData({
         navigateRoute({ kind: "project", projectId: cloned.project.id }, locale, true)
         setProjectError(null)
       } catch (error) {
-        setProjectError(getErrorMessage(error, "Erreur lors du clonage du projet partagé"))
+        setProjectError(getErrorMessage(error, translate("error.cloneShared", undefined, locale)))
       }
     },
     [locale],
@@ -2014,14 +2016,14 @@ export function useProjectData({
         } else {
           await trackSave(runImport())
         }
-        pushToast(`${createdCards.length} carte(s) importée(s) depuis JSON.`, "success")
+        pushToast(translate("toast.jsonImported", { count: createdCards.length }, locale), "success")
       } catch (error) {
-        reportError(getErrorMessage(error, "Erreur lors de l'import JSON"))
+        reportError(getErrorMessage(error, translate("error.importJson", undefined, locale)))
       } finally {
         setIsImportingJson(false)
       }
     },
-    [activeProjectId, isLocalOnly, nextLocalId, pushToast, trackSave, reportError],
+    [activeProjectId, isLocalOnly, nextLocalId, pushToast, trackSave, reportError, locale],
   )
 
   const activeProject = isCollabView

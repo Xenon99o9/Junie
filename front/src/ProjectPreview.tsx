@@ -56,7 +56,7 @@ export default function ProjectPreview({ project, className = 'w-full h-full' }:
   const wires = project.preview_wires ?? [];
 
   const themeMeta = PROJECT_THEMES.find((t) => t.value === project.theme);
-  const isDarkTheme = themeMeta?.group === 'Sombre';
+  const isDarkTheme = themeMeta?.group === 'dark';
 
   const bgColor = project.background_color || (isDarkTheme ? '#1e293b' : '#f9fafb');
   const defaultCardFill = isDarkTheme ? '#334155' : '#ffffff';
