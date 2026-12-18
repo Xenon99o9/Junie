@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react"
+import { memo, useState, useRef, useEffect } from "react"
 import type React from "react"
 import { ImagePlus, Link as LinkIcon } from "lucide-react"
 import type { Card, Direction, Mode, Side } from "./types"
@@ -55,7 +55,7 @@ const GRID_STEP = 20
 const snapValue = (value: number, enabled: boolean) =>
   enabled ? Math.round(value / GRID_STEP) * GRID_STEP : value
 
-const CardItem = ({
+const CardItem = memo(({
   card,
   isSelected,
   zoom,
@@ -375,6 +375,8 @@ const CardItem = ({
         ))}
     </div>
   )
-}
+})
+
+CardItem.displayName = "CardItem"
 
 export default CardItem
