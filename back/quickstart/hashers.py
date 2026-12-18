@@ -1,7 +1,7 @@
 import hashlib
 import secrets
 import string
-from django.contrib.auth.hashers import BasePasswordHasher
+from django.contrib.auth.hashers import BasePasswordHasher, mask_hash
 from django.conf import settings
 
 class CustomSHA256Hasher(BasePasswordHasher):
@@ -18,9 +18,12 @@ class CustomSHA256Hasher(BasePasswordHasher):
         assert password is not None
         assert salt and '$' not in salt
         
-        # On récupère le Poivre depuis settings.py
-        # S'il n'est pas défini, on met une valeur par défaut
-        pepper = getattr(settings, 'CUSTOM_PASSWORD_PEPPER', 'poivre_par_defaut')
+        # On récupère le Poivre depuis settings.py (source unique de vérité)
+        pepper = getattr(
+            settings,
+            'CUSTOM_PASSWORD_PEPPER',
+            getattr(settings, 'DEFAULT_CUSTOM_PASSWORD_PEPPER', ''),
+        )
         
         # --- LOGIQUE ---
         h = hashlib.sha256()
@@ -55,6 +58,6 @@ class CustomSHA256Hasher(BasePasswordHasher):
         algorithm, salt, hash_final = encoded.split('$', 2)
         return {
             'algorithm': algorithm,
-            'salt': salt,
-            'hash': hash_final,
+            'salt': mask_hash(salt, show=2),
+            'hash': mask_hash(hash_final),
         }
