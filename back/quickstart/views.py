@@ -5,8 +5,14 @@ from django.contrib.auth.models import Group, User
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, parsers, permissions, status, viewsets
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.token_blacklist.models import (
+    BlacklistedToken,
+    OutstandingToken,
+)
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
@@ -16,7 +22,10 @@ from .oauth import (
     OAuthError,
     exchange_github_code,
     exchange_google_code,
+    generate_oauth_state,
     get_or_create_oauth_user,
+    validate_oauth_state,
+    validate_redirect_uri,
 )
 from .serializers import (
     CardSerializer,
@@ -25,12 +34,14 @@ from .serializers import (
     FriendshipSerializer,
     GroupSerializer,
     ProfileSerializer,
+    ProjectPublicSerializer,
     ProjectSerializer,
     RegisterSerializer,
     SoftUserSerializer,
     UserSerializer,
     WireSerializer,
 )
+from .throttles import ImageUploadRateThrottle
 
 
 class UserViewSet(viewsets.ModelViewSet):
@@ -78,6 +89,11 @@ def broadcast_project_event(project: Project, event_type: str, payload: dict):
     )
 
 
+def blacklist_user_tokens(user: User) -> None:
+    for token in OutstandingToken.objects.filter(user=user):
+        BlacklistedToken.objects.get_or_create(token=token)
+
+
 class IsAuthenticatedOrCollabToken(permissions.BasePermission):
     def has_permission(self, request, view):
         if request.user and request.user.is_authenticated:
@@ -90,6 +106,19 @@ class ProjectViewSet(viewsets.ModelViewSet):
     serializer_class = ProjectSerializer
     permission_classes = [IsAuthenticatedOrCollabToken]
     pagination_class = None
+    OWNER_ONLY_FIELDS = {"public", "collaborator_ids", "owner"}
+
+    def get_permissions(self):
+        if self.action == "create":
+            return [permissions.IsAuthenticated()]
+        return [IsAuthenticatedOrCollabToken()]
+
+    def _is_project_owner(self, request, project: Project) -> bool:
+        return bool(
+            request.user
+            and request.user.is_authenticated
+            and project.owner_id == request.user.id
+        )
 
     def get_queryset(self):
         collab_project = _get_collab_project(self.request)
@@ -110,6 +139,17 @@ class ProjectViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
 
+    def update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if not self._is_project_owner(request, instance):
+            if hasattr(request.data, "keys") and self.OWNER_ONLY_FIELDS.intersection(
+                request.data.keys()
+            ):
+                raise PermissionDenied(
+                    "Seul le propriétaire peut modifier ces champs."
+                )
+        return super().update(request, *args, **kwargs)
+
     def perform_update(self, serializer):
         project = serializer.save()
         broadcast_project_event(
@@ -117,6 +157,12 @@ class ProjectViewSet(viewsets.ModelViewSet):
             "project_updated",
             ProjectSerializer(project, context={"request": self.request}).data,
         )
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if not self._is_project_owner(request, instance):
+            raise PermissionDenied("Seul le propriétaire peut supprimer ce projet.")
+        return super().destroy(request, *args, **kwargs)
 
 
 class ProjectScopedMixin:
@@ -142,6 +188,7 @@ class CardViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
     queryset = Card.objects.all()
     serializer_class = CardSerializer
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
+    throttle_classes = [ImageUploadRateThrottle]
 
     def perform_create(self, serializer):
         card = serializer.save()
@@ -197,12 +244,41 @@ class RegisterView(generics.CreateAPIView):
     serializer_class = RegisterSerializer
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+    throttle_scope = "register"
 
 
 class LoginView(TokenObtainPairView):
     serializer_class = EmailOrUsernameTokenObtainPairSerializer
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+    throttle_scope = "login"
+
+
+class LogoutView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        raw_refresh = (request.data.get("refresh") or "").strip()
+        if not raw_refresh:
+            return Response(
+                {"detail": "Paramètre 'refresh' requis."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            token = RefreshToken(raw_refresh)
+            token_user_id = token.get("user_id")
+            if token_user_id is not None and str(token_user_id) != str(request.user.id):
+                return Response(
+                    {"detail": "Token de rafraîchissement invalide."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            token.blacklist()
+        except TokenError:
+            return Response(
+                {"detail": "Token de rafraîchissement invalide ou déjà révoqué."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response({"detail": "Déconnexion réussie."}, status=status.HTTP_200_OK)
 
 
 class MeView(generics.RetrieveUpdateDestroyAPIView):
@@ -212,15 +288,21 @@ class MeView(generics.RetrieveUpdateDestroyAPIView):
     def get_object(self):
         return self.request.user
 
+    def perform_destroy(self, instance):
+        blacklist_user_tokens(instance)
+        instance.delete()
+
 
 class ChangePasswordView(APIView):
     permission_classes = [permissions.IsAuthenticated]
+    throttle_scope = "password_change"
 
     def post(self, request):
         serializer = ChangePasswordSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         request.user.set_password(serializer.validated_data["new_password"])
         request.user.save()
+        blacklist_user_tokens(request.user)
         return Response({"detail": "Mot de passe mis à jour."}, status=status.HTTP_200_OK)
 
 
@@ -235,10 +317,9 @@ class UserSearchView(generics.ListAPIView):
             or self.request.query_params.get("search")
             or ""
         ).strip()
-        qs = User.objects.all().order_by("username")
-        if query:
-            qs = qs.filter(username__icontains=query)
-        return qs[:20]
+        if not query:
+            return User.objects.none()
+        return User.objects.filter(username__icontains=query).order_by("username")[:20]
 
 
 class OAuthProvidersView(APIView):
@@ -264,9 +345,19 @@ class OAuthProvidersView(APIView):
         )
 
 
+class OAuthStateView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_scope = "oauth"
+
+    def get(self, request):
+        return Response({"state": generate_oauth_state()}, status=status.HTTP_200_OK)
+
+
 class OAuthLoginView(APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+    throttle_scope = "oauth"
     provider = ""
 
     def post(self, request):
@@ -275,6 +366,8 @@ class OAuthLoginView(APIView):
             request.data.get("redirect_uri")
             or getattr(settings, "FRONTEND_URL", "http://localhost:5173")
         ).strip()
+        state = request.data.get("state")
+        code_verifier = (request.data.get("code_verifier") or "").strip()
 
         if not code:
             return Response(
@@ -283,10 +376,24 @@ class OAuthLoginView(APIView):
             )
 
         try:
+            redirect_uri = validate_redirect_uri(redirect_uri)
+            if state is not None or getattr(settings, "OAUTH_REQUIRE_STATE", False):
+                validate_oauth_state(state or "")
+
             if self.provider == "google":
-                email, preferred = exchange_google_code(code, redirect_uri)
+                if code_verifier:
+                    email, preferred = exchange_google_code(
+                        code, redirect_uri, code_verifier=code_verifier
+                    )
+                else:
+                    email, preferred = exchange_google_code(code, redirect_uri)
             elif self.provider == "github":
-                email, preferred = exchange_github_code(code, redirect_uri)
+                if code_verifier:
+                    email, preferred = exchange_github_code(
+                        code, redirect_uri, code_verifier=code_verifier
+                    )
+                else:
+                    email, preferred = exchange_github_code(code, redirect_uri)
             else:
                 return Response(
                     {"detail": "Fournisseur OAuth inconnu."},
@@ -455,7 +562,7 @@ class SharedProjectDetailView(APIView):
         project = get_object_or_404(Project, share_token=share_token)
         return Response(
             {
-                "project": ProjectSerializer(project, context={"request": request}).data,
+                "project": ProjectPublicSerializer(project, context={"request": request}).data,
                 "cards": CardSerializer(
                     project.cards.all(), many=True, context={"request": request}
                 ).data,
@@ -487,6 +594,7 @@ class CollabProjectDetailView(APIView):
 
 class SharedProjectCloneView(APIView):
     permission_classes = [permissions.IsAuthenticated]
+    throttle_scope = "clone"
 
     def post(self, request, share_token):
         source = get_object_or_404(Project, share_token=share_token)
@@ -508,17 +616,23 @@ class SharedProjectCloneView(APIView):
 
 
 class UserPublicProjectsView(generics.ListAPIView):
-    serializer_class = ProjectSerializer
+    serializer_class = ProjectPublicSerializer
     permission_classes = [permissions.IsAuthenticated]
     pagination_class = None
 
     def get_queryset(self):
         target_user = get_object_or_404(User, pk=self.kwargs["user_id"])
-        return Project.objects.filter(owner=target_user, public=True).order_by("-updated_at", "-id")
+        return (
+            Project.objects.filter(owner=target_user, public=True)
+            .select_related("owner")
+            .prefetch_related("cards", "wires")
+            .order_by("-updated_at", "-id")
+        )
 
 
 class CopyPublicProjectView(APIView):
     permission_classes = [permissions.IsAuthenticated]
+    throttle_scope = "clone"
 
     def post(self, request, project_id):
         source = get_object_or_404(

@@ -10,8 +10,12 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+from datetime import timedelta
 import os
+import sys
 from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -48,14 +52,46 @@ def _env_list(name: str, default: list[str] | None = None) -> list[str]:
 _load_env_file(BASE_DIR / '.env')
 
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get(
-    'DJANGO_SECRET_KEY',
-    'django-insecure-t55(0_*)fi*_o^_ios%!&(!w34n*g4a%ptw)nhn@iwic64-ll)',
-)
-
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = _env_bool('DJANGO_DEBUG', default=False)
+_RUNNING_TESTS = 'test' in sys.argv
+
+_DEFAULT_INSECURE_SECRET_KEY = (
+    'django-insecure-t55(0_*)fi*_o^_ios%!&(!w34n*g4a%ptw)nhn@iwic64-ll)'
+)
+_INSECURE_SECRET_PLACEHOLDERS = {
+    '',
+    _DEFAULT_INSECURE_SECRET_KEY,
+    'replace-with-a-long-random-secret-key',
+}
+
+
+def resolve_secret_key(
+    debug: bool,
+    env_value: str | None = None,
+    *,
+    running_tests: bool = False,
+) -> str:
+    raw = (
+        env_value
+        if env_value is not None
+        else os.environ.get('DJANGO_SECRET_KEY', '')
+    ).strip()
+    if not debug and not running_tests:
+        if (
+            not raw
+            or raw in _INSECURE_SECRET_PLACEHOLDERS
+            or raw.startswith('django-insecure-')
+        ):
+            raise ImproperlyConfigured(
+                "DJANGO_SECRET_KEY must be set to a secure non-default value when DEBUG=False."
+            )
+        return raw
+    return raw or _DEFAULT_INSECURE_SECRET_KEY
+
+
+# SECURITY WARNING: keep the secret key used in production secret!
+SECRET_KEY = resolve_secret_key(DEBUG, running_tests=_RUNNING_TESTS)
 
 ALLOWED_HOSTS = _env_list('DJANGO_ALLOWED_HOSTS', default=['localhost', '127.0.0.1'])
 
@@ -75,6 +111,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'quickstart',
     'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',
 ]
 
 MIDDLEWARE = [
@@ -189,11 +226,28 @@ MAILERS = {
     },
 }
 
+_PROD_THROTTLE_RATES = {
+    'login': os.environ.get('THROTTLE_LOGIN', '10/min'),
+    'register': os.environ.get('THROTTLE_REGISTER', '5/min'),
+    'oauth': os.environ.get('THROTTLE_OAUTH', '15/min'),
+    'password_change': os.environ.get('THROTTLE_PASSWORD_CHANGE', '5/min'),
+    'clone': os.environ.get('THROTTLE_CLONE', '20/min'),
+    'image_upload': os.environ.get('THROTTLE_IMAGE_UPLOAD', '30/min'),
+}
+
 REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 10,
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
+    ),
+    'DEFAULT_THROTTLE_CLASSES': (
+        'quickstart.throttles.DynamicScopedRateThrottle',
+    ),
+    'DEFAULT_THROTTLE_RATES': (
+        {scope: None for scope in _PROD_THROTTLE_RATES}
+        if _RUNNING_TESTS
+        else _PROD_THROTTLE_RATES
     ),
     **(
         {}
@@ -204,6 +258,14 @@ REST_FRAMEWORK = {
             ),
         }
     ),
+}
+
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': True,
+    'UPDATE_LAST_LOGIN': True,
 }
 
 FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')
@@ -240,7 +302,11 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = not DEBUG
 SECURE_HSTS_PRELOAD = not DEBUG
 
 # Idéalement, en production, définir cette valeur dans les variables d'environnement (.env)
-CUSTOM_PASSWORD_PEPPER = os.environ.get('CUSTOM_PASSWORD_PEPPER', 'UnPoivreTresSecret123!')
+DEFAULT_CUSTOM_PASSWORD_PEPPER = 'UnPoivreTresSecret123!'
+CUSTOM_PASSWORD_PEPPER = os.environ.get(
+    'CUSTOM_PASSWORD_PEPPER',
+    DEFAULT_CUSTOM_PASSWORD_PEPPER,
+)
 
 # OAuth2 providers (optional; enabled automatically when both ID and SECRET are set)
 GOOGLE_OAUTH_CLIENT_ID = os.environ.get('GOOGLE_OAUTH_CLIENT_ID', '')
@@ -248,12 +314,24 @@ GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get('GOOGLE_OAUTH_CLIENT_SECRET', '')
 GITHUB_OAUTH_CLIENT_ID = os.environ.get('GITHUB_OAUTH_CLIENT_ID', '')
 GITHUB_OAUTH_CLIENT_SECRET = os.environ.get('GITHUB_OAUTH_CLIENT_SECRET', '')
 
-# On dit à Django d'utiliser votre classe en premier. 
-# Le reste (les hashers natifs) sert de "fallback" (plan de secours).
+_default_oauth_redirect_uris = [FRONTEND_URL]
+if DEBUG or _RUNNING_TESTS:
+    for _local_origin in ("http://localhost:5173", "http://127.0.0.1:5173"):
+        if _local_origin not in _default_oauth_redirect_uris:
+            _default_oauth_redirect_uris.append(_local_origin)
+
+OAUTH_ALLOWED_REDIRECT_URIS = _env_list(
+    'OAUTH_ALLOWED_REDIRECT_URIS',
+    default=_default_oauth_redirect_uris,
+)
+OAUTH_REQUIRE_STATE = _env_bool('OAUTH_REQUIRE_STATE', default=False)
+
+# Argon2 en priorité pour tous les nouveaux comptes et la migration transparente
+# à la connexion ; CustomSHA256Hasher conservé en dernier recours (fallback).
 PASSWORD_HASHERS = [
-    'quickstart.hashers.CustomSHA256Hasher',
+    'django.contrib.auth.hashers.Argon2PasswordHasher',
     'django.contrib.auth.hashers.PBKDF2PasswordHasher',
     'django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher',
-    'django.contrib.auth.hashers.Argon2PasswordHasher',
     'django.contrib.auth.hashers.BCryptSHA256PasswordHasher',
+    'quickstart.hashers.CustomSHA256Hasher',
 ]

@@ -130,6 +130,32 @@ class ProjectSerializer(serializers.ModelSerializer):
         ]
 
 
+class ProjectPublicSerializer(ProjectSerializer):
+    """Public/read-only project representation excluding collab_token and private fields."""
+
+    class Meta(ProjectSerializer.Meta):
+        fields = [
+            'id',
+            'owner',
+            'owner_info',
+            'title',
+            'description',
+            'public',
+            'theme',
+            'background_color',
+            'background_pattern',
+            'wire_color',
+            'wire_style',
+            'share_token',
+            'updated_at',
+            'cards_count',
+            'wires_count',
+            'preview_cards',
+            'preview_wires',
+        ]
+        read_only_fields = fields
+
+
 MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024
 ALLOWED_IMAGE_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 
@@ -313,15 +339,23 @@ class ProfileSerializer(serializers.ModelSerializer):
 
 
 class ChangePasswordSerializer(serializers.Serializer):
-    old_password = serializers.CharField(write_only=True, required=True)
+    old_password = serializers.CharField(write_only=True, required=False, allow_blank=True)
     new_password = serializers.CharField(write_only=True, required=True)
-
-    def validate_old_password(self, value):
-        user = self.context["request"].user
-        if not user.check_password(value):
-            raise serializers.ValidationError("Mot de passe actuel incorrect.")
-        return value
 
     def validate_new_password(self, value):
         validate_password(value, user=self.context["request"].user)
         return value
+
+    def validate(self, attrs):
+        user = self.context["request"].user
+        if user.has_usable_password():
+            old_password = attrs.get("old_password") or ""
+            if not old_password:
+                raise serializers.ValidationError(
+                    {"old_password": ["Ce champ est obligatoire."]}
+                )
+            if not user.check_password(old_password):
+                raise serializers.ValidationError(
+                    {"old_password": ["Mot de passe actuel incorrect."]}
+                )
+        return attrs
