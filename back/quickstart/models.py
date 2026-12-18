@@ -13,6 +13,7 @@ class Project(models.Model):
     )
     collaborators = models.ManyToManyField(
         User,
+        through='ProjectCollaborator',
         related_name='collaborating_projects',
         blank=True,
     )
@@ -26,7 +27,9 @@ class Project(models.Model):
     wire_color = models.CharField(max_length=32, blank=True, default='')
     wire_style = models.CharField(max_length=16, default='curved')
     share_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    share_enabled = models.BooleanField(default=True)
     collab_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    collab_enabled = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -37,6 +40,38 @@ class Project(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class ProjectCollaborator(models.Model):
+    class Role(models.TextChoices):
+        VIEWER = 'viewer', 'Viewer'
+        EDITOR = 'editor', 'Editor'
+
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name='collaborator_memberships',
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='project_memberships',
+    )
+    role = models.CharField(
+        max_length=16,
+        choices=Role.choices,
+        default=Role.EDITOR,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('project', 'user')
+        indexes = [
+            models.Index(fields=['project', 'role'], name='proj_collab_proj_role_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.user.username} on {self.project.title} ({self.role})"
 
 
 class Card(models.Model):

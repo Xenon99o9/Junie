@@ -4,8 +4,9 @@ from django.contrib.auth.models import Group, User
 from django.contrib.auth.password_validation import validate_password
 from django.db import IntegrityError, transaction
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-from .models import Project, Card, Wire, Friendship
+from .models import Project, ProjectCollaborator, Card, Wire, Friendship
 
 HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 CSS_FUNC_COLOR_RE = re.compile(
@@ -61,16 +62,74 @@ class GroupSerializer(serializers.HyperlinkedModelSerializer):
         fields = ["url", "name"]
 
 
+class CollaboratorRolesField(serializers.Field):
+    """Reads/writes project collaborator roles as [{user_id, username, role}]."""
+
+    def to_representation(self, value):
+        return [
+            {
+                "user_id": m.user_id,
+                "username": m.user.username,
+                "role": m.role,
+            }
+            for m in value.all()
+        ]
+
+    def to_internal_value(self, data):
+        if not isinstance(data, list):
+            raise serializers.ValidationError("Une liste d'objets {user_id, role} est attendue.")
+        valid_roles = {choice[0] for choice in ProjectCollaborator.Role.choices}
+        parsed: dict[int, str] = {}
+        for idx, item in enumerate(data):
+            if not isinstance(item, dict):
+                raise serializers.ValidationError(
+                    f"Élément invalide à l'index {idx} (objet attendu)."
+                )
+            raw_uid = item.get("user_id")
+            if raw_uid is None or isinstance(raw_uid, bool):
+                raise serializers.ValidationError(
+                    f"user_id invalide à l'index {idx}."
+                )
+            try:
+                uid = int(raw_uid)
+            except (TypeError, ValueError) as exc:
+                raise serializers.ValidationError(
+                    f"user_id invalide à l'index {idx}."
+                ) from exc
+            role = item.get("role", ProjectCollaborator.Role.EDITOR)
+            if not isinstance(role, str) or role not in valid_roles:
+                raise serializers.ValidationError(
+                    f"Rôle invalide à l'index {idx} (valeurs autorisées: viewer, editor)."
+                )
+            parsed[uid] = role
+
+        if parsed:
+            existing_ids = set(
+                User.objects.filter(pk__in=parsed.keys()).values_list("pk", flat=True)
+            )
+            missing = [uid for uid in parsed.keys() if uid not in existing_ids]
+            if missing:
+                raise serializers.ValidationError(
+                    f"Utilisateur(s) introuvable(s): {missing}."
+                )
+
+        return list(parsed.items())
+
+
 class ProjectSerializer(serializers.ModelSerializer):
     owner_info = SoftUserSerializer(source='owner', read_only=True)
-    collaborators = SoftUserSerializer(many=True, read_only=True)
+    collaborators = serializers.SerializerMethodField()
+    collaborator_roles = CollaboratorRolesField(
+        source='collaborator_memberships',
+        required=False,
+    )
     collaborator_ids = serializers.PrimaryKeyRelatedField(
-        source='collaborators',
         queryset=User.objects.all(),
         many=True,
         write_only=True,
         required=False,
     )
+    my_role = serializers.SerializerMethodField()
     preview_cards = serializers.SerializerMethodField()
     preview_wires = serializers.SerializerMethodField()
     cards_count = serializers.SerializerMethodField()
@@ -83,7 +142,9 @@ class ProjectSerializer(serializers.ModelSerializer):
             'owner',
             'owner_info',
             'collaborators',
+            'collaborator_roles',
             'collaborator_ids',
+            'my_role',
             'title',
             'description',
             'public',
@@ -93,7 +154,9 @@ class ProjectSerializer(serializers.ModelSerializer):
             'wire_color',
             'wire_style',
             'share_token',
+            'share_enabled',
             'collab_token',
+            'collab_enabled',
             'updated_at',
             'cards_count',
             'wires_count',
@@ -104,6 +167,7 @@ class ProjectSerializer(serializers.ModelSerializer):
             'owner',
             'owner_info',
             'collaborators',
+            'my_role',
             'share_token',
             'collab_token',
             'updated_at',
@@ -112,6 +176,111 @@ class ProjectSerializer(serializers.ModelSerializer):
             'preview_cards',
             'preview_wires',
         ]
+
+    def get_collaborators(self, obj):
+        return [
+            {
+                'id': m.user_id,
+                'username': m.user.username,
+                'role': m.role,
+            }
+            for m in obj.collaborator_memberships.all()
+        ]
+
+    def get_my_role(self, obj):
+        request = self.context.get("request")
+        if request is None:
+            return None
+        user = getattr(request, "user", None)
+        if user and user.is_authenticated and obj.owner_id == user.id:
+            return "owner"
+        collab_token = (request.headers.get("X-Collab-Token") or "").strip()
+        if collab_token and obj.collab_enabled and str(obj.collab_token) == collab_token:
+            return ProjectCollaborator.Role.EDITOR
+        if user and user.is_authenticated:
+            for membership in obj.collaborator_memberships.all():
+                if membership.user_id == user.id:
+                    return membership.role
+        if obj.public:
+            return ProjectCollaborator.Role.VIEWER
+        return None
+
+    def _sync_collaborators(
+        self,
+        project: Project,
+        *,
+        role_entries=None,
+        user_list=None,
+    ) -> None:
+        if role_entries is not None:
+            target_map = {uid: role for uid, role in role_entries}
+            existing = {
+                m.user_id: m
+                for m in ProjectCollaborator.objects.filter(project=project)
+            }
+            to_delete = [uid for uid in existing if uid not in target_map]
+            if to_delete:
+                ProjectCollaborator.objects.filter(
+                    project=project, user_id__in=to_delete
+                ).delete()
+            to_create = []
+            for uid, role in target_map.items():
+                if uid in existing:
+                    if existing[uid].role != role:
+                        existing[uid].role = role
+                        existing[uid].save(update_fields=["role"])
+                else:
+                    to_create.append(
+                        ProjectCollaborator(project=project, user_id=uid, role=role)
+                    )
+            if to_create:
+                ProjectCollaborator.objects.bulk_create(to_create)
+            if hasattr(project, "_prefetched_objects_cache"):
+                project._prefetched_objects_cache.pop("collaborator_memberships", None)
+                project._prefetched_objects_cache.pop("collaborators", None)
+        elif user_list is not None:
+            target_ids = {u.id for u in user_list}
+            existing_ids = set(
+                ProjectCollaborator.objects.filter(project=project).values_list(
+                    "user_id", flat=True
+                )
+            )
+            to_delete = existing_ids - target_ids
+            if to_delete:
+                ProjectCollaborator.objects.filter(
+                    project=project, user_id__in=to_delete
+                ).delete()
+            to_create = [
+                ProjectCollaborator(
+                    project=project,
+                    user_id=uid,
+                    role=ProjectCollaborator.Role.EDITOR,
+                )
+                for uid in (target_ids - existing_ids)
+            ]
+            if to_create:
+                ProjectCollaborator.objects.bulk_create(to_create)
+            if hasattr(project, "_prefetched_objects_cache"):
+                project._prefetched_objects_cache.pop("collaborator_memberships", None)
+                project._prefetched_objects_cache.pop("collaborators", None)
+
+    def create(self, validated_data):
+        role_entries = validated_data.pop("collaborator_memberships", None)
+        user_list = validated_data.pop("collaborator_ids", None)
+        project = super().create(validated_data)
+        self._sync_collaborators(
+            project, role_entries=role_entries, user_list=user_list
+        )
+        return project
+
+    def update(self, instance, validated_data):
+        role_entries = validated_data.pop("collaborator_memberships", None)
+        user_list = validated_data.pop("collaborator_ids", None)
+        project = super().update(instance, validated_data)
+        self._sync_collaborators(
+            project, role_entries=role_entries, user_list=user_list
+        )
+        return project
 
     def validate_background_color(self, value):
         return validate_css_color(value)
@@ -227,17 +396,22 @@ class CardSerializer(serializers.ModelSerializer):
     def validate_project(self, project):
         request = self.context.get("request")
         if request:
-            collab_token = request.headers.get("X-Collab-Token")
-            if collab_token and str(project.collab_token) == collab_token.strip():
+            collab_token = (request.headers.get("X-Collab-Token") or "").strip()
+            if collab_token and project.collab_enabled and str(project.collab_token) == collab_token:
                 return project
-            if (
-                not request.user.is_authenticated
-                or (
-                    project.owner != request.user
-                    and not project.collaborators.filter(pk=request.user.pk).exists()
+            if request.user.is_authenticated:
+                if project.owner_id == request.user.id:
+                    return project
+                membership = (
+                    ProjectCollaborator.objects.filter(project=project, user=request.user)
+                    .only("role")
+                    .first()
                 )
-            ):
-                raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
+                if membership is not None:
+                    if membership.role == ProjectCollaborator.Role.EDITOR:
+                        return project
+                    raise PermissionDenied("Les spectateurs ne peuvent pas modifier ce projet.")
+            raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
         return project
 
     def validate_image(self, image):
@@ -315,17 +489,22 @@ class WireSerializer(serializers.ModelSerializer):
     def validate_project(self, project):
         request = self.context.get("request")
         if request:
-            collab_token = request.headers.get("X-Collab-Token")
-            if collab_token and str(project.collab_token) == collab_token.strip():
+            collab_token = (request.headers.get("X-Collab-Token") or "").strip()
+            if collab_token and project.collab_enabled and str(project.collab_token) == collab_token:
                 return project
-            if (
-                not request.user.is_authenticated
-                or (
-                    project.owner != request.user
-                    and not project.collaborators.filter(pk=request.user.pk).exists()
+            if request.user.is_authenticated:
+                if project.owner_id == request.user.id:
+                    return project
+                membership = (
+                    ProjectCollaborator.objects.filter(project=project, user=request.user)
+                    .only("role")
+                    .first()
                 )
-            ):
-                raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
+                if membership is not None:
+                    if membership.role == ProjectCollaborator.Role.EDITOR:
+                        return project
+                    raise PermissionDenied("Les spectateurs ne peuvent pas modifier ce projet.")
+            raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
         return project
 
     def validate(self, attrs):

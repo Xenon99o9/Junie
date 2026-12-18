@@ -41,6 +41,11 @@ urlpatterns = [
         name="user_public_projects",
     ),
     path(
+        "api/projects/public/",
+        views.PublicProjectsListView.as_view(),
+        name="public_projects",
+    ),
+    path(
         "api/projects/<int:project_id>/copy/",
         views.CopyPublicProjectView.as_view(),
         name="copy_public_project",
