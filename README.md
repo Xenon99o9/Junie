@@ -100,5 +100,5 @@ npm run build
 
 ## Feuille de route / État du projet
 
-- **v1 fonctionnelle** : complète sur `dev` (authentification, gestion de projets, cartes multi-types, personnalisation, clic droit, toolbox/undo, OAuth2, mode invité, partage/clonage, communauté/amis, préloader, collaboration temps réel).
-- **Prochaine étape** : mise en ligne et déploiement production (ticket `#33`).
+- **v1** : publiée sur `main` (tag `v1`) — authentification, gestion de projets, cartes multi-types, personnalisation, clic droit, toolbox/undo, OAuth2, mode invité, partage/clonage, communauté/amis, préloader, collaboration temps réel, export PNG/SVG/JSON et déploiement production.
+- **v1.1** : en cours de développement sur `dev`.
