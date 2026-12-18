@@ -6,7 +6,16 @@ from django.db import IntegrityError, transaction
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
-from .models import Project, ProjectCollaborator, Card, Wire, Friendship
+from .models import (
+    Card,
+    CardComment,
+    CardReaction,
+    Friendship,
+    Project,
+    ProjectCollaborator,
+    ProjectSnapshot,
+    Wire,
+)
 
 HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 CSS_FUNC_COLOR_RE = re.compile(
@@ -300,6 +309,7 @@ class ProjectSerializer(serializers.ModelSerializer):
             {
                 'id': c.id,
                 'card_type': c.card_type,
+                'shape': c.shape,
                 'text': (c.text or '')[:80],
                 'sticker_name': c.sticker_name,
                 'background_color': c.background_color,
@@ -362,13 +372,35 @@ MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024
 ALLOWED_IMAGE_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 
 
+def build_card_reactions_summary(reactions_iterable, user_id: int | None) -> list[dict]:
+    counts: dict[str, int] = {}
+    mine: set[str] = set()
+    for reaction in reactions_iterable:
+        emoji = reaction.emoji
+        counts[emoji] = counts.get(emoji, 0) + 1
+        if user_id is not None and reaction.user_id == user_id:
+            mine.add(emoji)
+    return [
+        {
+            "emoji": emoji,
+            "count": count,
+            "reacted_by_me": emoji in mine,
+        }
+        for emoji, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    ]
+
+
 class CardSerializer(serializers.ModelSerializer):
+    unresolved_comments_count = serializers.SerializerMethodField()
+    reactions = serializers.SerializerMethodField()
+
     class Meta:
         model = Card
         fields = [
             'id',
             'project',
             'card_type',
+            'shape',
             'text',
             'image',
             'image_url',
@@ -391,7 +423,19 @@ class CardSerializer(serializers.ModelSerializer):
             'width',
             'height',
             'index',
+            'unresolved_comments_count',
+            'reactions',
         ]
+        read_only_fields = ['unresolved_comments_count', 'reactions']
+
+    def get_unresolved_comments_count(self, obj):
+        return sum(1 for c in obj.comments.all() if not c.resolved)
+
+    def get_reactions(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None) if request else None
+        user_id = user.id if (user and user.is_authenticated) else None
+        return build_card_reactions_summary(obj.reactions.all(), user_id)
 
     def validate_project(self, project):
         request = self.context.get("request")
@@ -653,3 +697,98 @@ class ChangePasswordSerializer(serializers.Serializer):
                     {"old_password": ["Mot de passe actuel incorrect."]}
                 )
         return attrs
+
+
+class ProjectSnapshotSerializer(serializers.ModelSerializer):
+    created_by_info = SoftUserSerializer(source="created_by", read_only=True)
+    cards_count = serializers.SerializerMethodField()
+    wires_count = serializers.SerializerMethodField()
+    preview_cards = serializers.SerializerMethodField()
+    preview_wires = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProjectSnapshot
+        fields = [
+            "id",
+            "label",
+            "is_auto",
+            "created_by_info",
+            "created_at",
+            "cards_count",
+            "wires_count",
+            "preview_cards",
+            "preview_wires",
+        ]
+        read_only_fields = fields
+
+    def _raw_cards(self, obj) -> list[dict]:
+        data = obj.data_json if isinstance(obj.data_json, dict) else {}
+        cards = data.get("cards")
+        return cards if isinstance(cards, list) else []
+
+    def _raw_wires(self, obj) -> list[dict]:
+        data = obj.data_json if isinstance(obj.data_json, dict) else {}
+        wires = data.get("wires")
+        return wires if isinstance(wires, list) else []
+
+    def get_cards_count(self, obj) -> int:
+        return len(self._raw_cards(obj))
+
+    def get_wires_count(self, obj) -> int:
+        return len(self._raw_wires(obj))
+
+    def get_preview_cards(self, obj) -> list[dict]:
+        raw_cards = [c for c in self._raw_cards(obj) if isinstance(c, dict)]
+        raw_cards.sort(key=lambda c: c.get("index", 0))
+        return [
+            {
+                "id": c.get("id"),
+                "card_type": c.get("card_type", Card.CardType.TEXT),
+                "shape": c.get("shape", Card.CardShape.RECT),
+                "text": (c.get("text") or "")[:80],
+                "sticker_name": c.get("sticker_name", ""),
+                "background_color": c.get("background_color", ""),
+                "border_color": c.get("border_color", ""),
+                "border_radius": c.get("border_radius", 12),
+                "text_color": c.get("text_color", ""),
+                "x": c.get("x", 0.0),
+                "y": c.get("y", 0.0),
+                "width": c.get("width", 120.0),
+                "height": c.get("height", 100.0),
+                "index": c.get("index", 0),
+            }
+            for c in raw_cards[:60]
+        ]
+
+    def get_preview_wires(self, obj) -> list[dict]:
+        raw_wires = [w for w in self._raw_wires(obj) if isinstance(w, dict)]
+        return [
+            {
+                "id": w.get("id"),
+                "fromId": w.get("fromId"),
+                "fromSide": w.get("fromSide", Wire.Side.NORTH),
+                "toId": w.get("toId"),
+                "toSide": w.get("toSide", Wire.Side.NORTH),
+                "color": w.get("color", ""),
+                "style": w.get("style", ""),
+                "arrow_mode": w.get("arrow_mode", "end"),
+            }
+            for w in raw_wires[:80]
+        ]
+
+
+class CardCommentSerializer(serializers.ModelSerializer):
+    author_info = SoftUserSerializer(source="author", read_only=True)
+
+    class Meta:
+        model = CardComment
+        fields = [
+            "id",
+            "card",
+            "author",
+            "author_info",
+            "content",
+            "resolved",
+            "created_at",
+        ]
+        read_only_fields = ["id", "card", "author", "author_info", "resolved", "created_at"]

@@ -50,6 +50,36 @@ urlpatterns = [
         views.CopyPublicProjectView.as_view(),
         name="copy_public_project",
     ),
+    path(
+        "api/projects/<int:project_id>/snapshots/",
+        views.ProjectSnapshotListCreateView.as_view(),
+        name="project_snapshots",
+    ),
+    path(
+        "api/projects/<int:project_id>/snapshots/<int:snap_id>/restore/",
+        views.ProjectSnapshotRestoreView.as_view(),
+        name="project_snapshot_restore",
+    ),
+    path(
+        "api/cards/<int:card_id>/comments/",
+        views.CardCommentListCreateView.as_view(),
+        name="card_comments",
+    ),
+    path(
+        "api/cards/<int:card_id>/comments/<int:comment_id>/",
+        views.CardCommentDeleteView.as_view(),
+        name="card_comment_delete",
+    ),
+    path(
+        "api/cards/<int:card_id>/comments/<int:comment_id>/resolve/",
+        views.CardCommentResolveView.as_view(),
+        name="card_comment_resolve",
+    ),
+    path(
+        "api/cards/<int:card_id>/reactions/",
+        views.CardReactionToggleView.as_view(),
+        name="card_reactions",
+    ),
     path("api/friends/", views.FriendListView.as_view(), name="friend_list"),
     path("api/friends/request/", views.FriendRequestCreateView.as_view(), name="friend_request"),
     path(
