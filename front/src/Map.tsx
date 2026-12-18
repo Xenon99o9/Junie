@@ -16,6 +16,8 @@ import type {
 } from "./types"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
 import { hasStickerDragData, parseStickerDragData } from "./utils/stickerDrag"
+import type { AlignAction, DistributeAction } from "./utils/alignCards"
+import { useI18n } from "./i18nContext"
 
 type CardPositionSnapshot = { id: number; x: number; y: number }
 
@@ -27,7 +29,14 @@ type Props = {
   snapToGrid: boolean
   addCardAt: (cardType: CardType, x: number, y: number) => void
   onAddStickerAt?: (stickerId: string, defaultColor: string, x: number, y: number) => void
+  onDropImageFiles?: (files: File[], coords: { x: number; y: number }) => void
+  onQuickConnectCreateCard?: (fromId: number, fromSide: Side, x: number, y: number) => void
+  onAlignCards: (action: AlignAction) => void
+  onDistributeCards: (action: DistributeAction) => void
   viewportCenterRef?: React.MutableRefObject<(() => { x: number; y: number }) | null>
+  mouseWorldPosRef?: React.MutableRefObject<{ x: number; y: number } | null>
+  autoEditCardId?: number | null
+  onAutoEditConsumed?: () => void
   updateCardsPositions: (positions: CardPositionSnapshot[]) => void
   saveCardsPositions: (
     nextPositions: CardPositionSnapshot[],
@@ -150,7 +159,14 @@ const Map = ({
   snapToGrid,
   addCardAt,
   onAddStickerAt,
+  onDropImageFiles,
+  onQuickConnectCreateCard,
+  onAlignCards,
+  onDistributeCards,
   viewportCenterRef,
+  mouseWorldPosRef,
+  autoEditCardId,
+  onAutoEditConsumed,
   updateCardsPositions,
   saveCardsPositions,
   updateCardText,
@@ -178,12 +194,14 @@ const Map = ({
   onRequestImageUrl,
   onEditingCardChange,
 }: Props) => {
+  const { t } = useI18n()
   const [camera, setCamera] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
   const [draftWire, setDraftWire] = useState<DraftWire>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [lasso, setLasso] = useState<LassoRect>(null)
   const [isStickerDragOver, setIsStickerDragOver] = useState(false)
+  const [isImageDragOver, setIsImageDragOver] = useState(false)
   const suppressNextCardClickRef = useRef(false)
   const suppressNextCanvasClickRef = useRef(false)
 
@@ -330,31 +348,59 @@ const Map = ({
     }
   }, [viewportCenterRef, screenToWorld])
 
+  const hasFileDragData = (dataTransfer: DataTransfer | null) => {
+    if (!dataTransfer || hasStickerDragData(dataTransfer)) return false
+    return Array.from(dataTransfer.types).includes("Files")
+  }
+
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
-    if (!onAddStickerAt || !hasStickerDragData(e.dataTransfer)) return
-    e.preventDefault()
-    e.dataTransfer.dropEffect = "copy"
-    if (!isStickerDragOver) {
-      setIsStickerDragOver(true)
+    if (onAddStickerAt && hasStickerDragData(e.dataTransfer)) {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = "copy"
+      if (!isStickerDragOver) {
+        setIsStickerDragOver(true)
+      }
+      return
+    }
+    if (onDropImageFiles && hasFileDragData(e.dataTransfer)) {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = "copy"
+      if (!isImageDragOver) {
+        setIsImageDragOver(true)
+      }
     }
   }
 
   const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
-    if (e.currentTarget === e.target) {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
       setIsStickerDragOver(false)
+      setIsImageDragOver(false)
     }
   }
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     setIsStickerDragOver(false)
-    if (!onAddStickerAt) return
-    const payload = parseStickerDragData(e.dataTransfer)
-    if (!payload) return
-    e.preventDefault()
-    const world = screenToWorld(e.clientX, e.clientY)
-    const x = snapCoord(world.x, snapToGridRef.current)
-    const y = snapCoord(world.y, snapToGridRef.current)
-    onAddStickerAt(payload.stickerId, payload.defaultColor, x, y)
+    setIsImageDragOver(false)
+
+    if (onAddStickerAt) {
+      const payload = parseStickerDragData(e.dataTransfer)
+      if (payload) {
+        e.preventDefault()
+        const world = screenToWorld(e.clientX, e.clientY)
+        const x = snapCoord(world.x, snapToGridRef.current)
+        const y = snapCoord(world.y, snapToGridRef.current)
+        onAddStickerAt(payload.stickerId, payload.defaultColor, x, y)
+        return
+      }
+    }
+
+    if (onDropImageFiles && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      e.preventDefault()
+      const world = screenToWorld(e.clientX, e.clientY)
+      const x = snapCoord(world.x, snapToGridRef.current)
+      const y = snapCoord(world.y, snapToGridRef.current)
+      onDropImageFiles(Array.from(e.dataTransfer.files), { x, y })
+    }
   }
 
   const blurActiveTextInput = useCallback(() => {
@@ -534,6 +580,77 @@ const Map = ({
     [screenToWorld, addWire],
   )
 
+  const handleStartQuickConnect = useCallback(
+    (cardId: number, side: Side, e: React.PointerEvent) => {
+      e.stopPropagation()
+      if (e.button !== 0) return
+      e.preventDefault()
+
+      const startClientX = e.clientX
+      const startClientY = e.clientY
+      const worldPos = screenToWorld(e.clientX, e.clientY)
+      setDraftWire({
+        fromId: cardId,
+        fromSide: side,
+        currentX: worldPos.x,
+        currentY: worldPos.y,
+      })
+
+      attachWindowPointerDrag(
+        (moveEv) => {
+          const pos = screenToWorld(moveEv.clientX, moveEv.clientY)
+          setDraftWire((prev) => (prev ? { ...prev, currentX: pos.x, currentY: pos.y } : null))
+        },
+        (upEv) => {
+          const target = document.elementFromPoint(upEv.clientX, upEv.clientY) as HTMLElement | null
+          setDraftWire(null)
+
+          if (target && target.dataset.isanchor === "true") {
+            const toId = Number(target.dataset.cardid)
+            const toSide = target.dataset.side as Side
+            if (toId && toId !== cardId) {
+              addWire(cardId, side, toId, toSide)
+            }
+            return
+          }
+
+          const cardEl = target?.closest("[data-cardid]") as HTMLElement | null
+          if (cardEl && cardEl.dataset.cardid) {
+            const toId = Number(cardEl.dataset.cardid)
+            if (toId && toId !== cardId) {
+              const targetCard = cardsRef.current.find((c) => c.id === toId)
+              const dropWorld = screenToWorld(upEv.clientX, upEv.clientY)
+              let bestSide: Side = "w"
+              if (targetCard) {
+                const sides: Side[] = ["n", "s", "e", "w"]
+                let bestDist = Infinity
+                for (const candidate of sides) {
+                  const anchor = getAnchorPosition(targetCard, candidate)
+                  const dist = Math.hypot(anchor.x - dropWorld.x, anchor.y - dropWorld.y)
+                  if (dist < bestDist) {
+                    bestDist = dist
+                    bestSide = candidate
+                  }
+                }
+              }
+              addWire(cardId, side, toId, bestSide)
+            }
+            return
+          }
+
+          const dragDist = Math.hypot(upEv.clientX - startClientX, upEv.clientY - startClientY)
+          if (dragDist >= 24 && onQuickConnectCreateCard) {
+            const dropWorld = screenToWorld(upEv.clientX, upEv.clientY)
+            const x = snapCoord(dropWorld.x, snapToGridRef.current)
+            const y = snapCoord(dropWorld.y, snapToGridRef.current)
+            onQuickConnectCreateCard(cardId, side, x, y)
+          }
+        },
+      )
+    },
+    [screenToWorld, addWire, onQuickConnectCreateCard],
+  )
+
   const handleMapContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
     const worldPos = screenToWorld(e.clientX, e.clientY)
@@ -661,9 +778,17 @@ const Map = ({
         quandPointeurEnfonceSurFond(e)
       }}
       onPointerMove={(e) => {
+        const pos = screenToWorld(e.clientX, e.clientY)
+        if (mouseWorldPosRef) {
+          mouseWorldPosRef.current = pos
+        }
         if (onPointerMoveWorld) {
-          const pos = screenToWorld(e.clientX, e.clientY)
           onPointerMoveWorld(pos.x, pos.y)
+        }
+      }}
+      onPointerLeave={() => {
+        if (mouseWorldPosRef) {
+          mouseWorldPosRef.current = null
         }
       }}
       onContextMenu={handleMapContextMenu}
@@ -680,7 +805,7 @@ const Map = ({
       }}
       style={bgStyle}
       className={`relative w-screen h-screen overflow-hidden bg-base-100 text-base-content touch-none ${
-        isStickerDragOver ? "ring-2 ring-inset ring-primary/50" : ""
+        isStickerDragOver || isImageDragOver ? "ring-4 ring-inset ring-primary/50" : ""
       }`}
     >
       <div
@@ -846,8 +971,11 @@ const Map = ({
             saveCardPositionAndSize={saveCardPositionAndSize}
             mode={mode}
             onStartConnect={handleStartConnect}
+            onStartQuickConnect={handleStartQuickConnect}
             onContextMenu={handleCardContextMenu}
             onEditingCardChange={onEditingCardChange}
+            autoEdit={autoEditCardId === card.id}
+            onAutoEditConsumed={onAutoEditConsumed}
           />
         ))}
 
@@ -879,10 +1007,19 @@ const Map = ({
         onFitToView={fitToView}
       />
 
+      {isImageDragOver && (
+        <div className="fixed inset-4 z-50 rounded-2xl border-2 border-dashed border-primary bg-primary/10 backdrop-blur-[1px] pointer-events-none flex items-center justify-center">
+          <div className="px-5 py-3 rounded-xl bg-base-100/95 shadow-xl border border-primary/40 text-sm font-semibold text-primary">
+            {t("canvas.dropImages")}
+          </div>
+        </div>
+      )}
+
       {contextMenu && (
         <ContextMenu
           menu={contextMenu}
           zoom={zoom}
+          selectedCount={selectedIds.length}
           onClose={() => setContextMenu(null)}
           onAddCardAt={addCardAt}
           onZoomIn={() => adjustZoom(1.2)}
@@ -891,6 +1028,8 @@ const Map = ({
           onDeleteCard={removeCard}
           onChangeZIndex={changeCardZIndex}
           onCustomizeCard={openCardCustomization}
+          onAlignCards={onAlignCards}
+          onDistributeCards={onDistributeCards}
         />
       )}
     </div>

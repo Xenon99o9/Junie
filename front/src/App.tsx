@@ -67,9 +67,11 @@ function App() {
   } | null>(null)
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const [dialog, setDialog] = useState<DialogRequest | null>(null)
+  const [autoEditCardId, setAutoEditCardId] = useState<number | null>(null)
   const toastIdRef = useRef(1)
   const editingCardIdRef = useRef<number | null>(null)
   const viewportCenterRef = useRef<(() => { x: number; y: number }) | null>(null)
+  const mouseWorldPosRef = useRef<{ x: number; y: number } | null>(null)
 
   const showAuthView = !isAuthenticated && (route.kind === "auth" || hasOAuthRedirectParams())
   const modeMenu: "menu" | "canevas" =
@@ -129,7 +131,48 @@ function App() {
     pushToast,
   })
 
-  const { clearRemoteProjectView, setProjects } = data
+  const {
+    clearRemoteProjectView,
+    setProjects,
+    createMindmapChild,
+    createMindmapSibling,
+    quickConnectCreateCard,
+  } = data
+
+  const handleMindmapTab = useCallback(
+    async (cardId: number) => {
+      const createdId = await createMindmapChild(cardId)
+      if (createdId !== null) {
+        setAutoEditCardId(createdId)
+      }
+    },
+    [createMindmapChild],
+  )
+
+  const handleMindmapEnter = useCallback(
+    async (cardId: number) => {
+      const createdId = await createMindmapSibling(cardId)
+      if (createdId !== null) {
+        setAutoEditCardId(createdId)
+      }
+    },
+    [createMindmapSibling],
+  )
+
+  const handleQuickConnectCreateCard = useCallback(
+    (fromId: number, fromSide: "n" | "s" | "e" | "w", x: number, y: number) => {
+      void quickConnectCreateCard(fromId, fromSide, x, y).then((createdId) => {
+        if (createdId !== null) {
+          setAutoEditCardId(createdId)
+        }
+      })
+    },
+    [quickConnectCreateCard],
+  )
+
+  const handleAutoEditConsumed = useCallback(() => {
+    setAutoEditCardId(null)
+  }, [])
 
   const handleRemoteProjectDeleted = useCallback(
     (deletedProjectId: number) => {
@@ -172,6 +215,7 @@ function App() {
   useCanvasShortcuts({
     enabled: modeMenu === "canevas",
     cards: data.cards,
+    wires: data.wires,
     selectedIds,
     selectedWire,
     mode,
@@ -179,6 +223,8 @@ function App() {
     shortcutsOpen,
     searchOpen,
     stylePanelOpen,
+    mouseWorldPosRef,
+    viewportCenterRef,
     setSelectedIds,
     setSelectedWire,
     setMode,
@@ -189,6 +235,12 @@ function App() {
     setToolbarCollapsed,
     handleUndo: data.handleUndo,
     handleRedo: data.handleRedo,
+    copySelectedCards: data.copySelectedCards,
+    hasClipboardCards: data.hasClipboardCards,
+    pasteClipboard: data.pasteClipboard,
+    addImageCardsFromFiles: data.addImageCardsFromFiles,
+    onMindmapTab: handleMindmapTab,
+    onMindmapEnter: handleMindmapEnter,
     duplicateSelectedCards: data.duplicateSelectedCards,
     removeCard: data.removeCard,
     removeWire: data.removeWire,
@@ -426,8 +478,7 @@ function App() {
     )
   }
 
-  const activeSelectedCard =
-    selectedIds.length === 1 ? (data.cards.find((c) => c.id === selectedIds[0]) ?? null) : null
+  const activeSelectedCards = data.cards.filter((c) => selectedIds.includes(c.id))
   const activeSelectedWire = data.wires.find((w) => w.id === selectedWire) ?? null
 
   return (
@@ -470,7 +521,14 @@ function App() {
         snapToGrid={snapToGrid}
         addCardAt={data.addCardAt}
         onAddStickerAt={handleAddStickerAt}
+        onDropImageFiles={(files, coords) => void data.addImageCardsFromFiles(files, coords)}
+        onQuickConnectCreateCard={handleQuickConnectCreateCard}
+        onAlignCards={data.alignSelectedCards}
+        onDistributeCards={data.distributeSelectedCards}
         viewportCenterRef={viewportCenterRef}
+        mouseWorldPosRef={mouseWorldPosRef}
+        autoEditCardId={autoEditCardId}
+        onAutoEditConsumed={handleAutoEditConsumed}
         updateCardsPositions={data.updateCardsPositions}
         saveCardsPositions={data.saveCardsPositions}
         updateCardText={data.updateCardText}
@@ -582,7 +640,7 @@ function App() {
       {stylePanelOpen && data.activeProject && (
         <StylePanel
           project={data.activeProject}
-          selectedCard={activeSelectedCard}
+          selectedCards={activeSelectedCards}
           selectedWire={activeSelectedWire}
           defaultArrowMode={defaultArrowMode}
           onChangeDefaultArrowMode={setDefaultArrowMode}
@@ -591,6 +649,11 @@ function App() {
           onUpdateCard={data.updateCardStyle}
           onPreviewCard={data.previewCardStyle}
           onCommitCard={data.commitCardStyle}
+          onUpdateCardsBulk={data.updateCardsStyleBulk}
+          onPreviewCardsBulk={data.previewCardsBulk}
+          onCommitCardsBulk={data.commitCardsBulk}
+          onAlignCards={data.alignSelectedCards}
+          onDistributeCards={data.distributeSelectedCards}
           onUpdateWire={data.updateWireStyle}
           onPreviewWire={data.previewWireStyle}
           onCommitWire={data.commitWireStyle}

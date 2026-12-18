@@ -69,6 +69,7 @@ export type CollabEvent =
   | { type: "cursor_leave"; payload: { id: string } }
   | { type: "card_created"; payload: Card }
   | { type: "card_updated"; payload: Card }
+  | { type: "cards_bulk_updated"; payload: Card[] | { cards: Card[] } }
   | { type: "card_deleted"; payload: { id: number } }
   | { type: "wire_created"; payload: Wire }
   | { type: "wire_updated"; payload: Wire }

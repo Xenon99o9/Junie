@@ -28,8 +28,11 @@ type Props = {
   ) => void
   mode: Mode
   onStartConnect: (cardId: number, side: Side, e: React.PointerEvent) => void
+  onStartQuickConnect?: (cardId: number, side: Side, e: React.PointerEvent) => void
   onContextMenu: (cardId: number, e: React.MouseEvent) => void
   onEditingCardChange?: (cardId: number | null) => void
+  autoEdit?: boolean
+  onAutoEditConsumed?: () => void
 }
 
 const RESIZE_HANDLES: { dir: Direction; positionClass: string }[] = [
@@ -48,6 +51,13 @@ const CONNECT_ANCHORS: { side: Side; positionClass: string }[] = [
   { side: "s", positionClass: "-bottom-2 left-1/2 -translate-x-1/2" },
   { side: "w", positionClass: "top-1/2 -translate-y-1/2 -left-2" },
   { side: "e", positionClass: "top-1/2 -translate-y-1/2 -right-2" },
+]
+
+const QUICK_CONNECT_HANDLES: { side: Side; positionClass: string }[] = [
+  { side: "n", positionClass: "-top-5 left-1/2 -translate-x-1/2" },
+  { side: "s", positionClass: "-bottom-5 left-1/2 -translate-x-1/2" },
+  { side: "w", positionClass: "top-1/2 -translate-y-1/2 -left-5" },
+  { side: "e", positionClass: "top-1/2 -translate-y-1/2 -right-5" },
 ]
 
 const MIN_CARD_SIZE = 50
@@ -71,17 +81,37 @@ const CardItem = memo(({
   saveCardPositionAndSize,
   mode,
   onStartConnect,
+  onStartQuickConnect,
   onContextMenu,
   onEditingCardChange,
+  autoEdit = false,
+  onAutoEditConsumed,
 }: Props) => {
   const [isEditing, setIsEditing] = useState(false)
   const initialTextRef = useRef(card.text)
+  const latestTextRef = useRef(card.text)
+  const wasEditingRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const editing = isSelected && isEditing
+  const cardType = card.card_type || "text"
+  const isSticker = cardType === "sticker"
+  const hasImage = cardType === "image" || cardType === "image_text"
+  const hasText = cardType === "text" || cardType === "image_text"
+  const editing = isSelected && hasText && (isEditing || autoEdit)
 
   useEffect(() => {
-    if (!editing) return
+    latestTextRef.current = card.text
+  }, [card.text])
+
+  useEffect(() => {
+    if (!editing) {
+      wasEditingRef.current = false
+      return
+    }
+    if (!wasEditingRef.current) {
+      initialTextRef.current = latestTextRef.current || ""
+      wasEditingRef.current = true
+    }
     onEditingCardChange?.(card.id)
     const frame = window.requestAnimationFrame(() => {
       const el = textareaRef.current
@@ -94,10 +124,6 @@ const CardItem = memo(({
       onEditingCardChange?.(null)
     }
   }, [editing, card.id, onEditingCardChange])
-  const cardType = card.card_type || "text"
-  const isSticker = cardType === "sticker"
-  const hasImage = cardType === "image" || cardType === "image_text"
-  const hasText = cardType === "text" || cardType === "image_text"
   const imgSrc = card.image || card.image_url || ""
   const sticker = isSticker ? getStickerById(card.sticker_name) : null
   const StickerIcon = sticker?.icon
@@ -187,6 +213,7 @@ const CardItem = memo(({
 
   return (
     <div
+      data-cardid={card.id}
       onClick={(e) => {
         e.stopPropagation()
         if (mode === "select") {
@@ -217,7 +244,7 @@ const CardItem = memo(({
         boxShadow,
         backgroundColor: !isSticker && card.background_color ? card.background_color : undefined,
       }}
-      className={`absolute -translate-x-1/2 -translate-y-1/2 select-none cursor-grab active:cursor-grabbing ${
+      className={`group absolute -translate-x-1/2 -translate-y-1/2 select-none cursor-grab active:cursor-grabbing ${
         isSticker ? "bg-transparent" : card.background_color ? "" : "bg-secondary"
       }`}
     >
@@ -323,7 +350,7 @@ const CardItem = memo(({
                 onPointerDown={(e) => e.stopPropagation()}
                 onDoubleClick={(e) => e.stopPropagation()}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
+                  if ((e.key === "Enter" && !e.shiftKey) || e.key === "Escape") {
                     e.preventDefault()
                     e.currentTarget.blur()
                   }
@@ -333,6 +360,9 @@ const CardItem = memo(({
                     saveCardText(card.id, e.currentTarget.value, initialTextRef.current)
                   }
                   setIsEditing(false)
+                  if (autoEdit) {
+                    onAutoEditConsumed?.()
+                  }
                 }}
                 style={textStyle}
                 className="w-full h-full bg-transparent text-secondary-content text-center outline-none resize-none overflow-hidden cursor-text select-text"
@@ -370,6 +400,29 @@ const CardItem = memo(({
             onPointerDown={(e) => onStartConnect(card.id, side, e)}
             className={`absolute w-4 h-4 bg-accent border-2 border-base-100 rounded-full cursor-crosshair z-30 hover:scale-125 transition-transform ${positionClass}`}
           />
+        ))}
+
+      {/* Poignées Quick-Connect subtiles (hors mode "connect", au survol ou sélection) */}
+      {mode !== "connect" &&
+        !editing &&
+        onStartQuickConnect &&
+        QUICK_CONNECT_HANDLES.map(({ side, positionClass }) => (
+          <div
+            key={`qc-${side}`}
+            data-side={side}
+            data-cardid={card.id}
+            data-isanchor="true"
+            title="Glisser pour relier ou créer une carte"
+            onPointerDown={(e) => onStartQuickConnect(card.id, side, e)}
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute w-3.5 h-3.5 rounded-full bg-primary/80 hover:bg-primary border-2 border-base-100 shadow-sm cursor-crosshair z-30 flex items-center justify-center transition-all hover:scale-125 ${
+              isSelected
+                ? "opacity-75 group-hover:opacity-100"
+                : "opacity-0 group-hover:opacity-85 hover:!opacity-100"
+            } ${positionClass}`}
+          >
+            <span className="w-1 h-1 rounded-full bg-primary-content pointer-events-none" />
+          </div>
         ))}
     </div>
   )
