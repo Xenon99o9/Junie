@@ -1,5 +1,6 @@
 import math
 import os
+import uuid
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
@@ -8,11 +9,14 @@ from django.contrib.auth.models import Group, User
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Q
+from django.db.models import Count, Prefetch, Q
+from django.db.models.functions import Lower
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, parsers, permissions, status, viewsets
+from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
@@ -24,7 +28,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .consumers import collab_group_name
-from .models import Card, Friendship, Project, Wire
+from .models import Card, Friendship, Project, ProjectCollaborator, Wire
 from .oauth import (
     OAuthError,
     exchange_github_code,
@@ -119,9 +123,76 @@ def _get_collab_project(request) -> Project | None:
     if not token:
         return None
     try:
-        return Project.objects.filter(collab_token=token).first()
+        return Project.objects.filter(collab_token=token, collab_enabled=True).first()
     except Exception:
         return None
+
+
+def _get_project_role(request, project: Project) -> str | None:
+    user = getattr(request, "user", None)
+    if user and user.is_authenticated and project.owner_id == user.id:
+        return "owner"
+    collab_token = (request.headers.get("X-Collab-Token") or "").strip()
+    if collab_token and project.collab_enabled and str(project.collab_token) == collab_token:
+        return ProjectCollaborator.Role.EDITOR
+    if user and user.is_authenticated:
+        membership = (
+            ProjectCollaborator.objects.filter(project=project, user=user)
+            .only("role")
+            .first()
+        )
+        if membership is not None:
+            return membership.role
+    return None
+
+
+def _can_edit_project(request, project: Project) -> bool:
+    return _get_project_role(request, project) in ("owner", ProjectCollaborator.Role.EDITOR)
+
+
+class OptionalPageNumberPagination(PageNumberPagination):
+    """Paginates only when ?page= is present, preserving legacy array responses otherwise."""
+
+    page_size = 20
+    page_size_query_param = "page_size"
+    max_page_size = 50
+
+    def paginate_queryset(self, queryset, request, view=None):
+        if "page" not in request.query_params:
+            return None
+        return super().paginate_queryset(queryset, request, view=view)
+
+
+def _collaborator_memberships_prefetch() -> Prefetch:
+    return Prefetch(
+        "collaborator_memberships",
+        queryset=ProjectCollaborator.objects.select_related("user"),
+    )
+
+
+def _apply_project_search_and_ordering(qs, request):
+    q = (request.query_params.get("q") or "").strip()
+    if q:
+        qs = qs.filter(Q(title__icontains=q) | Q(description__icontains=q))
+
+    ordering = (request.query_params.get("ordering") or "-updated_at").strip()
+    if ordering == "title":
+        qs = qs.order_by(Lower("title"), "id")
+    elif ordering == "-title":
+        qs = qs.order_by(Lower("title").desc(), "-id")
+    elif ordering == "cards_count":
+        qs = qs.annotate(_cards_count=Count("cards", distinct=True)).order_by(
+            "_cards_count", "-updated_at", "-id"
+        )
+    elif ordering == "-cards_count":
+        qs = qs.annotate(_cards_count=Count("cards", distinct=True)).order_by(
+            "-_cards_count", "-updated_at", "-id"
+        )
+    elif ordering == "updated_at":
+        qs = qs.order_by("updated_at", "id")
+    else:
+        qs = qs.order_by("-updated_at", "-id")
+    return qs
 
 
 def broadcast_project_event_by_token(collab_token: str, event_type: str, payload: dict):
@@ -158,11 +229,18 @@ class ProjectViewSet(viewsets.ModelViewSet):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
     permission_classes = [IsAuthenticatedOrCollabToken]
-    pagination_class = None
-    OWNER_ONLY_FIELDS = {"public", "collaborator_ids", "owner"}
+    pagination_class = OptionalPageNumberPagination
+    OWNER_ONLY_FIELDS = {
+        "public",
+        "collaborator_ids",
+        "collaborator_roles",
+        "owner",
+        "share_enabled",
+        "collab_enabled",
+    }
 
     def get_permissions(self):
-        if self.action == "create":
+        if self.action in ("create", "rotate_share_token", "rotate_collab_token"):
             return [permissions.IsAuthenticated()]
         return [IsAuthenticatedOrCollabToken()]
 
@@ -179,25 +257,42 @@ class ProjectViewSet(viewsets.ModelViewSet):
             return (
                 Project.objects.filter(pk=collab_project.pk)
                 .select_related("owner")
-                .prefetch_related("collaborators", "cards", "wires")
+                .prefetch_related(_collaborator_memberships_prefetch(), "cards", "wires")
             )
         if not self.request.user.is_authenticated:
             return Project.objects.none()
-        return (
-            Project.objects.filter(
-                Q(owner=self.request.user) | Q(collaborators=self.request.user)
+
+        user = self.request.user
+        scope = (self.request.query_params.get("scope") or "all").strip().lower()
+        if scope == "mine":
+            base_qs = Project.objects.filter(owner=user)
+        elif scope == "shared":
+            base_qs = Project.objects.filter(collaborators=user).exclude(owner=user)
+        elif scope == "public":
+            base_qs = Project.objects.filter(
+                Q(owner=user) | Q(collaborators=user), public=True
             )
-            .select_related("owner")
-            .prefetch_related("collaborators", "cards", "wires")
+        elif scope == "private":
+            base_qs = Project.objects.filter(
+                Q(owner=user) | Q(collaborators=user), public=False
+            )
+        else:
+            base_qs = Project.objects.filter(Q(owner=user) | Q(collaborators=user))
+
+        qs = (
+            base_qs.select_related("owner")
+            .prefetch_related(_collaborator_memberships_prefetch(), "cards", "wires")
             .distinct()
-            .order_by("-updated_at", "-id")
         )
+        return _apply_project_search_and_ordering(qs, self.request)
 
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
 
     def update(self, request, *args, **kwargs):
         instance = self.get_object()
+        if not _can_edit_project(request, instance):
+            raise PermissionDenied("Les spectateurs ne peuvent pas modifier ce projet.")
         if not self._is_project_owner(request, instance):
             if hasattr(request.data, "keys") and self.OWNER_ONLY_FIELDS.intersection(
                 request.data.keys()
@@ -208,7 +303,14 @@ class ProjectViewSet(viewsets.ModelViewSet):
         return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
+        was_collab_enabled = serializer.instance.collab_enabled
         project = serializer.save()
+        if was_collab_enabled and not project.collab_enabled:
+            broadcast_project_event_by_token(
+                str(project.collab_token),
+                "collab_revoked",
+                {"project_id": project.id, "reason": "collab_disabled"},
+            )
         broadcast_project_event(
             project,
             "project_updated",
@@ -234,6 +336,54 @@ class ProjectViewSet(viewsets.ModelViewSet):
             _delete_image_if_unused(image_name)
         broadcast_project_event_by_token(collab_token, "project_deleted", {"id": project_id})
 
+    @action(detail=True, methods=["post"], url_path="rotate-share-token")
+    def rotate_share_token(self, request, pk=None):
+        project = self.get_object()
+        if not self._is_project_owner(request, project):
+            raise PermissionDenied(
+                "Seul le propriétaire peut régénérer le lien de partage."
+            )
+        project.share_token = uuid.uuid4()
+        project.save(update_fields=["share_token", "updated_at"])
+        return Response(
+            ProjectSerializer(project, context={"request": request}).data,
+            status=status.HTTP_200_OK,
+        )
+
+    @action(detail=True, methods=["post"], url_path="rotate-collab-token")
+    def rotate_collab_token(self, request, pk=None):
+        project = self.get_object()
+        if not self._is_project_owner(request, project):
+            raise PermissionDenied(
+                "Seul le propriétaire peut régénérer le lien de collaboration."
+            )
+        old_token = str(project.collab_token)
+        project.collab_token = uuid.uuid4()
+        project.save(update_fields=["collab_token", "updated_at"])
+        broadcast_project_event_by_token(
+            old_token,
+            "collab_revoked",
+            {"project_id": project.id, "reason": "token_rotated"},
+        )
+        return Response(
+            ProjectSerializer(project, context={"request": request}).data,
+            status=status.HTTP_200_OK,
+        )
+
+
+class PublicProjectsListView(generics.ListAPIView):
+    serializer_class = ProjectPublicSerializer
+    permission_classes = [permissions.AllowAny]
+    pagination_class = OptionalPageNumberPagination
+
+    def get_queryset(self):
+        qs = (
+            Project.objects.filter(public=True)
+            .select_related("owner")
+            .prefetch_related("cards", "wires")
+        )
+        return _apply_project_search_and_ordering(qs, self.request)
+
 
 class ProjectScopedMixin:
     permission_classes = [IsAuthenticatedOrCollabToken]
@@ -253,6 +403,18 @@ class ProjectScopedMixin:
             project_id_int = _parse_int_id(project_id, "project")
             qs = qs.filter(project_id=project_id_int)
         return qs
+
+    def update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if not _can_edit_project(request, instance.project):
+            raise PermissionDenied("Les spectateurs ne peuvent pas modifier ce projet.")
+        return super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if not _can_edit_project(request, instance.project):
+            raise PermissionDenied("Les spectateurs ne peuvent pas modifier ce projet.")
+        return super().destroy(request, *args, **kwargs)
 
 
 class CardViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
@@ -301,6 +463,128 @@ class CardViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
         for wire_id in deleted_wire_ids:
             broadcast_project_event(project, "wire_deleted", {"id": wire_id})
         broadcast_project_event(project, "card_deleted", {"id": card_id})
+
+    @action(detail=False, methods=["patch"], url_path="bulk")
+    def bulk_update(self, request):
+        if not isinstance(request.data, dict):
+            return Response(
+                {"detail": "Le corps de la requête doit être un objet JSON."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if "updates" in request.data:
+            raw_updates = request.data.get("updates")
+        elif "cards" in request.data:
+            raw_updates = request.data.get("cards")
+        else:
+            return Response(
+                {"detail": "Champ 'updates' requis (liste d'objets)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not isinstance(raw_updates, list):
+            return Response(
+                {"updates": ["Une liste de mises à jour est attendue."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if len(raw_updates) > 500:
+            return Response(
+                {"updates": ["Maximum 500 cartes par mise à jour groupée."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not raw_updates:
+            return Response({"cards": []}, status=status.HTTP_200_OK)
+
+        parsed_items: list[tuple[int, dict]] = []
+        card_ids: list[int] = []
+        for idx, item in enumerate(raw_updates):
+            if not isinstance(item, dict):
+                raise ValidationError(
+                    {"updates": [f"Élément invalide à l'index {idx} (objet attendu)."]}
+                )
+            card_id = _parse_int_id(item.get("id"), "id")
+            fields = {k: v for k, v in item.items() if k != "id"}
+            parsed_items.append((card_id, fields))
+            card_ids.append(card_id)
+
+        cards_by_id = {
+            c.id: c
+            for c in Card.objects.select_related("project").filter(pk__in=set(card_ids))
+        }
+        missing_ids = [cid for cid in card_ids if cid not in cards_by_id]
+        if missing_ids:
+            return Response(
+                {"detail": f"Carte(s) introuvable(s): {missing_ids}."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        # Verify edit permissions on every affected project before mutating anything
+        checked_project_ids: set[int] = set()
+        for cid, _ in parsed_items:
+            project = cards_by_id[cid].project
+            if project.id not in checked_project_ids:
+                if not _can_edit_project(request, project):
+                    raise PermissionDenied(
+                        "Vous n'avez pas la permission de modifier une ou plusieurs cartes."
+                    )
+                checked_project_ids.add(project.id)
+
+        affected_projects: dict[int, Project] = {}
+        updated_by_project: dict[int, list[dict]] = {}
+        deleted_from_project: list[tuple[Project, int]] = []
+        unused_images: list[str] = []
+        all_serialized: list[dict] = []
+
+        with transaction.atomic():
+            for cid, fields in parsed_items:
+                card = cards_by_id[cid]
+                old_project = card.project
+                old_image_name = card.image.name if card.image else ""
+                serializer = CardSerializer(
+                    card,
+                    data=fields,
+                    partial=True,
+                    context={"request": request},
+                )
+                serializer.is_valid(raise_exception=True)
+                updated_card = serializer.save()
+                cards_by_id[cid] = updated_card
+
+                new_image_name = updated_card.image.name if updated_card.image else ""
+                if old_image_name and old_image_name != new_image_name:
+                    unused_images.append(old_image_name)
+
+                serialized_card = CardSerializer(
+                    updated_card, context={"request": request}
+                ).data
+                all_serialized.append(serialized_card)
+
+                affected_projects[updated_card.project_id] = updated_card.project
+                updated_by_project.setdefault(updated_card.project_id, []).append(
+                    serialized_card
+                )
+                if old_project.id != updated_card.project_id:
+                    affected_projects[old_project.id] = old_project
+                    deleted_from_project.append((old_project, updated_card.id))
+
+            if affected_projects:
+                Project.objects.filter(pk__in=affected_projects.keys()).update(
+                    updated_at=timezone.now()
+                )
+
+        for image_name in unused_images:
+            _delete_image_if_unused(image_name)
+
+        for old_project, card_id in deleted_from_project:
+            broadcast_project_event(old_project, "card_deleted", {"id": card_id})
+
+        for project_id, cards_data in updated_by_project.items():
+            broadcast_project_event(
+                affected_projects[project_id],
+                "cards_bulk_updated",
+                {"cards": cards_data},
+            )
+
+        return Response({"cards": all_serialized}, status=status.HTTP_200_OK)
 
 
 class WireViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
@@ -863,6 +1147,11 @@ class SharedProjectDetailView(APIView):
             Project.objects.select_related("owner").prefetch_related("cards", "wires"),
             share_token=share_token,
         )
+        if not project.share_enabled:
+            return Response(
+                {"detail": "Le partage de ce projet est désactivé."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         return Response(
             {
                 "project": ProjectPublicSerializer(project, context={"request": request}).data,
@@ -883,10 +1172,15 @@ class CollabProjectDetailView(APIView):
     def get(self, request, collab_token):
         project = get_object_or_404(
             Project.objects.select_related("owner").prefetch_related(
-                "collaborators", "cards", "wires"
+                _collaborator_memberships_prefetch(), "cards", "wires"
             ),
             collab_token=collab_token,
         )
+        if not project.collab_enabled:
+            return Response(
+                {"detail": "La collaboration sur ce projet est désactivée."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         return Response(
             {
                 "project": ProjectSerializer(project, context={"request": request}).data,
@@ -909,6 +1203,11 @@ class SharedProjectCloneView(APIView):
             Project.objects.prefetch_related("cards", "wires"),
             share_token=share_token,
         )
+        if not source.share_enabled:
+            return Response(
+                {"detail": "Le partage de ce projet est désactivé."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         override_data = None
         if request.data:
             if not isinstance(request.data, dict):

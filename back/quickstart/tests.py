@@ -18,7 +18,7 @@ from rest_framework.test import APITestCase
 from back.asgi import application as asgi_application
 from back.settings import _DEFAULT_INSECURE_SECRET_KEY, resolve_secret_key
 from .hashers import CustomSHA256Hasher
-from .models import Card, Friendship, Project, Wire
+from .models import Card, Friendship, Project, ProjectCollaborator, Wire
 
 
 class AuthTests(APITestCase):
@@ -1983,5 +1983,651 @@ class WebsocketHardeningTests(TransactionTestCase):
             self.assertEqual(del_proj_msg["payload"]["id"], project_a.id)
 
             await peer_a.disconnect()
+
+        async_to_sync(scenario)()
+
+
+class BulkCardUpdateTests(APITestCase):
+    """Ticket #96: PATCH /api/cards/bulk/ atomic updates, permissions, and aliases."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="bulk_owner", email="bulk_owner@example.com", password="StrongPassword!2026"
+        )
+        self.editor = User.objects.create_user(
+            username="bulk_editor", email="bulk_editor@example.com", password="StrongPassword!2026"
+        )
+        self.viewer = User.objects.create_user(
+            username="bulk_viewer", email="bulk_viewer@example.com", password="StrongPassword!2026"
+        )
+        self.outsider = User.objects.create_user(
+            username="bulk_outsider", email="bulk_outsider@example.com", password="StrongPassword!2026"
+        )
+        self.project = Project.objects.create(owner=self.owner, title="Bulk Board")
+        ProjectCollaborator.objects.create(
+            project=self.project, user=self.editor, role=ProjectCollaborator.Role.EDITOR
+        )
+        ProjectCollaborator.objects.create(
+            project=self.project, user=self.viewer, role=ProjectCollaborator.Role.VIEWER
+        )
+        self.other_project = Project.objects.create(owner=self.outsider, title="Other Board")
+        self.c1 = Card.objects.create(
+            project=self.project, text="Card 1", x=0, y=0, width=100, height=100, index=1
+        )
+        self.c2 = Card.objects.create(
+            project=self.project, text="Card 2", x=50, y=50, width=100, height=100, index=2
+        )
+        self.other_card = Card.objects.create(
+            project=self.other_project, text="Secret", x=0, y=0, width=100, height=100, index=1
+        )
+
+    def test_bulk_update_with_updates_and_cards_alias_and_touches_updated_at(self):
+        self.client.force_authenticate(user=self.owner)
+        old_updated_at = self.project.updated_at
+
+        res = self.client.patch(
+            "/api/cards/bulk/",
+            {
+                "updates": [
+                    {"id": self.c1.id, "x": 120.5, "y": 240.0, "text": "Moved 1"},
+                    {"id": self.c2.id, "x": 300.0, "y": 400.0, "index": 5},
+                ]
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res.data["cards"]), 2)
+        self.c1.refresh_from_db()
+        self.c2.refresh_from_db()
+        self.project.refresh_from_db()
+        self.assertEqual(self.c1.x, 120.5)
+        self.assertEqual(self.c1.text, "Moved 1")
+        self.assertEqual(self.c2.x, 300.0)
+        self.assertEqual(self.c2.index, 5)
+        self.assertGreaterEqual(self.project.updated_at, old_updated_at)
+
+        # Also supports 'cards' alias
+        res_alias = self.client.patch(
+            "/api/cards/bulk/",
+            {"cards": [{"id": self.c1.id, "x": 10.0}]},
+            format="json",
+        )
+        self.assertEqual(res_alias.status_code, status.HTTP_200_OK)
+        self.c1.refresh_from_db()
+        self.assertEqual(self.c1.x, 10.0)
+
+    def test_bulk_update_permissions_editor_collab_token_viewer_and_outsider(self):
+        # Editor collaborator succeeds
+        self.client.force_authenticate(user=self.editor)
+        res_editor = self.client.patch(
+            "/api/cards/bulk/",
+            {"updates": [{"id": self.c1.id, "x": 77.0}]},
+            format="json",
+        )
+        self.assertEqual(res_editor.status_code, status.HTTP_200_OK)
+
+        # Collab token succeeds when collab_enabled=True
+        self.client.force_authenticate(user=None)
+        res_token = self.client.patch(
+            "/api/cards/bulk/",
+            {"updates": [{"id": self.c2.id, "y": 88.0}]},
+            format="json",
+            HTTP_X_COLLAB_TOKEN=str(self.project.collab_token),
+        )
+        self.assertEqual(res_token.status_code, status.HTTP_200_OK)
+
+        # Viewer collaborator rejected with 403
+        self.client.force_authenticate(user=self.viewer)
+        res_viewer = self.client.patch(
+            "/api/cards/bulk/",
+            {"updates": [{"id": self.c1.id, "x": 999.0}]},
+            format="json",
+        )
+        self.assertEqual(res_viewer.status_code, status.HTTP_403_FORBIDDEN)
+        self.c1.refresh_from_db()
+        self.assertEqual(self.c1.x, 77.0)
+
+        # Owner trying to include outsider's card in batch -> 403 and atomic (c1 untouched)
+        self.client.force_authenticate(user=self.owner)
+        res_cross = self.client.patch(
+            "/api/cards/bulk/",
+            {
+                "updates": [
+                    {"id": self.c1.id, "x": 555.0},
+                    {"id": self.other_card.id, "x": 555.0},
+                ]
+            },
+            format="json",
+        )
+        self.assertEqual(res_cross.status_code, status.HTTP_403_FORBIDDEN)
+        self.c1.refresh_from_db()
+        self.assertEqual(self.c1.x, 77.0)
+
+    def test_bulk_update_rolls_back_atomically_on_validation_error(self):
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.patch(
+            "/api/cards/bulk/",
+            {
+                "updates": [
+                    {"id": self.c1.id, "text": "Should rollback"},
+                    {"id": self.c2.id, "opacity": 99.0},  # invalid opacity > 1.0
+                ]
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.c1.refresh_from_db()
+        self.assertEqual(self.c1.text, "Card 1")
+
+
+class BulkCardUpdateWebsocketTests(TransactionTestCase):
+    """Ticket #96: PATCH /api/cards/bulk/ broadcasts a single grouped cards_bulk_updated event."""
+
+    def test_bulk_update_broadcasts_single_grouped_ws_event(self):
+        from rest_framework.test import APIClient
+
+        owner = User.objects.create_user(
+            username="ws_bulk_owner", email="ws_bulk@example.com", password="StrongPassword!2026"
+        )
+        project = Project.objects.create(owner=owner, title="WS Bulk Board")
+        c1 = Card.objects.create(project=project, text="A", x=0, y=0, width=100, height=100, index=1)
+        c2 = Card.objects.create(project=project, text="B", x=10, y=10, width=100, height=100, index=2)
+
+        api_client = APIClient()
+        api_client.force_authenticate(user=owner)
+
+        async def scenario():
+            peer = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project.collab_token}/?name=Peer",
+                headers=[(b"origin", b"http://localhost:5173")],
+            )
+            self.assertTrue((await peer.connect())[0])
+            await peer.receive_json_from()  # initial presence
+
+            res = await sync_to_async(api_client.patch)(
+                "/api/cards/bulk/",
+                {
+                    "updates": [
+                        {"id": c1.id, "x": 100.0},
+                        {"id": c2.id, "y": 200.0},
+                    ]
+                },
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+
+            event = await peer.receive_json_from()
+            self.assertEqual(event["type"], "cards_bulk_updated")
+            self.assertEqual(len(event["payload"]["cards"]), 2)
+            ids = {c["id"] for c in event["payload"]["cards"]}
+            self.assertEqual(ids, {c1.id, c2.id})
+            # Must be a single grouped event (no duplicate per-card events)
+            self.assertTrue(await peer.receive_nothing(timeout=0.1))
+
+            await peer.disconnect()
+
+        async_to_sync(scenario)()
+
+
+class ProjectSearchFilterPaginationTests(APITestCase):
+    """Ticket #98: Project search, scope filters, sorting, optional pagination & /api/projects/public/."""
+
+    def setUp(self):
+        self.alice = User.objects.create_user(
+            username="p_alice", email="p_alice@example.com", password="StrongPassword!2026"
+        )
+        self.bob = User.objects.create_user(
+            username="p_bob", email="p_bob@example.com", password="StrongPassword!2026"
+        )
+        self.p1 = Project.objects.create(
+            owner=self.alice, title="Alpha Roadmap", description="Q1 planning", public=True
+        )
+        self.p2 = Project.objects.create(
+            owner=self.alice, title="Beta Notes", description="Secret architecture", public=False
+        )
+        self.p3 = Project.objects.create(
+            owner=self.bob, title="Gamma Shared", description="Shared alpha board", public=False
+        )
+        ProjectCollaborator.objects.create(
+            project=self.p3, user=self.alice, role=ProjectCollaborator.Role.EDITOR
+        )
+        self.p4 = Project.objects.create(
+            owner=self.bob, title="Delta Community", description="Public inspiration", public=True
+        )
+
+        # Add cards so cards_count ordering is deterministic: p2 (3), p1 (1), p3 (0)
+        Card.objects.create(project=self.p1, text="1", x=0, y=0, width=100, height=100, index=1)
+        for i in range(3):
+            Card.objects.create(project=self.p2, text=str(i), x=0, y=0, width=100, height=100, index=i)
+
+    def test_search_scope_and_ordering(self):
+        self.client.force_authenticate(user=self.alice)
+
+        # Default: plain array (backward compatible), all accessible projects (p1, p2, p3)
+        res_all = self.client.get("/api/projects/")
+        self.assertEqual(res_all.status_code, status.HTTP_200_OK)
+        self.assertIsInstance(res_all.data, list)
+        self.assertEqual({p["id"] for p in res_all.data}, {self.p1.id, self.p2.id, self.p3.id})
+
+        # Search ?q=alpha matches p1 (title) and p3 (description), case-insensitive
+        res_q = self.client.get("/api/projects/?q=ALPHA")
+        self.assertEqual({p["id"] for p in res_q.data}, {self.p1.id, self.p3.id})
+
+        # Scope filters
+        res_mine = self.client.get("/api/projects/?scope=mine")
+        self.assertEqual({p["id"] for p in res_mine.data}, {self.p1.id, self.p2.id})
+
+        res_shared = self.client.get("/api/projects/?scope=shared")
+        self.assertEqual([p["id"] for p in res_shared.data], [self.p3.id])
+
+        res_public = self.client.get("/api/projects/?scope=public")
+        self.assertEqual([p["id"] for p in res_public.data], [self.p1.id])
+
+        res_private = self.client.get("/api/projects/?scope=private")
+        self.assertEqual({p["id"] for p in res_private.data}, {self.p2.id, self.p3.id})
+
+        # Ordering by title and -title
+        res_title = self.client.get("/api/projects/?ordering=title")
+        self.assertEqual([p["id"] for p in res_title.data], [self.p1.id, self.p2.id, self.p3.id])
+
+        res_title_desc = self.client.get("/api/projects/?ordering=-title")
+        self.assertEqual([p["id"] for p in res_title_desc.data], [self.p3.id, self.p2.id, self.p1.id])
+
+        # Ordering by cards_count and -cards_count
+        res_cards_desc = self.client.get("/api/projects/?ordering=-cards_count")
+        self.assertEqual([p["id"] for p in res_cards_desc.data], [self.p2.id, self.p1.id, self.p3.id])
+
+        res_cards_asc = self.client.get("/api/projects/?ordering=cards_count")
+        self.assertEqual([p["id"] for p in res_cards_asc.data], [self.p3.id, self.p1.id, self.p2.id])
+
+    def test_optional_pagination_and_public_projects_discovery(self):
+        self.client.force_authenticate(user=self.alice)
+        res_page = self.client.get("/api/projects/?ordering=title&page=1&page_size=2")
+        self.assertEqual(res_page.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_page.data["count"], 3)
+        self.assertEqual(len(res_page.data["results"]), 2)
+        self.assertIsNotNone(res_page.data["next"])
+        self.assertEqual([p["id"] for p in res_page.data["results"]], [self.p1.id, self.p2.id])
+
+        # Public discovery endpoint works anonymously and never exposes collab_token
+        self.client.force_authenticate(user=None)
+        res_pub = self.client.get("/api/projects/public/?ordering=title")
+        self.assertEqual(res_pub.status_code, status.HTTP_200_OK)
+        self.assertIsInstance(res_pub.data, list)
+        self.assertEqual([p["id"] for p in res_pub.data], [self.p1.id, self.p4.id])
+        for item in res_pub.data:
+            self.assertNotIn("collab_token", item)
+            self.assertNotIn("collaborators", item)
+            self.assertNotIn("collaborator_roles", item)
+
+        # Public discovery search + pagination
+        res_pub_page = self.client.get("/api/projects/public/?q=inspiration&page=1&page_size=10")
+        self.assertEqual(res_pub_page.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_pub_page.data["count"], 1)
+        self.assertEqual(res_pub_page.data["results"][0]["id"], self.p4.id)
+
+
+class CollaborativeAccessControlTests(APITestCase):
+    """Ticket #99: viewer/editor roles, my_role, share_enabled/collab_enabled, token rotation."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="acl_owner", email="acl_owner@example.com", password="StrongPassword!2026"
+        )
+        self.editor = User.objects.create_user(
+            username="acl_editor", email="acl_editor@example.com", password="StrongPassword!2026"
+        )
+        self.viewer = User.objects.create_user(
+            username="acl_viewer", email="acl_viewer@example.com", password="StrongPassword!2026"
+        )
+        self.project = Project.objects.create(owner=self.owner, title="ACL Board")
+        self.c1 = Card.objects.create(
+            project=self.project, text="C1", x=0, y=0, width=100, height=100, index=1
+        )
+        self.c2 = Card.objects.create(
+            project=self.project, text="C2", x=120, y=0, width=100, height=100, index=2
+        )
+        self.wire = Wire.objects.create(
+            project=self.project, fromId=self.c1.id, fromSide="e", toId=self.c2.id, toSide="w"
+        )
+
+    def test_collaborator_roles_crud_and_my_role(self):
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.patch(
+            f"/api/projects/{self.project.id}/",
+            {
+                "collaborator_roles": [
+                    {"user_id": self.editor.id, "role": "editor"},
+                    {"user_id": self.viewer.id, "role": "viewer"},
+                ]
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["my_role"], "owner")
+        self.assertTrue(res.data["share_enabled"])
+        self.assertTrue(res.data["collab_enabled"])
+        roles_by_id = {c["id"]: c["role"] for c in res.data["collaborators"]}
+        self.assertEqual(roles_by_id, {self.editor.id: "editor", self.viewer.id: "viewer"})
+
+        # Check my_role for editor & viewer
+        self.client.force_authenticate(user=self.editor)
+        res_ed = self.client.get(f"/api/projects/{self.project.id}/")
+        self.assertEqual(res_ed.data["my_role"], "editor")
+
+        self.client.force_authenticate(user=self.viewer)
+        res_vw = self.client.get(f"/api/projects/{self.project.id}/")
+        self.assertEqual(res_vw.data["my_role"], "viewer")
+
+        # Backward compatible collaborator_ids preserves existing roles
+        self.client.force_authenticate(user=self.owner)
+        res_ids = self.client.patch(
+            f"/api/projects/{self.project.id}/",
+            {"collaborator_ids": [self.viewer.id]},
+            format="json",
+        )
+        self.assertEqual(res_ids.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [(c["id"], c["role"]) for c in res_ids.data["collaborators"]],
+            [(self.viewer.id, "viewer")],
+        )
+
+    def test_viewer_gets_403_on_all_rest_mutations_but_can_read(self):
+        ProjectCollaborator.objects.create(
+            project=self.project, user=self.viewer, role=ProjectCollaborator.Role.VIEWER
+        )
+        self.client.force_authenticate(user=self.viewer)
+
+        # Reads succeed
+        self.assertEqual(self.client.get(f"/api/projects/{self.project.id}/").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/cards/?project={self.project.id}").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/wires/?project={self.project.id}").status_code, 200)
+
+        # Mutations all return 403
+        self.assertEqual(
+            self.client.patch(f"/api/projects/{self.project.id}/", {"title": "Hacked"}, format="json").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(f"/api/projects/{self.project.id}/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/cards/",
+                {"project": self.project.id, "text": "Nope", "x": 0, "y": 0, "width": 100, "height": 100, "index": 3},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.patch(f"/api/cards/{self.c1.id}/", {"text": "Nope"}, format="json").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(f"/api/cards/{self.c1.id}/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.patch(
+                "/api/cards/bulk/",
+                {"updates": [{"id": self.c1.id, "x": 50.0}]},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/wires/",
+                {"project": self.project.id, "fromId": self.c1.id, "fromSide": "s", "toId": self.c2.id, "toSide": "n"},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.patch(f"/api/wires/{self.wire.id}/", {"label": "Nope"}, format="json").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.delete(f"/api/wires/{self.wire.id}/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_share_token_rotation_and_share_enabled_toggle(self):
+        ProjectCollaborator.objects.create(
+            project=self.project, user=self.editor, role=ProjectCollaborator.Role.EDITOR
+        )
+        old_share_token = str(self.project.share_token)
+
+        # Non-owner cannot rotate share token or toggle share_enabled
+        self.client.force_authenticate(user=self.editor)
+        self.assertEqual(
+            self.client.post(f"/api/projects/{self.project.id}/rotate-share-token/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/projects/{self.project.id}/", {"share_enabled": False}, format="json"
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Owner rotates share token
+        self.client.force_authenticate(user=self.owner)
+        res_rot = self.client.post(f"/api/projects/{self.project.id}/rotate-share-token/")
+        self.assertEqual(res_rot.status_code, status.HTTP_200_OK)
+        new_share_token = str(res_rot.data["share_token"])
+        self.assertNotEqual(old_share_token, new_share_token)
+
+        # Old share URL 404, new share URL 200
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get(f"/api/shared/{old_share_token}/").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/shared/{new_share_token}/").status_code, 200)
+
+        # Disable share_enabled -> 403 on detail and clone
+        self.client.force_authenticate(user=self.owner)
+        self.client.patch(
+            f"/api/projects/{self.project.id}/", {"share_enabled": False}, format="json"
+        )
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get(f"/api/shared/{new_share_token}/").status_code, 403)
+        self.client.force_authenticate(user=self.editor)
+        self.assertEqual(
+            self.client.post(f"/api/shared/{new_share_token}/clone/", {}, format="json").status_code,
+            403,
+        )
+
+    def test_collab_enabled_false_rejects_collab_detail_and_header(self):
+        token = str(self.project.collab_token)
+        self.client.force_authenticate(user=self.owner)
+        self.client.patch(
+            f"/api/projects/{self.project.id}/", {"collab_enabled": False}, format="json"
+        )
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get(f"/api/collab/{token}/").status_code, 403)
+        self.assertEqual(
+            self.client.patch(
+                f"/api/cards/{self.c1.id}/",
+                {"text": "Blocked"},
+                format="json",
+                HTTP_X_COLLAB_TOKEN=token,
+            ).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+
+class CollabV2AndRevocationWebsocketTests(TransactionTestCase):
+    """Tickets #99 & #100: collab token rotation/revocation WS disconnect, viewer WS guard, selection_change & viewport_change."""
+
+    def test_rotate_collab_token_and_disable_collab_disconnects_ws_clients(self):
+        from rest_framework.test import APIClient
+
+        owner = User.objects.create_user(
+            username="ws_rot_owner", email="ws_rot@example.com", password="StrongPassword!2026"
+        )
+        project = Project.objects.create(owner=owner, title="Revocable Board")
+        old_token = str(project.collab_token)
+        api_client = APIClient()
+        api_client.force_authenticate(user=owner)
+
+        async def scenario():
+            headers = [(b"origin", b"http://localhost:5173")]
+            peer = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{old_token}/?name=Guest",
+                headers=headers,
+            )
+            self.assertTrue((await peer.connect())[0])
+            await peer.receive_json_from()  # presence
+
+            # Rotate collab token -> active client receives collab_revoked and disconnects
+            res_rot = await sync_to_async(api_client.post)(
+                f"/api/projects/{project.id}/rotate-collab-token/"
+            )
+            self.assertEqual(res_rot.status_code, status.HTTP_200_OK)
+            new_token = str(res_rot.data["collab_token"])
+            self.assertNotEqual(old_token, new_token)
+
+            revoked_msg = await peer.receive_json_from()
+            self.assertEqual(revoked_msg["type"], "collab_revoked")
+            self.assertEqual(revoked_msg["payload"]["reason"], "token_rotated")
+            close_frame = await peer.receive_output(timeout=1)
+            self.assertEqual(close_frame["type"], "websocket.close")
+            self.assertEqual(close_frame["code"], 4403)
+
+            # Reconnect with new token works
+            peer2 = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{new_token}/?name=Guest2",
+                headers=headers,
+            )
+            self.assertTrue((await peer2.connect())[0])
+            await peer2.receive_json_from()  # presence
+
+            # Setting collab_enabled=False broadcasts collab_revoked and disconnects
+            res_disable = await sync_to_async(api_client.patch)(
+                f"/api/projects/{project.id}/",
+                {"collab_enabled": False},
+                format="json",
+            )
+            self.assertEqual(res_disable.status_code, status.HTTP_200_OK)
+            revoked2 = await peer2.receive_json_from()
+            self.assertEqual(revoked2["type"], "collab_revoked")
+            self.assertEqual(revoked2["payload"]["reason"], "collab_disabled")
+            close_frame2 = await peer2.receive_output(timeout=1)
+            self.assertEqual(close_frame2["type"], "websocket.close")
+            self.assertEqual(close_frame2["code"], 4403)
+
+            # New connection rejected while collab_enabled=False
+            rejected = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{new_token}/?name=Blocked",
+                headers=headers,
+            )
+            connected, close_code = await rejected.connect()
+            self.assertFalse(connected)
+            self.assertEqual(close_code, 4403)
+
+        async_to_sync(scenario)()
+
+    def test_selection_change_viewport_change_and_viewer_ws_permissions(self):
+        from rest_framework_simplejwt.tokens import AccessToken
+
+        owner = User.objects.create_user(
+            username="ws_v2_owner", email="ws_v2_owner@example.com", password="StrongPassword!2026"
+        )
+        viewer = User.objects.create_user(
+            username="ws_v2_viewer", email="ws_v2_viewer@example.com", password="StrongPassword!2026"
+        )
+        project = Project.objects.create(owner=owner, title="Collab v2 Board")
+        ProjectCollaborator.objects.create(
+            project=project, user=viewer, role=ProjectCollaborator.Role.VIEWER
+        )
+        viewer_jwt = str(AccessToken.for_user(viewer))
+
+        async def scenario():
+            headers = [(b"origin", b"http://localhost:5173")]
+            alice = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project.collab_token}/?name=Alice",
+                headers=headers,
+            )
+            bob_viewer = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project.collab_token}/?name=BobViewer&token={viewer_jwt}",
+                headers=headers,
+            )
+            self.assertTrue((await alice.connect())[0])
+            await alice.receive_json_from()
+            self.assertTrue((await bob_viewer.connect())[0])
+            await alice.receive_json_from()
+            await bob_viewer.receive_json_from()
+
+            # Editor sends valid selection_change -> viewer receives it
+            await alice.send_json_to(
+                {"type": "selection_change", "cardIds": [1, 2, 3], "editingCardId": 2}
+            )
+            sel_msg = await bob_viewer.receive_json_from()
+            self.assertEqual(sel_msg["type"], "selection_change")
+            self.assertEqual(sel_msg["payload"]["name"], "Alice")
+            self.assertEqual(sel_msg["payload"]["cardIds"], [1, 2, 3])
+            self.assertEqual(sel_msg["payload"]["editingCardId"], 2)
+            self.assertIn("sender_channel", sel_msg["payload"])
+            self.assertIn("color", sel_msg["payload"])
+
+            # Invalid selection_change payloads are ignored (>200 items, bools, strings)
+            await alice.send_json_to(
+                {"type": "selection_change", "cardIds": list(range(201)), "editingCardId": None}
+            )
+            await alice.send_json_to(
+                {"type": "selection_change", "cardIds": [True], "editingCardId": None}
+            )
+            await alice.send_json_to(
+                {"type": "selection_change", "cardIds": [1], "editingCardId": "bad"}
+            )
+            self.assertTrue(await bob_viewer.receive_nothing(timeout=0.1))
+
+            # Viewer sends selection_change with editingCardId -> editingCardId stripped to None
+            await bob_viewer.send_json_to(
+                {"type": "selection_change", "cardIds": [1], "editingCardId": 1}
+            )
+            vw_sel = await alice.receive_json_from()
+            self.assertEqual(vw_sel["type"], "selection_change")
+            self.assertEqual(vw_sel["payload"]["cardIds"], [1])
+            self.assertIsNone(vw_sel["payload"]["editingCardId"])
+
+            # Viewer can send viewport_change; rapid second viewport_change is throttled
+            await bob_viewer.send_json_to(
+                {"type": "viewport_change", "x": 120.5, "y": -40, "zoom": 1.25}
+            )
+            await bob_viewer.send_json_to(
+                {"type": "viewport_change", "x": 999, "y": 999, "zoom": 2.0}
+            )
+            vp_msg = await alice.receive_json_from()
+            self.assertEqual(vp_msg["type"], "viewport_change")
+            self.assertEqual(vp_msg["payload"]["x"], 120.5)
+            self.assertEqual(vp_msg["payload"]["y"], -40.0)
+            self.assertEqual(vp_msg["payload"]["zoom"], 1.25)
+            self.assertIn("sender_channel", vp_msg["payload"])
+            self.assertTrue(await alice.receive_nothing(timeout=0.04))
+
+            # Invalid viewport_change (zoom <= 0 or bool) ignored
+            await alice.send_json_to(
+                {"type": "viewport_change", "x": 0, "y": 0, "zoom": 0}
+            )
+            await alice.send_json_to(
+                {"type": "viewport_change", "x": True, "y": 0, "zoom": 1}
+            )
+            self.assertTrue(await bob_viewer.receive_nothing(timeout=0.1))
+
+            # Viewer attempting WS mutation event receives error and does not broadcast
+            await bob_viewer.send_json_to({"type": "card_update", "id": 1, "text": "Hack"})
+            err_msg = await bob_viewer.receive_json_from()
+            self.assertEqual(err_msg["type"], "error")
+            self.assertTrue(await alice.receive_nothing(timeout=0.1))
+
+            await alice.disconnect()
+            await bob_viewer.disconnect()
 
         async_to_sync(scenario)()
