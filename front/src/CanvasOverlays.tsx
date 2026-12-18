@@ -72,7 +72,7 @@ const CanvasOverlays = ({
   return (
     <>
       {isCollabView || collabParticipants.length > 1 ? (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-300 px-4 py-1.5 text-xs font-medium text-emerald-900 shadow-lg">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-300 px-4 py-1.5 text-xs font-medium text-emerald-900 shadow-lg">
           <span
             className={`w-2 h-2 rounded-full ${
               collabConnected
@@ -93,7 +93,7 @@ const CanvasOverlays = ({
           )}
         </div>
       ) : isSharedView ? (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-indigo-100 border border-indigo-300 px-4 py-1.5 text-xs font-medium text-indigo-900 shadow-lg">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 rounded-full bg-indigo-100 border border-indigo-300 px-4 py-1.5 text-xs font-medium text-indigo-900 shadow-lg">
           <span>{t("shared.banner")}</span>
           <button
             type="button"
@@ -105,7 +105,7 @@ const CanvasOverlays = ({
         </div>
       ) : (
         isGuest && (
-          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 rounded-full bg-amber-100 border border-amber-300 px-4 py-1.5 text-xs font-medium text-amber-900 shadow-lg">
+          <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 rounded-full bg-amber-100 border border-amber-300 px-4 py-1.5 text-xs font-medium text-amber-900 shadow-lg">
             <span>{t("guest.bannerShort")}</span>
             <button
               type="button"
@@ -236,7 +236,7 @@ const CanvasOverlays = ({
       </div>
 
       {!isLocalOnly && saveStatus !== "idle" && (
-        <div className="fixed bottom-4 left-4 z-30 flex items-center gap-1.5 rounded-full bg-base-100/95 backdrop-blur border border-base-300 px-3 py-1.5 text-xs font-medium shadow-md">
+        <div className="fixed bottom-14 left-3 z-30 flex items-center gap-1.5 rounded-full bg-base-100/95 backdrop-blur border border-base-300 px-3 py-1.5 text-xs font-medium shadow-md">
           {saveStatus === "saving" && (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />

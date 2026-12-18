@@ -69,6 +69,7 @@ function App() {
   const [dialog, setDialog] = useState<DialogRequest | null>(null)
   const toastIdRef = useRef(1)
   const editingCardIdRef = useRef<number | null>(null)
+  const viewportCenterRef = useRef<(() => { x: number; y: number }) | null>(null)
 
   const showAuthView = !isAuthenticated && (route.kind === "auth" || hasOAuthRedirectParams())
   const modeMenu: "menu" | "canevas" =
@@ -213,7 +214,22 @@ function App() {
     }
   }, [isAuthenticated])
 
-  const { resetSessionData, saveCardImageUrl } = data
+  const { resetSessionData, saveCardImageUrl, addSticker } = data
+
+  const handleAddStickerAtCenter = useCallback(
+    (stickerId: string, defaultColor: string) => {
+      const center = viewportCenterRef.current?.()
+      void addSticker(stickerId, defaultColor, center)
+    },
+    [addSticker],
+  )
+
+  const handleAddStickerAt = useCallback(
+    (stickerId: string, defaultColor: string, x: number, y: number) => {
+      void addSticker(stickerId, defaultColor, { x, y })
+    },
+    [addSticker],
+  )
 
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
@@ -453,6 +469,8 @@ function App() {
         toggleCardSelection={toggleCardSelection}
         snapToGrid={snapToGrid}
         addCardAt={data.addCardAt}
+        onAddStickerAt={handleAddStickerAt}
+        viewportCenterRef={viewportCenterRef}
         updateCardsPositions={data.updateCardsPositions}
         saveCardsPositions={data.saveCardsPositions}
         updateCardText={data.updateCardText}
@@ -482,7 +500,10 @@ function App() {
       />
 
       <ToolBar
+        projectTitle={data.activeProject?.title || "Junie"}
+        onRenameProject={(nextTitle) => data.updateProjectStyle({ title: nextTitle })}
         addCard={data.addCard}
+        onAddSticker={handleAddStickerAtCenter}
         mode={mode}
         setMode={setMode}
         clearSelection={() => setSelectedIds([])}
@@ -537,6 +558,9 @@ function App() {
         onRedo={data.handleRedo}
         shareToken={!data.isLocalOnly ? data.activeProject?.share_token : undefined}
         collabToken={!data.isLocalOnly ? data.activeProject?.collab_token : undefined}
+        collabParticipants={collabParticipants}
+        collabConnected={collabConnected}
+        collabStatus={collabStatus}
       />
 
       {searchOpen && (
@@ -570,7 +594,7 @@ function App() {
           onUpdateWire={data.updateWireStyle}
           onPreviewWire={data.previewWireStyle}
           onCommitWire={data.commitWireStyle}
-          onAddSticker={(stickerId, defaultColor) => void data.addSticker(stickerId, defaultColor)}
+          onAddSticker={handleAddStickerAtCenter}
         />
       )}
 

@@ -925,7 +925,7 @@ export function useProjectData({
   )
 
   const addSticker = useCallback(
-    async (stickerId: string, defaultColor: string) => {
+    async (stickerId: string, defaultColor: string, coords?: { x: number; y: number }) => {
       if (activeProjectId === null) return
       const payload = {
         project: activeProjectId,
@@ -933,8 +933,8 @@ export function useProjectData({
         sticker_name: stickerId,
         background_color: defaultColor,
         text: "",
-        x: 0,
-        y: 0,
+        x: coords?.x ?? 0,
+        y: coords?.y ?? 0,
         width: 96,
         height: 96,
         index: 15,

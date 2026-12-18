@@ -28,6 +28,7 @@ import {
   STICKERS,
 } from "./stickers"
 import { useI18n } from "./i18nContext"
+import StickerGrid from "./StickerGrid"
 
 interface StylePanelProps {
   project: Projet
@@ -189,7 +190,7 @@ export default function StylePanel({
 
   return (
     <aside
-      className="fixed top-4 right-4 z-40 w-80 max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl bg-base-100 text-base-content shadow-2xl border border-base-300 p-4 space-y-5"
+      className="fixed top-16 right-3 z-40 w-80 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-2xl bg-base-100/95 backdrop-blur-md text-base-content shadow-2xl border border-base-300 p-4 space-y-5"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
@@ -770,19 +771,7 @@ export default function StylePanel({
         <h4 className="text-xs font-semibold uppercase tracking-wide opacity-70">
           {t("style.stickers")} ({STICKERS.length})
         </h4>
-        <div className="grid grid-cols-5 gap-1.5">
-          {STICKERS.map(({ id, label, icon: Icon, defaultColor }) => (
-            <button
-              key={id}
-              type="button"
-              title={`Ajouter sticker : ${label}`}
-              onClick={() => onAddSticker(id, defaultColor)}
-              className="btn btn-ghost btn-sm h-10 p-1 flex items-center justify-center border border-base-300 hover:border-primary"
-            >
-              <Icon className="w-5 h-5" style={{ color: defaultColor }} />
-            </button>
-          ))}
-        </div>
+        <StickerGrid onAddSticker={onAddSticker} hint={t("toolbar.stickerHint")} />
       </section>
     </aside>
   )

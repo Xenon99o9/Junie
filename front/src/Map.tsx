@@ -15,6 +15,7 @@ import type {
   WireStyle,
 } from "./types"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
+import { hasStickerDragData, parseStickerDragData } from "./utils/stickerDrag"
 
 type CardPositionSnapshot = { id: number; x: number; y: number }
 
@@ -25,6 +26,8 @@ type Props = {
   toggleCardSelection: (id: number, shiftKey: boolean) => void
   snapToGrid: boolean
   addCardAt: (cardType: CardType, x: number, y: number) => void
+  onAddStickerAt?: (stickerId: string, defaultColor: string, x: number, y: number) => void
+  viewportCenterRef?: React.MutableRefObject<(() => { x: number; y: number }) | null>
   updateCardsPositions: (positions: CardPositionSnapshot[]) => void
   saveCardsPositions: (
     nextPositions: CardPositionSnapshot[],
@@ -146,6 +149,8 @@ const Map = ({
   toggleCardSelection,
   snapToGrid,
   addCardAt,
+  onAddStickerAt,
+  viewportCenterRef,
   updateCardsPositions,
   saveCardsPositions,
   updateCardText,
@@ -178,6 +183,7 @@ const Map = ({
   const [draftWire, setDraftWire] = useState<DraftWire>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [lasso, setLasso] = useState<LassoRect>(null)
+  const [isStickerDragOver, setIsStickerDragOver] = useState(false)
   const suppressNextCardClickRef = useRef(false)
   const suppressNextCanvasClickRef = useRef(false)
 
@@ -309,6 +315,47 @@ const Map = ({
     }),
     [],
   )
+
+  useEffect(() => {
+    if (!viewportCenterRef) return
+    viewportCenterRef.current = () => {
+      const world = screenToWorld(window.innerWidth / 2, window.innerHeight / 2)
+      return {
+        x: snapCoord(world.x, snapToGridRef.current),
+        y: snapCoord(world.y, snapToGridRef.current),
+      }
+    }
+    return () => {
+      viewportCenterRef.current = null
+    }
+  }, [viewportCenterRef, screenToWorld])
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!onAddStickerAt || !hasStickerDragData(e.dataTransfer)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = "copy"
+    if (!isStickerDragOver) {
+      setIsStickerDragOver(true)
+    }
+  }
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget === e.target) {
+      setIsStickerDragOver(false)
+    }
+  }
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    setIsStickerDragOver(false)
+    if (!onAddStickerAt) return
+    const payload = parseStickerDragData(e.dataTransfer)
+    if (!payload) return
+    e.preventDefault()
+    const world = screenToWorld(e.clientX, e.clientY)
+    const x = snapCoord(world.x, snapToGridRef.current)
+    const y = snapCoord(world.y, snapToGridRef.current)
+    onAddStickerAt(payload.stickerId, payload.defaultColor, x, y)
+  }
 
   const blurActiveTextInput = useCallback(() => {
     const active = document.activeElement
@@ -606,6 +653,9 @@ const Map = ({
   return (
     <div
       onDragStart={(e) => e.preventDefault()}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       onPointerDown={(e) => {
         setContextMenu(null)
         quandPointeurEnfonceSurFond(e)
@@ -629,7 +679,9 @@ const Map = ({
         setSelectedWire(null)
       }}
       style={bgStyle}
-      className="relative w-screen h-screen overflow-hidden bg-base-100 text-base-content touch-none"
+      className={`relative w-screen h-screen overflow-hidden bg-base-100 text-base-content touch-none ${
+        isStickerDragOver ? "ring-2 ring-inset ring-primary/50" : ""
+      }`}
     >
       <div
         style={{

@@ -143,6 +143,9 @@ export function useCanvasShortcuts({
         } else if (key === "n") {
           event.preventDefault()
           void addCard("text")
+        } else if (key === "i") {
+          event.preventDefault()
+          void addCard("image")
         } else if (key === "g") {
           event.preventDefault()
           const next = !snapToGrid
