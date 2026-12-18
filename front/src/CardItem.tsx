@@ -45,29 +45,42 @@ type Props = {
   onAutoEditConsumed?: () => void
 }
 
-const RESIZE_HANDLES: { dir: Direction; positionClass: string }[] = [
-  { dir: "n", positionClass: "-top-1 left-1/2 -translate-x-1/2 cursor-ns-resize" },
-  { dir: "s", positionClass: "-bottom-1 left-1/2 -translate-x-1/2 cursor-ns-resize" },
-  { dir: "w", positionClass: "top-1/2 -translate-y-1/2 -left-1 cursor-ew-resize" },
-  { dir: "e", positionClass: "top-1/2 -translate-y-1/2 -right-1 cursor-ew-resize" },
-  { dir: "nw", positionClass: "-top-1 -left-1 cursor-nwse-resize" },
-  { dir: "ne", positionClass: "-top-1 -right-1 cursor-nesw-resize" },
-  { dir: "sw", positionClass: "-bottom-1 -left-1 cursor-nesw-resize" },
-  { dir: "se", positionClass: "-bottom-1 -right-1 cursor-nwse-resize" },
+const RESIZE_HANDLES: {
+  dir: Direction
+  cursorClass: string
+  posStyle: React.CSSProperties
+  translate: string
+}[] = [
+  { dir: "n", cursorClass: "cursor-ns-resize", posStyle: { top: 0, left: "50%" }, translate: "translate(-50%, -50%)" },
+  { dir: "s", cursorClass: "cursor-ns-resize", posStyle: { bottom: 0, left: "50%" }, translate: "translate(-50%, 50%)" },
+  { dir: "w", cursorClass: "cursor-ew-resize", posStyle: { top: "50%", left: 0 }, translate: "translate(-50%, -50%)" },
+  { dir: "e", cursorClass: "cursor-ew-resize", posStyle: { top: "50%", right: 0 }, translate: "translate(50%, -50%)" },
+  { dir: "nw", cursorClass: "cursor-nwse-resize", posStyle: { top: 0, left: 0 }, translate: "translate(-50%, -50%)" },
+  { dir: "ne", cursorClass: "cursor-nesw-resize", posStyle: { top: 0, right: 0 }, translate: "translate(50%, -50%)" },
+  { dir: "sw", cursorClass: "cursor-nesw-resize", posStyle: { bottom: 0, left: 0 }, translate: "translate(-50%, 50%)" },
+  { dir: "se", cursorClass: "cursor-nwse-resize", posStyle: { bottom: 0, right: 0 }, translate: "translate(50%, 50%)" },
 ]
 
-const CONNECT_ANCHORS: { side: Side; positionClass: string }[] = [
-  { side: "n", positionClass: "-top-2 left-1/2 -translate-x-1/2" },
-  { side: "s", positionClass: "-bottom-2 left-1/2 -translate-x-1/2" },
-  { side: "w", positionClass: "top-1/2 -translate-y-1/2 -left-2" },
-  { side: "e", positionClass: "top-1/2 -translate-y-1/2 -right-2" },
+const CONNECT_ANCHORS: {
+  side: Side
+  posStyle: React.CSSProperties
+  translate: string
+}[] = [
+  { side: "n", posStyle: { top: 0, left: "50%" }, translate: "translate(-50%, -50%)" },
+  { side: "s", posStyle: { bottom: 0, left: "50%" }, translate: "translate(-50%, 50%)" },
+  { side: "w", posStyle: { top: "50%", left: 0 }, translate: "translate(-50%, -50%)" },
+  { side: "e", posStyle: { top: "50%", right: 0 }, translate: "translate(50%, -50%)" },
 ]
 
-const QUICK_CONNECT_HANDLES: { side: Side; positionClass: string }[] = [
-  { side: "n", positionClass: "-top-5 left-1/2 -translate-x-1/2" },
-  { side: "s", positionClass: "-bottom-5 left-1/2 -translate-x-1/2" },
-  { side: "w", positionClass: "top-1/2 -translate-y-1/2 -left-5" },
-  { side: "e", positionClass: "top-1/2 -translate-y-1/2 -right-5" },
+const QUICK_CONNECT_HANDLES: {
+  side: Side
+  getPosStyle: (offset: number) => React.CSSProperties
+  translate: string
+}[] = [
+  { side: "n", getPosStyle: (offset) => ({ top: `${-offset}px`, left: "50%" }), translate: "translate(-50%, -50%)" },
+  { side: "s", getPosStyle: (offset) => ({ bottom: `${-offset}px`, left: "50%" }), translate: "translate(-50%, 50%)" },
+  { side: "w", getPosStyle: (offset) => ({ top: "50%", left: `${-offset}px` }), translate: "translate(-50%, -50%)" },
+  { side: "e", getPosStyle: (offset) => ({ top: "50%", right: `${-offset}px` }), translate: "translate(50%, -50%)" },
 ]
 
 const MIN_CARD_SIZE = 50
@@ -158,6 +171,8 @@ const CardItem = memo(({
   const borderRadius = isSticker ? 12 : (card.border_radius ?? 12)
   const borderWidth = isSticker ? 1 : (card.border_width ?? 2)
   const boxShadow = isSticker ? "none" : CARD_SHADOW_CSS[card.shadow || "md"]
+  const invScale = 1 / Math.max(zoom, 0.1)
+  const quickConnectOffset = 20 * invScale
 
   const handleResize = (dir: Direction, e: React.PointerEvent) => {
     e.stopPropagation()
@@ -260,8 +275,9 @@ const CardItem = memo(({
         borderRadius: `${borderRadius}px`,
         boxShadow,
         backgroundColor: !isSticker && card.background_color ? card.background_color : undefined,
+        WebkitTouchCallout: "none",
       }}
-      className={`group absolute -translate-x-1/2 -translate-y-1/2 select-none ${
+      className={`group absolute -translate-x-1/2 -translate-y-1/2 select-none touch-none ${
         readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
       } ${
         isSticker ? "bg-transparent" : card.background_color ? "" : "bg-secondary"
@@ -398,16 +414,22 @@ const CardItem = memo(({
           </div>
         )}
 
-        {isSelected &&
-          !readOnly &&
-          RESIZE_HANDLES.map(({ dir, positionClass }) => (
-            <div
-              key={dir}
-              onPointerDown={(e) => handleResize(dir, e)}
-              className={`absolute w-3 h-3 bg-base-100 border-2 border-primary rounded-full ${positionClass}`}
-            />
-          ))}
       </div>
+
+      {isSelected &&
+        !readOnly &&
+        RESIZE_HANDLES.map(({ dir, cursorClass, posStyle, translate }) => (
+          <div
+            key={dir}
+            onPointerDown={(e) => handleResize(dir, e)}
+            style={{
+              ...posStyle,
+              transform: `${translate} scale(${invScale})`,
+              transformOrigin: "center",
+            }}
+            className={`absolute w-3.5 h-3.5 bg-base-100 border-2 border-primary rounded-full z-30 shadow-xs ${cursorClass}`}
+          />
+        ))}
 
       {/* Indicateur de sélection / édition distante (Collaboration v2) */}
       {primaryRemoteSelector && (
@@ -421,8 +443,14 @@ const CardItem = memo(({
             className="pointer-events-none absolute -inset-0.5 z-20"
           />
           <div
-            style={{ backgroundColor: primaryRemoteSelector.color }}
-            className="pointer-events-none absolute -top-6 left-0 z-30 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white shadow-md whitespace-nowrap"
+            style={{
+              backgroundColor: primaryRemoteSelector.color,
+              bottom: `calc(100% + ${6 * invScale}px)`,
+              left: 0,
+              transform: `scale(${invScale})`,
+              transformOrigin: "bottom left",
+            }}
+            className="pointer-events-none absolute z-30 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white shadow-md whitespace-nowrap"
           >
             {primaryRemoteSelector.isEditing && (
               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
@@ -442,14 +470,19 @@ const CardItem = memo(({
       {/* Pastilles de connexion (visibles uniquement en mode "connect") */}
       {!readOnly &&
         mode === "connect" &&
-        CONNECT_ANCHORS.map(({ side, positionClass }) => (
+        CONNECT_ANCHORS.map(({ side, posStyle, translate }) => (
           <div
             key={side}
             data-side={side}
             data-cardid={card.id}
             data-isanchor="true"
             onPointerDown={(e) => onStartConnect(card.id, side, e)}
-            className={`absolute w-4 h-4 bg-accent border-2 border-base-100 rounded-full cursor-crosshair z-30 hover:scale-125 transition-transform ${positionClass}`}
+            style={{
+              ...posStyle,
+              transform: `${translate} scale(${invScale})`,
+              transformOrigin: "center",
+            }}
+            className="absolute w-4 h-4 bg-accent border-2 border-base-100 rounded-full cursor-crosshair z-30 hover:scale-125 transition-transform"
           />
         ))}
 
@@ -458,7 +491,7 @@ const CardItem = memo(({
         mode !== "connect" &&
         !editing &&
         onStartQuickConnect &&
-        QUICK_CONNECT_HANDLES.map(({ side, positionClass }) => (
+        QUICK_CONNECT_HANDLES.map(({ side, getPosStyle, translate }) => (
           <div
             key={`qc-${side}`}
             data-side={side}
@@ -467,11 +500,16 @@ const CardItem = memo(({
             title={t("card.quickConnectHint")}
             onPointerDown={(e) => onStartQuickConnect(card.id, side, e)}
             onClick={(e) => e.stopPropagation()}
+            style={{
+              ...getPosStyle(quickConnectOffset),
+              transform: `${translate} scale(${invScale})`,
+              transformOrigin: "center",
+            }}
             className={`absolute w-3.5 h-3.5 rounded-full bg-primary/80 hover:bg-primary border-2 border-base-100 shadow-sm cursor-crosshair z-30 flex items-center justify-center transition-all hover:scale-125 ${
               isSelected
                 ? "opacity-75 group-hover:opacity-100"
                 : "opacity-0 group-hover:opacity-85 hover:!opacity-100"
-            } ${positionClass}`}
+            }`}
           >
             <span className="w-1 h-1 rounded-full bg-primary-content pointer-events-none" />
           </div>
