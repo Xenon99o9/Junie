@@ -1,183 +1,89 @@
-# Déploiement de Junie sur un VPS (Ubuntu / Debian)
+# Déploiement de Junie sur un VPS (Docker Compose)
 
-Ce guide explique comment déployer la branche `main` de **Junie** sur un VPS Linux avec :
-- **Daphne** (systemd) pour servir l'API Django et les WebSockets de collaboration sur `127.0.0.1:8000` ;
-- **Caddy** (recommandé, HTTPS automatique via Let's Encrypt) ou **Nginx** en reverse proxy pour servir le build React (`front/dist`), `/static/`, `/media/`, `/api/` et `/ws/`.
+Ce guide explique comment déployer **Junie** en production sur un VPS Linux en **3 étapes** grâce à Docker Compose :
+- **Caddy** : sert le build React (SPA), `/static/`, `/media/`, reverse-proxy `/api/`, `/ws/` et `/admin/`, et gère automatiquement les certificats HTTPS Let's Encrypt ;
+- **Backend Django + Daphne (ASGI)** : exécute automatiquement les migrations et `collectstatic` au démarrage ;
+- **PostgreSQL 16** (`db`) et **Redis 7** (`redis`) : base de données relationnelle persistante et channel layer WebSockets pour la collaboration temps réel.
 
 ---
 
-## 1. Prérequis sur le VPS
+## Prérequis
 
-1. Un VPS Ubuntu 22.04+ ou Debian 12+ avec accès SSH (`sudo`).
+1. Un VPS Ubuntu 22.04+ ou Debian 12+ avec **Docker** et le plugin **Docker Compose** installés (`docker compose version`).
 2. Un nom de domaine avec un enregistrement DNS **A** pointant vers l'IP publique du VPS (ex. `junie.example.com`).
-3. Pare-feu ouvert sur les ports `22` (SSH), `80` (HTTP) et `443` (HTTPS) :
-
-```bash
-sudo ufw allow OpenSSH
-sudo ufw allow 80
-sudo ufw allow 443
-sudo ufw enable
-```
+3. Pare-feu ouvert sur les ports `22` (SSH), `80` (HTTP) et `443` (HTTPS / HTTP3).
 
 ---
 
-## 2. Installer les paquets système
+## Déploiement en 3 étapes
+
+### 1. Cloner le dépôt et initialiser `.env`
 
 ```bash
-sudo apt update && sudo apt upgrade -y
-sudo apt install -y git python3 python3-venv python3-pip curl caddy
+git clone -b main https://github.com/Xenon99o9/Junie.git /opt/junie
+cd /opt/junie
+./deploy/init-env.sh
 ```
 
-Installer Node.js 20+ (nécessaire pour builder le frontend Vite) :
+`deploy/init-env.sh` crée `.env` depuis `.env.prod.example` et génère automatiquement des secrets aléatoires forts pour `POSTGRES_PASSWORD`, `DJANGO_SECRET_KEY` et `CUSTOM_PASSWORD_PEPPER`.
+
+Éditez `.env` pour renseigner votre nom de domaine (et, si souhaité, vos clés OAuth Google/GitHub) :
 
 ```bash
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-sudo apt install -y nodejs
-```
-
----
-
-## 3. Cloner le dépôt (branche `main`)
-
-```bash
-sudo mkdir -p /var/www/junie
-sudo chown "$USER":"$USER" /var/www/junie
-git clone -b main https://github.com/Xenon99o9/Junie.git /var/www/junie
-cd /var/www/junie
-```
-
----
-
-## 4. Configurer le backend Django
-
-### Créer l'environnement virtuel et installer les dépendances
-
-```bash
-python3 -m venv /var/www/junie/.venv
-source /var/www/junie/.venv/bin/activate
-pip install --upgrade pip
-pip install -r /var/www/junie/back/requirements.txt
-```
-
-### Créer le fichier `.env` de production
-
-```bash
-cp /var/www/junie/back/.env.example /var/www/junie/back/.env
-```
-
-Générer deux clés aléatoires (une pour `DJANGO_SECRET_KEY`, une pour `CUSTOM_PASSWORD_PEPPER`) :
-
-```bash
-python3 -c "import secrets; print(secrets.token_urlsafe(50))"
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-```
-
-Éditer `/var/www/junie/back/.env` et renseigner :
-
-```env
-DJANGO_DEBUG=False
-DJANGO_SECRET_KEY=<clé-générée-1>
-DJANGO_ALLOWED_HOSTS=votre-domaine.com
-FRONTEND_URL=https://votre-domaine.com
-CUSTOM_PASSWORD_PEPPER=<clé-générée-2>
+nano .env
+# Renseigner : DOMAIN=votre-domaine.com
 ```
 
 > [!IMPORTANT]
 > Ne modifiez jamais `CUSTOM_PASSWORD_PEPPER` une fois des comptes utilisateurs créés, sinon les mots de passe existants ne pourront plus être vérifiés.
 
-### Migrer la base et collecter les fichiers statiques
+### 2. Démarrer la stack Docker Compose
 
 ```bash
-cd /var/www/junie/back
-/var/www/junie/.venv/bin/python manage.py migrate
-/var/www/junie/.venv/bin/python manage.py collectstatic --noinput
-/var/www/junie/.venv/bin/python manage.py check --deploy
+docker compose up -d --build
 ```
 
-Optionnel : créer un compte administrateur pour `/admin/` :
+Au premier démarrage :
+- `db` (PostgreSQL 16) et `redis` (Redis 7) démarrent et passent en état `healthy` ;
+- `backend` applique automatiquement `migrate --noinput` et `collectstatic --noinput`, puis lance Daphne sur le port `8000` ;
+- `caddy` construit le frontend React (Node 22 multi-stage), obtient automatiquement le certificat Let's Encrypt pour `${DOMAIN}` et expose le site en HTTPS.
+
+Optionnel — créer un compte superutilisateur pour `/admin/` :
 
 ```bash
-/var/www/junie/.venv/bin/python manage.py createsuperuser
+docker compose exec backend python manage.py createsuperuser
 ```
 
-Créer le dossier `media` et ajuster les droits pour `www-data` :
+### 3. Vérifier et mettre à jour
+
+Vérifier que l'API répond :
 
 ```bash
-mkdir -p /var/www/junie/back/media
-sudo chown -R www-data:www-data /var/www/junie/back/media /var/www/junie/back/staticfiles /var/www/junie/back/db.sqlite3
-sudo chmod 600 /var/www/junie/back/.env
-sudo chown www-data:www-data /var/www/junie/back/.env
+curl -fsS "https://votre-domaine.com/api/health/"
+docker compose ps
 ```
 
----
-
-## 5. Builder le frontend
-
-Sur un seul domaine (recommandé), **aucun fichier `.env` frontend n'est nécessaire** : en build production, `front/src/fetch.ts` utilise automatiquement `https://<domaine>/api/` et `wss://<domaine>/ws/`.
+Pour déployer une nouvelle version par la suite (pull fast-forward, rebuild et contrôle `/api/health/`) :
 
 ```bash
-cd /var/www/junie/front
-npm ci
-npm run build
+./deploy/update.sh
 ```
 
 ---
 
-## 6. Lancer le backend en service systemd (Daphne)
+## Note sur PostgreSQL, Redis et les sauvegardes
+
+- **Base de données (PostgreSQL 16)** : les données sont stockées dans le volume Docker persistant `postgres_data`. Le backend s'y connecte via `DATABASE_URL` (`postgres://junie:<POSTGRES_PASSWORD>@db:5432/junie`).
+- **Temps réel (Redis 7)** : le service `redis` alimente le channel layer Django Channels via `REDIS_URL=redis://redis:6379/0` pour synchroniser les WebSockets (`/ws/`) de manière fiable.
+- **Médias & certificats** : les images uploadées sont persistées dans `media_data`, les fichiers statiques dans `static_data` et les certificats Let's Encrypt dans `caddy_data`.
+- **Sauvegarde recommandée** (ex. via un cron quotidien) :
 
 ```bash
-sudo cp /var/www/junie/deploy/junie-backend.service /etc/systemd/system/junie-backend.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now junie-backend
-sudo systemctl status junie-backend
-```
-
-Pour voir les logs en direct :
-
-```bash
-sudo journalctl -u junie-backend -f
+docker compose exec -T db pg_dump -U junie junie | gzip > "backup-junie-$(date +%F).sql.gz"
 ```
 
 ---
 
-## 7. Configurer le reverse proxy HTTPS
+## Alternative bare-metal (sans Docker)
 
-### Option A : Caddy (recommandé, HTTPS automatique)
-
-1. Copier et adapter le `Caddyfile` (remplacer `votre-domaine.com`) :
-
-```bash
-sudo cp /var/www/junie/deploy/Caddyfile /etc/caddy/Caddyfile
-sudo nano /etc/caddy/Caddyfile
-```
-
-2. Recharger Caddy :
-
-```bash
-sudo caddy validate --config /etc/caddy/Caddyfile
-sudo systemctl reload caddy
-```
-
-Caddy obtient et renouvelle automatiquement le certificat SSL Let's Encrypt.
-
-### Option B : Nginx + Certbot
-
-1. Installer Nginx et Certbot (`sudo apt install -y nginx certbot python3-certbot-nginx`).
-2. Copier `/var/www/junie/deploy/nginx.conf` vers `/etc/nginx/sites-available/junie`, remplacer `votre-domaine.com`, puis activer :
-
-```bash
-sudo ln -s /etc/nginx/sites-available/junie /etc/nginx/sites-enabled/junie
-sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx -d votre-domaine.com
-```
-
----
-
-## 8. Mettre à jour le site après un nouveau push sur `main`
-
-```bash
-bash /var/www/junie/deploy/update.sh
-```
-
-> [!TIP]
-> Pensez à sauvegarder régulièrement `/var/www/junie/back/db.sqlite3` et `/var/www/junie/back/media/` (par exemple via un cron quotidien vers un stockage externe).
+Les fichiers `deploy/junie-backend.service`, `deploy/nginx.conf` et `deploy/Caddyfile` restent disponibles dans `deploy/` si vous préférez gérer manuellement systemd, PostgreSQL, Redis et Nginx/Caddy sur l'hôte.
