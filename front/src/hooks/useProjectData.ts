@@ -14,6 +14,7 @@ import {
   apiFetchPatchFormData,
   apiFetchPost,
   apiFetchUpdate,
+  bulkUpdateCards,
   hasStoredSession,
 } from "../fetch"
 import type { Locale } from "../i18nContext"
@@ -24,11 +25,100 @@ import { getTemplateById, type TemplateId } from "../templates"
 import type { ToastItem } from "../ToastAndDialog"
 import type { ArrowMode, Card, CardType, Projet, Side, Wire } from "../types"
 import { parseImportedBoardJson } from "../utils/exportBoard"
+import {
+  computeAlignUpdates,
+  computeDistributeUpdates,
+  type AlignAction,
+  type DistributeAction,
+} from "../utils/alignCards"
 import { pickPreviousFields, useCanvasHistory } from "./useCanvasHistory"
 
 export const GUEST_PROJECT_ID = -1
 const GUEST_CANVAS_STORAGE_KEY = "junie_guest_canvas_v1"
-const MAX_GUEST_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const ALLOWED_IMAGE_MIMES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+])
+
+function getOppositeSide(side: Side): Side {
+  switch (side) {
+    case "n":
+      return "s"
+    case "s":
+      return "n"
+    case "e":
+      return "w"
+    case "w":
+      return "e"
+  }
+}
+
+function measureImageDimensions(file: File): Promise<{ width: number; height: number }> {
+  return new Promise((resolve) => {
+    const fallback = { width: 240, height: 180 }
+    if (typeof window === "undefined" || typeof URL === "undefined") {
+      resolve(fallback)
+      return
+    }
+    const url = URL.createObjectURL(file)
+    const img = new Image()
+    img.onload = () => {
+      const nw = img.naturalWidth || fallback.width
+      const nh = img.naturalHeight || fallback.height
+      URL.revokeObjectURL(url)
+      const maxDim = 280
+      const minDim = 120
+      const scale = Math.min(maxDim / nw, maxDim / nh, 1)
+      const width = Math.max(minDim, Math.round(nw * scale))
+      const height = Math.max(minDim, Math.round(nh * scale))
+      resolve({ width, height })
+    }
+    img.onerror = () => {
+      URL.revokeObjectURL(url)
+      resolve(fallback)
+    }
+    img.src = url
+  })
+}
+
+function rectsOverlap(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+  margin = 16,
+): boolean {
+  return (
+    Math.abs(ax - bx) < (aw + bw) / 2 + margin &&
+    Math.abs(ay - by) < (ah + bh) / 2 + margin
+  )
+}
+
+function findNonOverlappingY(
+  cards: Card[],
+  x: number,
+  startY: number,
+  width: number,
+  height: number,
+): number {
+  let y = startY
+  let attempts = 0
+  while (
+    attempts < 40 &&
+    cards.some((c) => rectsOverlap(x, y, width, height, c.x, c.y, c.width, c.height, 14))
+  ) {
+    y += height + 24
+    attempts += 1
+  }
+  return Math.round(y)
+}
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -151,6 +241,12 @@ export function useProjectData({
   const [isImportingJson, setIsImportingJson] = useState(false)
   const inFlightSavesRef = useRef(0)
   const hadSaveErrorRef = useRef(false)
+  const clipboardRef = useRef<{
+    cards: Card[]
+    wires: Wire[]
+    pasteCount: number
+    lastTargetKey: string | null
+  } | null>(null)
 
   const [cards, setCards] = useState<Card[]>(() => {
     if (!hasStoredSession()) {
@@ -758,7 +854,7 @@ export function useProjectData({
   const uploadCardImage = useCallback(
     async (id: number, file: File) => {
       if (isLocalOnly) {
-        if (file.size > MAX_GUEST_IMAGE_BYTES) {
+        if (file.size > MAX_IMAGE_BYTES) {
           reportError("L'image dépasse la taille maximale autorisée (5 Mo).")
           return
         }
@@ -821,6 +917,75 @@ export function useProjectData({
       saveCardPatch(id, patch)
     },
     [pushHistory, patchCardLocal, saveCardPatch],
+  )
+
+  const previewCardsBulk = useCallback((ids: number[], patch: Partial<Card>) => {
+    const idSet = new Set(ids)
+    setCards((prevCards) =>
+      prevCards.map((card) => (idSet.has(card.id) ? { ...card, ...patch } : card)),
+    )
+  }, [])
+
+  const commitCardsBulk = useCallback(
+    (
+      updates: Array<{ id: number } & Partial<Card>>,
+      previous: Array<{ id: number } & Partial<Card>>,
+    ) => {
+      if (updates.length === 0) return
+      pushHistory({
+        target: "cards_bulk_update",
+        previous,
+        next: updates,
+      })
+      const byId = new globalThis.Map(updates.map((u) => [u.id, u]))
+      setCards((prevCards) =>
+        prevCards.map((card) => {
+          const patch = byId.get(card.id)
+          return patch ? { ...card, ...patch } : card
+        }),
+      )
+      if (!isLocalOnly) {
+        void trackSave(bulkUpdateCards(updates)).catch((error: unknown) => {
+          reportError(getErrorMessage(error, "Erreur lors de la mise à jour groupée des cartes"))
+        })
+      }
+    },
+    [pushHistory, isLocalOnly, trackSave, reportError],
+  )
+
+  const updateCardsStyleBulk = useCallback(
+    (ids: number[], patch: Partial<Card>) => {
+      if (ids.length === 0) return
+      const idSet = new Set(ids)
+      const targets = cardsRef.current.filter((c) => idSet.has(c.id))
+      if (targets.length === 0) return
+      const previous = targets.map((c) => ({ id: c.id, ...pickPreviousFields(c, patch) }))
+      const next = targets.map((c) => ({ id: c.id, ...patch }))
+      commitCardsBulk(next, previous)
+    },
+    [commitCardsBulk],
+  )
+
+  const alignSelectedCards = useCallback(
+    (action: AlignAction) => {
+      const targets = cardsRef.current.filter((c) => selectedIds.includes(c.id))
+      const { next, previous } = computeAlignUpdates(targets, action)
+      if (next.length > 0) {
+        commitCardsBulk(next, previous)
+      }
+    },
+    [selectedIds, commitCardsBulk],
+  )
+
+  const distributeSelectedCards = useCallback(
+    (action: DistributeAction) => {
+      const targets = cardsRef.current.filter((c) => selectedIds.includes(c.id))
+      const { next, previous } = computeDistributeUpdates(targets, action)
+      if (next.length > 0) {
+        commitCardsBulk(next, previous)
+      }
+    },
+    [selectedIds, commitCardsBulk],
   )
 
   const updateProjectStyle = useCallback(
@@ -1177,6 +1342,448 @@ export function useProjectData({
     [activeProjectId, defaultArrowMode, isLocalOnly, nextLocalId, pushHistory, trackSave, reportError],
   )
 
+  const copySelectedCards = useCallback(() => {
+    if (selectedIds.length === 0) return
+    const idSet = new Set(selectedIds)
+    const copiedCards = cardsRef.current.filter((c) => idSet.has(c.id))
+    if (copiedCards.length === 0) return
+    const copiedWires = wiresRef.current.filter(
+      (w) => idSet.has(w.fromId) && idSet.has(w.toId),
+    )
+    clipboardRef.current = {
+      cards: copiedCards.map((c) => ({ ...c })),
+      wires: copiedWires.map((w) => ({ ...w })),
+      pasteCount: 0,
+      lastTargetKey: null,
+    }
+    pushToast(
+      locale === "en"
+        ? `${copiedCards.length} card(s) copied.`
+        : `${copiedCards.length} carte(s) copiée(s).`,
+      "info",
+    )
+  }, [selectedIds, pushToast, locale])
+
+  const hasClipboardCards = useCallback(() => {
+    return Boolean(clipboardRef.current && clipboardRef.current.cards.length > 0)
+  }, [])
+
+  const pasteClipboard = useCallback(
+    async (targetWorldPos?: { x: number; y: number } | null) => {
+      const clip = clipboardRef.current
+      if (!clip || clip.cards.length === 0 || activeProjectId === null) return
+
+      const targetKey = targetWorldPos
+        ? `${Math.round(targetWorldPos.x)},${Math.round(targetWorldPos.y)}`
+        : null
+      const sameTarget = targetKey !== null && targetKey === clip.lastTargetKey
+      if (targetWorldPos && !sameTarget) {
+        clip.pasteCount = 1
+        clip.lastTargetKey = targetKey
+      } else {
+        clip.pasteCount += 1
+        clip.lastTargetKey = targetKey
+      }
+
+      let minX = Infinity
+      let maxX = -Infinity
+      let minY = Infinity
+      let maxY = -Infinity
+      for (const c of clip.cards) {
+        minX = Math.min(minX, c.x - c.width / 2)
+        maxX = Math.max(maxX, c.x + c.width / 2)
+        minY = Math.min(minY, c.y - c.height / 2)
+        maxY = Math.max(maxY, c.y + c.height / 2)
+      }
+      const centerX = (minX + maxX) / 2
+      const centerY = (minY + maxY) / 2
+
+      const dx = targetWorldPos
+        ? Math.round(targetWorldPos.x - centerX + (sameTarget ? (clip.pasteCount - 1) * 30 : 0))
+        : 30 * clip.pasteCount
+      const dy = targetWorldPos
+        ? Math.round(targetWorldPos.y - centerY + (sameTarget ? (clip.pasteCount - 1) * 30 : 0))
+        : 30 * clip.pasteCount
+
+      const idMap = new globalThis.Map<number, number>()
+      const createdCards: Card[] = []
+      const createdWires: Wire[] = []
+
+      const executePaste = async () => {
+        for (const src of clip.cards) {
+          const payload = {
+            project: activeProjectId,
+            card_type: src.card_type || "text",
+            text: src.text || "",
+            image_url: src.image_url || null,
+            sticker_name: src.sticker_name || "",
+            background_color: src.background_color || "",
+            text_color: src.text_color || "",
+            border_color: src.border_color || "",
+            border_width: src.border_width ?? 2,
+            border_radius: src.border_radius ?? 12,
+            shadow: src.shadow || "md",
+            text_align: src.text_align || "center",
+            font_family: src.font_family || "sans",
+            font_size: src.font_size ?? 16,
+            font_bold: Boolean(src.font_bold),
+            font_italic: Boolean(src.font_italic),
+            font_underline: Boolean(src.font_underline),
+            opacity: src.opacity ?? 1,
+            x: Math.round(src.x + dx),
+            y: Math.round(src.y + dy),
+            width: src.width,
+            height: src.height,
+            index: src.index + 1,
+          }
+          if (isLocalOnly) {
+            const localCard: Card = {
+              id: nextLocalId(),
+              ...payload,
+              image: src.image ?? null,
+            }
+            idMap.set(src.id, localCard.id)
+            createdCards.push(localCard)
+          } else {
+            const saved: Card = await apiFetchPost("cards/", payload)
+            idMap.set(src.id, saved.id)
+            createdCards.push(saved)
+          }
+        }
+
+        for (const srcWire of clip.wires) {
+          const mappedFrom = idMap.get(srcWire.fromId)
+          const mappedTo = idMap.get(srcWire.toId)
+          if (!mappedFrom || !mappedTo) continue
+          const wirePayload = {
+            project: activeProjectId,
+            fromId: mappedFrom,
+            fromSide: srcWire.fromSide,
+            toId: mappedTo,
+            toSide: srcWire.toSide,
+            color: srcWire.color || "",
+            style: srcWire.style ?? "",
+            stroke_width: srcWire.stroke_width ?? 3,
+            label: srcWire.label || "",
+            arrow_mode: srcWire.arrow_mode || "end",
+          }
+          if (isLocalOnly) {
+            createdWires.push({ id: nextLocalId(), ...wirePayload })
+          } else {
+            const savedWire: Wire = await apiFetchPost("wires/", wirePayload)
+            createdWires.push(savedWire)
+          }
+        }
+      }
+
+      try {
+        if (isLocalOnly) {
+          await executePaste()
+        } else {
+          await trackSave(executePaste())
+        }
+        if (createdCards.length > 0) {
+          setCards((prev) => {
+            const existing = new Set(prev.map((c) => c.id))
+            const uniqueNew = createdCards.filter((c) => !existing.has(c.id))
+            return [...uniqueNew, ...prev]
+          })
+          if (createdWires.length > 0) {
+            setWires((prev) => {
+              const existing = new Set(prev.map((w) => w.id))
+              const uniqueNew = createdWires.filter((w) => !existing.has(w.id))
+              return [...prev, ...uniqueNew]
+            })
+          }
+          setSelectedIds(createdCards.map((c) => c.id))
+          setSelectedWire(null)
+          pushHistory({ target: "batch_create", cards: createdCards, wires: createdWires })
+        }
+      } catch (error) {
+        reportError(getErrorMessage(error, "Erreur lors du collage des éléments"))
+      }
+    },
+    [
+      activeProjectId,
+      isLocalOnly,
+      nextLocalId,
+      trackSave,
+      setSelectedIds,
+      setSelectedWire,
+      pushHistory,
+      reportError,
+    ],
+  )
+
+  const addImageCardsFromFiles = useCallback(
+    async (files: File[], coords?: { x: number; y: number }) => {
+      if (activeProjectId === null || files.length === 0) return
+
+      const validFiles: File[] = []
+      let rejectedType = 0
+      let rejectedSize = 0
+
+      for (const file of files) {
+        if (!ALLOWED_IMAGE_MIMES.has(file.type)) {
+          rejectedType += 1
+          continue
+        }
+        if (file.size > MAX_IMAGE_BYTES) {
+          rejectedSize += 1
+          continue
+        }
+        validFiles.push(file)
+      }
+
+      if (rejectedType > 0) {
+        reportError(
+          locale === "en"
+            ? "Only JPEG, PNG, WebP, and GIF images are supported."
+            : "Seules les images JPEG, PNG, WebP et GIF sont prises en charge.",
+        )
+      }
+      if (rejectedSize > 0) {
+        reportError(
+          locale === "en"
+            ? "Image exceeds the maximum allowed size (5 MB)."
+            : "L'image dépasse la taille maximale autorisée (5 Mo).",
+        )
+      }
+      if (validFiles.length === 0) return
+
+      const baseX = coords?.x ?? 0
+      const baseY = coords?.y ?? 0
+      const createdCards: Card[] = []
+
+      const executeCreate = async () => {
+        for (let i = 0; i < validFiles.length; i += 1) {
+          const file = validFiles[i]
+          const { width, height } = await measureImageDimensions(file)
+          const x = Math.round(baseX + i * 32)
+          const y = Math.round(baseY + i * 32)
+
+          if (isLocalOnly) {
+            const dataUrl = await readFileAsDataUrl(file)
+            const localCard: Card = {
+              id: nextLocalId(),
+              project: activeProjectId,
+              card_type: "image",
+              text: "",
+              image: dataUrl,
+              image_url: null,
+              x,
+              y,
+              width,
+              height,
+              index: 10,
+            }
+            createdCards.push(localCard)
+          } else {
+            const created: Card = await apiFetchPost("cards/", {
+              project: activeProjectId,
+              card_type: "image",
+              text: "",
+              x,
+              y,
+              width,
+              height,
+              index: 10,
+            })
+            const formData = new FormData()
+            formData.append("image", file)
+            const withImage: Card = await apiFetchPatchFormData("cards", created.id, formData)
+            createdCards.push(withImage)
+          }
+        }
+      }
+
+      try {
+        if (isLocalOnly) {
+          await executeCreate()
+        } else {
+          await trackSave(executeCreate())
+        }
+        if (createdCards.length > 0) {
+          setCards((prev) => {
+            const existing = new Set(prev.map((c) => c.id))
+            const uniqueNew = createdCards.filter((c) => !existing.has(c.id))
+            return [...uniqueNew, ...prev]
+          })
+          setSelectedIds(createdCards.map((c) => c.id))
+          setSelectedWire(null)
+          if (createdCards.length === 1) {
+            pushHistory({ target: "card_create", card: createdCards[0] })
+          } else {
+            pushHistory({ target: "batch_create", cards: createdCards, wires: [] })
+          }
+        }
+      } catch (error) {
+        reportError(getErrorMessage(error, "Erreur lors de l'importation de l'image"))
+      }
+    },
+    [
+      activeProjectId,
+      isLocalOnly,
+      locale,
+      nextLocalId,
+      trackSave,
+      setSelectedIds,
+      setSelectedWire,
+      pushHistory,
+      reportError,
+    ],
+  )
+
+  const createConnectedTextCard = useCallback(
+    async (
+      fromCardId: number,
+      fromSide: Side,
+      toSide: Side,
+      x: number,
+      y: number,
+      width = 140,
+      height = 80,
+    ): Promise<number | null> => {
+      if (activeProjectId === null) return null
+      const cardPayload = {
+        project: activeProjectId,
+        card_type: "text" as const,
+        text: "Text",
+        x: Math.round(x),
+        y: Math.round(y),
+        width,
+        height,
+        index: 10,
+      }
+
+      if (isLocalOnly) {
+        const localCard: Card = { id: nextLocalId(), ...cardPayload }
+        const localWire: Wire = {
+          id: nextLocalId(),
+          project: activeProjectId,
+          fromId: fromCardId,
+          fromSide,
+          toId: localCard.id,
+          toSide,
+          arrow_mode: defaultArrowMode,
+        }
+        setCards((prev) => [localCard, ...prev])
+        setWires((prev) => [...prev, localWire])
+        setSelectedIds([localCard.id])
+        setSelectedWire(null)
+        pushHistory({ target: "batch_create", cards: [localCard], wires: [localWire] })
+        return localCard.id
+      }
+
+      try {
+        const result = await trackSave(
+          (async () => {
+            const savedCard: Card = await apiFetchPost("cards/", cardPayload)
+            const savedWire: Wire = await apiFetchPost("wires/", {
+              project: activeProjectId,
+              fromId: fromCardId,
+              fromSide,
+              toId: savedCard.id,
+              toSide,
+              arrow_mode: defaultArrowMode,
+            })
+            return { savedCard, savedWire }
+          })(),
+        )
+        setCards((prev) =>
+          prev.some((c) => c.id === result.savedCard.id) ? prev : [result.savedCard, ...prev],
+        )
+        setWires((prev) =>
+          prev.some((w) => w.id === result.savedWire.id) ? prev : [...prev, result.savedWire],
+        )
+        setSelectedIds([result.savedCard.id])
+        setSelectedWire(null)
+        pushHistory({
+          target: "batch_create",
+          cards: [result.savedCard],
+          wires: [result.savedWire],
+        })
+        return result.savedCard.id
+      } catch (error) {
+        reportError(getErrorMessage(error, "Erreur lors de la création de la carte liée"))
+        return null
+      }
+    },
+    [
+      activeProjectId,
+      defaultArrowMode,
+      isLocalOnly,
+      nextLocalId,
+      trackSave,
+      setSelectedIds,
+      setSelectedWire,
+      pushHistory,
+      reportError,
+    ],
+  )
+
+  const quickConnectCreateCard = useCallback(
+    async (fromCardId: number, fromSide: Side, x: number, y: number): Promise<number | null> => {
+      return createConnectedTextCard(fromCardId, fromSide, getOppositeSide(fromSide), x, y)
+    },
+    [createConnectedTextCard],
+  )
+
+  const createMindmapChild = useCallback(
+    async (parentId: number): Promise<number | null> => {
+      const parent = cardsRef.current.find((c) => c.id === parentId)
+      if (!parent) return null
+
+      const newWidth = 140
+      const newHeight = 80
+      const childX = Math.round(parent.x + parent.width / 2 + 100 + newWidth / 2)
+
+      const existingChildIds = new Set(
+        wiresRef.current.filter((w) => w.fromId === parentId).map((w) => w.toId),
+      )
+      const existingChildren = cardsRef.current.filter((c) => existingChildIds.has(c.id))
+
+      let startY = parent.y
+      if (existingChildren.length > 0) {
+        const maxBottom = existingChildren.reduce(
+          (acc, c) => Math.max(acc, c.y + c.height / 2),
+          -Infinity,
+        )
+        startY = maxBottom + 24 + newHeight / 2
+      }
+      const childY = findNonOverlappingY(cardsRef.current, childX, startY, newWidth, newHeight)
+
+      return createConnectedTextCard(parentId, "e", "w", childX, childY, newWidth, newHeight)
+    },
+    [createConnectedTextCard],
+  )
+
+  const createMindmapSibling = useCallback(
+    async (cardId: number): Promise<number | null> => {
+      const incoming = wiresRef.current.find((w) => w.toId === cardId)
+      if (!incoming) return null
+      const current = cardsRef.current.find((c) => c.id === cardId)
+      if (!current) return null
+
+      const newWidth = 140
+      const newHeight = 80
+      const siblingX = current.x
+      const startY = current.y + current.height / 2 + 24 + newHeight / 2
+      const siblingY = findNonOverlappingY(cardsRef.current, siblingX, startY, newWidth, newHeight)
+
+      return createConnectedTextCard(
+        incoming.fromId,
+        incoming.fromSide,
+        incoming.toSide,
+        siblingX,
+        siblingY,
+        newWidth,
+        newHeight,
+      )
+    },
+    [createConnectedTextCard],
+  )
+
   const importGuestCanvas = useCallback(
     async (guestSnap: Projet, guestCards: Card[], guestWires: Wire[]) => {
       try {
@@ -1517,6 +2124,18 @@ export function useProjectData({
     previewCardStyle,
     commitCardStyle,
     updateCardStyle,
+    previewCardsBulk,
+    commitCardsBulk,
+    updateCardsStyleBulk,
+    alignSelectedCards,
+    distributeSelectedCards,
+    copySelectedCards,
+    hasClipboardCards,
+    pasteClipboard,
+    addImageCardsFromFiles,
+    quickConnectCreateCard,
+    createMindmapChild,
+    createMindmapSibling,
     updateCardPositionAndSize,
     saveCardPositionAndSize,
     changeCardZIndex,

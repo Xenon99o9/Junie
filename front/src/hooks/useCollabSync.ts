@@ -62,6 +62,24 @@ export function useCollabSync({
             }),
           )
           break
+        case "cards_bulk_updated": {
+          const updatedList = Array.isArray(event.payload)
+            ? event.payload
+            : event.payload.cards
+          if (!Array.isArray(updatedList) || updatedList.length === 0) break
+          const byId = new globalThis.Map(updatedList.map((c) => [c.id, c]))
+          setCards((prev) =>
+            prev.map((c) => {
+              const updated = byId.get(c.id)
+              if (!updated) return c
+              if (editingCardIdRef.current === c.id) {
+                return { ...updated, text: c.text }
+              }
+              return updated
+            }),
+          )
+          break
+        }
         case "card_deleted":
           setCards((prev) => prev.filter((c) => c.id !== event.payload.id))
           setWires((prev) =>

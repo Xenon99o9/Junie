@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react"
-import { apiFetchDelete, apiFetchPost, apiFetchUpdate } from "../fetch"
+import { apiFetchDelete, apiFetchPost, apiFetchUpdate, bulkUpdateCards } from "../fetch"
 import type { Card, Projet, Wire } from "../types"
 
 const MAX_UNDO_HISTORY = 30
@@ -14,6 +14,12 @@ export type HistoryAction =
       previous: { id: number; x: number; y: number }[]
       next: { id: number; x: number; y: number }[]
     }
+  | {
+      target: "cards_bulk_update"
+      previous: Array<{ id: number } & Partial<Card>>
+      next: Array<{ id: number } & Partial<Card>>
+    }
+  | { target: "batch_create"; cards: Card[]; wires: Wire[] }
   | { target: "project"; id: number; previous: Partial<Projet>; next: Partial<Projet> }
   | { target: "wire"; id: number; previous: Partial<Wire>; next: Partial<Wire> }
   | { target: "card_create"; card: Card }
@@ -86,6 +92,22 @@ function remapCardIdInAction(action: HistoryAction, oldId: number, newId: number
         previous: action.previous.map((p) => (p.id === oldId ? { ...p, id: newId } : p)),
         next: action.next.map((p) => (p.id === oldId ? { ...p, id: newId } : p)),
       }
+    case "cards_bulk_update":
+      return {
+        ...action,
+        previous: action.previous.map((p) => (p.id === oldId ? { ...p, id: newId } : p)),
+        next: action.next.map((p) => (p.id === oldId ? { ...p, id: newId } : p)),
+      }
+    case "batch_create":
+      return {
+        ...action,
+        cards: action.cards.map((c) => (c.id === oldId ? { ...c, id: newId } : c)),
+        wires: action.wires.map((w) => ({
+          ...w,
+          fromId: w.fromId === oldId ? newId : w.fromId,
+          toId: w.toId === oldId ? newId : w.toId,
+        })),
+      }
     case "card_create":
       return action.card.id === oldId ? { ...action, card: { ...action.card, id: newId } } : action
     case "card_delete":
@@ -131,6 +153,11 @@ function remapWireIdInAction(action: HistoryAction, oldId: number, newId: number
     case "wire_delete":
       return action.wire.id === oldId ? { ...action, wire: { ...action.wire, id: newId } } : action
     case "card_delete":
+      return {
+        ...action,
+        wires: action.wires.map((w) => (w.id === oldId ? { ...w, id: newId } : w)),
+      }
+    case "batch_create":
       return {
         ...action,
         wires: action.wires.map((w) => (w.id === oldId ? { ...w, id: newId } : w)),
@@ -304,6 +331,79 @@ export function useCanvasHistory({
     [isLocalOnly, setWires, setSelectedWire, trackSave, onError],
   )
 
+  const restoreBatchInHistory = useCallback(
+    (batchCards: Card[], batchWires: Wire[]) => {
+      if (isLocalOnly) {
+        setCards((prev) => {
+          const existing = new Set(prev.map((c) => c.id))
+          const toAdd = batchCards.filter((c) => !existing.has(c.id))
+          return toAdd.length > 0 ? [...toAdd, ...prev] : prev
+        })
+        if (batchWires.length > 0) {
+          setWires((prev) => {
+            const existing = new Set(prev.map((w) => w.id))
+            const toAdd = batchWires.filter((w) => !existing.has(w.id))
+            return toAdd.length > 0 ? [...prev, ...toAdd] : prev
+          })
+        }
+        return
+      }
+
+      void trackSave(
+        (async () => {
+          const idMap = new globalThis.Map<number, number>()
+          for (const card of batchCards) {
+            const recreatedCard: Card = await apiFetchPost("cards/", buildCardCreatePayload(card))
+            idMap.set(card.id, recreatedCard.id)
+            remapCardIdInStacks(card.id, recreatedCard.id)
+            setCards((prev) =>
+              prev.some((c) => c.id === recreatedCard.id) ? prev : [recreatedCard, ...prev],
+            )
+          }
+          for (const wire of batchWires) {
+            const remappedWire: Wire = {
+              ...wire,
+              fromId: idMap.get(wire.fromId) ?? wire.fromId,
+              toId: idMap.get(wire.toId) ?? wire.toId,
+            }
+            const recreatedWire: Wire = await apiFetchPost(
+              "wires/",
+              buildWireCreatePayload(remappedWire),
+            )
+            remapWireIdInStacks(wire.id, recreatedWire.id)
+            setWires((prev) =>
+              prev.some((w) => w.id === recreatedWire.id) ? prev : [...prev, recreatedWire],
+            )
+          }
+        })(),
+      ).catch((error: unknown) => {
+        onError(getErrorMessage(error, "Erreur lors de la restauration des éléments"))
+      })
+    },
+    [isLocalOnly, setCards, setWires, trackSave, remapCardIdInStacks, remapWireIdInStacks, onError],
+  )
+
+  const deleteBatchInHistory = useCallback(
+    (batchCards: Card[], batchWires: Wire[]) => {
+      const cardIdSet = new Set(batchCards.map((c) => c.id))
+      const wireIdSet = new Set(batchWires.map((w) => w.id))
+      setCards((prev) => prev.filter((c) => !cardIdSet.has(c.id)))
+      setWires((prev) =>
+        prev.filter((w) => !wireIdSet.has(w.id) && !cardIdSet.has(w.fromId) && !cardIdSet.has(w.toId)),
+      )
+      setSelectedIds((prev) => prev.filter((id) => !cardIdSet.has(id)))
+      setSelectedWire((prev) => (prev !== null && wireIdSet.has(prev) ? null : prev))
+      if (!isLocalOnly) {
+        void trackSave(
+          Promise.all(batchCards.map((c) => apiFetchDelete("cards", c.id))),
+        ).catch((error: unknown) => {
+          onError(getErrorMessage(error, "Erreur lors de la suppression des éléments"))
+        })
+      }
+    },
+    [isLocalOnly, setCards, setWires, setSelectedIds, setSelectedWire, trackSave, onError],
+  )
+
   const applyHistoryAction = useCallback(
     (action: HistoryAction, direction: "undo" | "redo") => {
       if (action.target === "card") {
@@ -325,14 +425,30 @@ export function useCanvasHistory({
             return next ? { ...card, x: next.x, y: next.y } : card
           }),
         )
-        if (!isLocalOnly) {
-          for (const pos of list) {
-            void trackSave(apiFetchUpdate("cards", pos.id, { x: pos.x, y: pos.y })).catch(
-              (error: unknown) => {
-                onError(getErrorMessage(error, "Erreur lors de la synchronisation"))
-              },
-            )
-          }
+        if (!isLocalOnly && list.length > 0) {
+          void trackSave(bulkUpdateCards(list)).catch((error: unknown) => {
+            onError(getErrorMessage(error, "Erreur lors de la synchronisation"))
+          })
+        }
+      } else if (action.target === "cards_bulk_update") {
+        const updates = direction === "undo" ? action.previous : action.next
+        const byId = new globalThis.Map(updates.map((u) => [u.id, u]))
+        setCards((currentCards) =>
+          currentCards.map((card) => {
+            const patch = byId.get(card.id)
+            return patch ? { ...card, ...patch } : card
+          }),
+        )
+        if (!isLocalOnly && updates.length > 0) {
+          void trackSave(bulkUpdateCards(updates)).catch((error: unknown) => {
+            onError(getErrorMessage(error, "Erreur lors de la synchronisation"))
+          })
+        }
+      } else if (action.target === "batch_create") {
+        if (direction === "undo") {
+          deleteBatchInHistory(action.cards, action.wires)
+        } else {
+          restoreBatchInHistory(action.cards, action.wires)
         }
       } else if (action.target === "project") {
         const patch = direction === "undo" ? action.previous : action.next
@@ -406,6 +522,8 @@ export function useCanvasHistory({
       restoreCardWithWires,
       deleteWireInHistory,
       restoreWireInHistory,
+      deleteBatchInHistory,
+      restoreBatchInHistory,
     ],
   )
 

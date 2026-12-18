@@ -31,11 +31,21 @@ const GROUPS_BY_LOCALE: Record<
         { keys: ["Shift", "Clic"], label: "Ajouter / retirer une carte de la sélection" },
         { keys: ["Shift", "Glisser"], label: "Sélection au lasso sur le fond" },
         { keys: ["Ctrl", "A"], label: "Tout sélectionner" },
+        { keys: ["Ctrl", "C"], label: "Copier les cartes et fils sélectionnés" },
+        { keys: ["Ctrl", "V"], label: "Coller les cartes / une image du presse-papiers" },
         { keys: ["Ctrl", "D"], label: "Dupliquer la sélection" },
         { keys: ["Flèches"], label: "Déplacer précisément la sélection (+Shift = 1px)" },
         { keys: ["Suppr"], label: "Supprimer la sélection ou le fil actif" },
         { keys: ["Ctrl", "Z"], label: "Annuler la dernière action" },
         { keys: ["Ctrl", "Y"], label: "Rétablir l'action annulée" },
+      ],
+    },
+    {
+      title: "Mindmap rapide",
+      items: [
+        { keys: ["Tab"], label: "Créer une carte enfant reliée à droite" },
+        { keys: ["Entrée"], label: "Créer une carte sœur sous la carte active" },
+        { keys: ["Glisser poignée"], label: "Quick-Connect : relier ou créer une carte" },
       ],
     },
     {
@@ -72,11 +82,21 @@ const GROUPS_BY_LOCALE: Record<
         { keys: ["Shift", "Click"], label: "Add / remove card from selection" },
         { keys: ["Shift", "Drag"], label: "Lasso selection on canvas" },
         { keys: ["Ctrl", "A"], label: "Select all cards" },
+        { keys: ["Ctrl", "C"], label: "Copy selected cards and internal wires" },
+        { keys: ["Ctrl", "V"], label: "Paste copied cards or clipboard image" },
         { keys: ["Ctrl", "D"], label: "Duplicate selection" },
         { keys: ["Arrows"], label: "Nudge selection (+Shift = 1px)" },
         { keys: ["Del"], label: "Delete selection or active wire" },
         { keys: ["Ctrl", "Z"], label: "Undo last action" },
         { keys: ["Ctrl", "Y"], label: "Redo undone action" },
+      ],
+    },
+    {
+      title: "Fast mindmap",
+      items: [
+        { keys: ["Tab"], label: "Create a connected child card to the right" },
+        { keys: ["Enter"], label: "Create a sibling card below the active card" },
+        { keys: ["Drag handle"], label: "Quick-Connect: link or spawn a new card" },
       ],
     },
     {

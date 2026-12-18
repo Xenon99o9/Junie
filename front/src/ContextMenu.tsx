@@ -9,8 +9,17 @@ import {
   ArrowUp,
   ArrowDown,
   Palette,
+  AlignStartVertical,
+  AlignCenterVertical,
+  AlignEndVertical,
+  AlignStartHorizontal,
+  AlignCenterHorizontal,
+  AlignEndHorizontal,
+  AlignHorizontalSpaceAround,
+  AlignVerticalSpaceAround,
 } from "lucide-react"
 import type { CardType } from "./types"
+import type { AlignAction, DistributeAction } from "./utils/alignCards"
 import { useI18n } from "./i18nContext"
 
 export type ContextMenuState =
@@ -31,6 +40,7 @@ export type ContextMenuState =
 interface ContextMenuProps {
   menu: ContextMenuState
   zoom: number
+  selectedCount: number
   onClose: () => void
   onAddCardAt: (cardType: CardType, x: number, y: number) => void
   onZoomIn: () => void
@@ -39,6 +49,8 @@ interface ContextMenuProps {
   onDeleteCard: (cardId: number) => void
   onChangeZIndex: (cardId: number, delta: number) => void
   onCustomizeCard: (cardId: number) => void
+  onAlignCards: (action: AlignAction) => void
+  onDistributeCards: (action: DistributeAction) => void
 }
 
 const MENU_WIDTH = 220
@@ -47,6 +59,7 @@ const MENU_HEIGHT = 230
 export default function ContextMenu({
   menu,
   zoom,
+  selectedCount,
   onClose,
   onAddCardAt,
   onZoomIn,
@@ -55,6 +68,8 @@ export default function ContextMenu({
   onDeleteCard,
   onChangeZIndex,
   onCustomizeCard,
+  onAlignCards,
+  onDistributeCards,
 }: ContextMenuProps) {
   const { t } = useI18n()
 
@@ -68,8 +83,14 @@ export default function ContextMenu({
     return () => window.removeEventListener("keydown", handleKeyDown)
   }, [onClose])
 
+  const estimatedHeight =
+    menu.kind === "card" && selectedCount >= 3
+      ? 340
+      : menu.kind === "card" && selectedCount >= 2
+        ? 290
+        : MENU_HEIGHT
   const left = Math.min(menu.clientX, window.innerWidth - MENU_WIDTH - 8)
-  const top = Math.min(menu.clientY, window.innerHeight - MENU_HEIGHT - 8)
+  const top = Math.min(menu.clientY, window.innerHeight - estimatedHeight - 8)
 
   const itemClass =
     "flex items-center gap-2.5 w-full px-3 py-2 text-sm text-left rounded-lg hover:bg-base-200 transition-colors"
@@ -192,6 +213,69 @@ export default function ContextMenu({
             <ArrowDown className="w-4 h-4" />
             {t("ctx.zDown")}
           </button>
+
+          {selectedCount >= 2 && (
+            <>
+              <div className="my-1 border-t border-base-300" />
+              <div className="px-2 py-1 space-y-1.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wide opacity-60">
+                  {t("style.alignTitle")} ({selectedCount})
+                </div>
+                <div className="grid grid-cols-6 gap-1">
+                  {(
+                    [
+                      { action: "left", icon: AlignStartVertical, label: t("style.alignLeft") },
+                      { action: "center-h", icon: AlignCenterVertical, label: t("style.alignCenterH") },
+                      { action: "right", icon: AlignEndVertical, label: t("style.alignRight") },
+                      { action: "top", icon: AlignStartHorizontal, label: t("style.alignTop") },
+                      { action: "center-v", icon: AlignCenterHorizontal, label: t("style.alignCenterV") },
+                      { action: "bottom", icon: AlignEndHorizontal, label: t("style.alignBottom") },
+                    ] as { action: AlignAction; icon: typeof AlignStartVertical; label: string }[]
+                  ).map(({ action, icon: Icon, label }) => (
+                    <button
+                      key={action}
+                      type="button"
+                      title={label}
+                      aria-label={label}
+                      onClick={() => {
+                        onAlignCards(action)
+                        onClose()
+                      }}
+                      className="btn btn-xs btn-ghost px-1"
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </button>
+                  ))}
+                </div>
+                {selectedCount >= 3 && (
+                  <div className="grid grid-cols-2 gap-1 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDistributeCards("horizontal")
+                        onClose()
+                      }}
+                      className="btn btn-xs btn-ghost gap-1 justify-start"
+                    >
+                      <AlignHorizontalSpaceAround className="w-3.5 h-3.5" />
+                      <span className="truncate text-[11px]">{t("style.distributeH")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDistributeCards("vertical")
+                        onClose()
+                      }}
+                      className="btn btn-xs btn-ghost gap-1 justify-start"
+                    >
+                      <AlignVerticalSpaceAround className="w-3.5 h-3.5" />
+                      <span className="truncate text-[11px]">{t("style.distributeV")}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
 
           <div className="my-1 border-t border-base-300" />
 
