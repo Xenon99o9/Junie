@@ -50,11 +50,18 @@ export default function AuthPage({
   onCancel,
 }: AuthPageProps) {
   const { t } = useI18n();
+  const [prevInitialMode, setPrevInitialMode] = useState(initialMode);
   const [isLoginView, setIsLoginView] = useState(initialMode === 'login');
+  if (initialMode !== prevInitialMode) {
+    setPrevInitialMode(initialMode);
+    setIsLoginView(initialMode === 'login');
+  }
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [message, setMessage] = useState('');
+  const [statusMessage, setStatusMessage] = useState<{ text: string; isSuccess: boolean } | null>(
+    null,
+  );
   const [oauthProviders, setOauthProviders] = useState<OAuthProvidersResponse | null>(null);
   const [oauthLoading, setOauthLoading] = useState(() => hasOAuthCallback());
 
@@ -101,9 +108,10 @@ export default function AuthPage({
         onLoginSuccess();
       })
       .catch((error: unknown) => {
-        setMessage(
-          error instanceof Error ? error.message : 'Erreur lors de la connexion rapide.',
-        );
+        setStatusMessage({
+          text: error instanceof Error ? error.message : 'Erreur lors de la connexion rapide.',
+          isSuccess: false,
+        });
       })
       .finally(() => setOauthLoading(false));
   }, [onLoginSuccess]);
@@ -133,7 +141,7 @@ export default function AuthPage({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setMessage('');
+    setStatusMessage(null);
 
     const endpoint = isLoginView ? 'login/' : 'register/';
     const payload = isLoginView
@@ -153,38 +161,46 @@ export default function AuthPage({
           setAuthTokens(data.access, data.refresh);
           onLoginSuccess();
         } else {
-          setMessage('Compte créé avec succès ! Vous pouvez vous connecter.');
+          setStatusMessage({
+            text: 'Compte créé avec succès ! Vous pouvez vous connecter.',
+            isSuccess: true,
+          });
           setIsLoginView(true);
           setPassword('');
         }
       } else if (response.status >= 500) {
-        setMessage(
-          `Erreur serveur (HTTP ${response.status}). Vérifiez que le backend Django est démarré et migré.`,
-        );
+        setStatusMessage({
+          text: `Erreur serveur (HTTP ${response.status}). Vérifiez que le backend Django est démarré et migré.`,
+          isSuccess: false,
+        });
       } else {
         const rawText = await response.text();
         try {
           const errorData = JSON.parse(rawText);
-          setMessage(
-            isLoginView && response.status === 401
-              ? 'Identifiant ou mot de passe incorrect.'
-              : formatErrorResponse(errorData),
-          );
+          setStatusMessage({
+            text:
+              isLoginView && response.status === 401
+                ? 'Identifiant ou mot de passe incorrect.'
+                : formatErrorResponse(errorData),
+            isSuccess: false,
+          });
         } catch {
-          setMessage(
-            isLoginView
+          setStatusMessage({
+            text: isLoginView
               ? 'Identifiant ou mot de passe incorrect.'
               : 'Erreur lors de la création du compte.',
-          );
+            isSuccess: false,
+          });
         }
       }
     } catch (error) {
       console.error(error);
-      setMessage(
-        isLoginView
+      setStatusMessage({
+        text: isLoginView
           ? 'Erreur de connexion au serveur.'
           : 'Erreur lors de la création du compte.',
-      );
+        isSuccess: false,
+      });
     }
   };
 
@@ -203,15 +219,15 @@ export default function AuthPage({
           </p>
         </div>
 
-        {message && (
+        {statusMessage && (
           <div
             className={`p-3 mb-4 text-sm rounded-lg ${
-              message.includes('succès')
+              statusMessage.isSuccess
                 ? 'bg-green-100 text-green-700'
                 : 'bg-red-100 text-red-700'
             }`}
           >
-            {message}
+            {statusMessage.text}
           </div>
         )}
 
@@ -311,7 +327,7 @@ export default function AuthPage({
               const nextIsLogin = !isLoginView;
               setIsLoginView(nextIsLogin);
               onModeChange?.(nextIsLogin ? 'login' : 'register');
-              setMessage('');
+              setStatusMessage(null);
             }}
             className="text-indigo-600 font-semibold ml-1.5 hover:underline focus:outline-none"
           >

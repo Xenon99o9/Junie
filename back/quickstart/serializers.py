@@ -1,8 +1,35 @@
+import re
+
 from django.contrib.auth.models import Group, User
 from django.contrib.auth.password_validation import validate_password
+from django.db import IntegrityError, transaction
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from .models import Project, Card, Wire, Friendship
+
+HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+CSS_FUNC_COLOR_RE = re.compile(
+    r"^(?:rgba?|hsla?)\(\s*[0-9.%\s,/+-]+(?:deg|rad|grad|turn)?[0-9.%\s,/+-]*\)$",
+    re.IGNORECASE,
+)
+CSS_NAMED_COLOR_RE = re.compile(r"^[a-zA-Z]{3,20}$")
+
+
+def validate_css_color(value: str) -> str:
+    if value is None:
+        return ""
+    cleaned = str(value).strip()
+    if not cleaned:
+        return ""
+    if (
+        HEX_COLOR_RE.match(cleaned)
+        or CSS_FUNC_COLOR_RE.match(cleaned)
+        or CSS_NAMED_COLOR_RE.match(cleaned)
+    ):
+        return cleaned
+    raise serializers.ValidationError(
+        "Couleur invalide (utilisez un code hexadécimal #RGB/#RRGGBB/#RRGGBBAA ou une couleur CSS valide)."
+    )
 
 
 class UserSerializer(serializers.HyperlinkedModelSerializer):
@@ -86,6 +113,12 @@ class ProjectSerializer(serializers.ModelSerializer):
             'preview_wires',
         ]
 
+    def validate_background_color(self, value):
+        return validate_css_color(value)
+
+    def validate_wire_color(self, value):
+        return validate_css_color(value)
+
     def get_cards_count(self, obj):
         return len(obj.cards.all())
 
@@ -128,6 +161,32 @@ class ProjectSerializer(serializers.ModelSerializer):
             }
             for w in wires
         ]
+
+
+class ProjectPublicSerializer(ProjectSerializer):
+    """Public/read-only project representation excluding collab_token and private fields."""
+
+    class Meta(ProjectSerializer.Meta):
+        fields = [
+            'id',
+            'owner',
+            'owner_info',
+            'title',
+            'description',
+            'public',
+            'theme',
+            'background_color',
+            'background_pattern',
+            'wire_color',
+            'wire_style',
+            'share_token',
+            'updated_at',
+            'cards_count',
+            'wires_count',
+            'preview_cards',
+            'preview_wires',
+        ]
+        read_only_fields = fields
 
 
 MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024
@@ -193,6 +252,15 @@ class CardSerializer(serializers.ModelSerializer):
             )
         return image
 
+    def validate_background_color(self, value):
+        return validate_css_color(value)
+
+    def validate_text_color(self, value):
+        return validate_css_color(value)
+
+    def validate_border_color(self, value):
+        return validate_css_color(value)
+
     def validate_opacity(self, value):
         if not 0.1 <= value <= 1.0:
             raise serializers.ValidationError("La transparence doit être comprise entre 0.1 et 1.0.")
@@ -231,6 +299,9 @@ class WireSerializer(serializers.ModelSerializer):
             'arrow_mode',
         ]
 
+    def validate_color(self, value):
+        return validate_css_color(value)
+
     def validate_arrow_mode(self, value):
         if value not in {"none", "end", "both"}:
             raise serializers.ValidationError("Mode de flèche invalide (none, end ou both).")
@@ -257,6 +328,34 @@ class WireSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError("Vous n'avez pas accès à ce projet.")
         return project
 
+    def validate(self, attrs):
+        project = attrs.get("project") or (self.instance.project if self.instance else None)
+        from_id = attrs.get("fromId", self.instance.fromId if self.instance else None)
+        to_id = attrs.get("toId", self.instance.toId if self.instance else None)
+
+        errors = {}
+        if from_id is None:
+            errors["fromId"] = ["La carte source est requise."]
+        if to_id is None:
+            errors["toId"] = ["La carte cible est requise."]
+        if errors:
+            raise serializers.ValidationError(errors)
+
+        if project is not None:
+            existing_ids = set(
+                Card.objects.filter(project=project, pk__in=[from_id, to_id]).values_list(
+                    "pk", flat=True
+                )
+            )
+            if from_id not in existing_ids:
+                errors["fromId"] = ["La carte source n'existe pas dans ce projet."]
+            if to_id not in existing_ids:
+                errors["toId"] = ["La carte cible n'existe pas dans ce projet."]
+            if errors:
+                raise serializers.ValidationError(errors)
+
+        return attrs
+
 
 class RegisterSerializer(serializers.ModelSerializer):
     email = serializers.EmailField(required=True, allow_blank=False)
@@ -277,11 +376,25 @@ class RegisterSerializer(serializers.ModelSerializer):
         return value
 
     def create(self, validated_data):
-        return User.objects.create_user(
-            username=validated_data['username'],
-            email=validated_data['email'],
-            password=validated_data['password'],
-        )
+        try:
+            with transaction.atomic():
+                if User.objects.filter(email__iexact=validated_data['email']).exists():
+                    raise serializers.ValidationError(
+                        {"email": ["Cette adresse email est déjà utilisée."]}
+                    )
+                return User.objects.create_user(
+                    username=validated_data['username'],
+                    email=validated_data['email'],
+                    password=validated_data['password'],
+                )
+        except IntegrityError as exc:
+            if User.objects.filter(email__iexact=validated_data['email']).exists():
+                raise serializers.ValidationError(
+                    {"email": ["Cette adresse email est déjà utilisée."]}
+                ) from exc
+            raise serializers.ValidationError(
+                {"username": ["Ce nom d'utilisateur est déjà utilisé."]}
+            ) from exc
 
 
 class EmailOrUsernameTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -311,17 +424,53 @@ class ProfileSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Cette adresse email est déjà utilisée.")
         return normalized
 
+    def update(self, instance, validated_data):
+        email = validated_data.get("email")
+        try:
+            with transaction.atomic():
+                if email is not None:
+                    if (
+                        User.objects.filter(email__iexact=email)
+                        .exclude(pk=instance.pk)
+                        .exists()
+                    ):
+                        raise serializers.ValidationError(
+                            {"email": ["Cette adresse email est déjà utilisée."]}
+                        )
+                return super().update(instance, validated_data)
+        except IntegrityError as exc:
+            if (
+                email is not None
+                and User.objects.filter(email__iexact=email)
+                .exclude(pk=instance.pk)
+                .exists()
+            ):
+                raise serializers.ValidationError(
+                    {"email": ["Cette adresse email est déjà utilisée."]}
+                ) from exc
+            raise serializers.ValidationError(
+                {"username": ["Ce nom d'utilisateur est déjà utilisé."]}
+            ) from exc
+
 
 class ChangePasswordSerializer(serializers.Serializer):
-    old_password = serializers.CharField(write_only=True, required=True)
+    old_password = serializers.CharField(write_only=True, required=False, allow_blank=True)
     new_password = serializers.CharField(write_only=True, required=True)
-
-    def validate_old_password(self, value):
-        user = self.context["request"].user
-        if not user.check_password(value):
-            raise serializers.ValidationError("Mot de passe actuel incorrect.")
-        return value
 
     def validate_new_password(self, value):
         validate_password(value, user=self.context["request"].user)
         return value
+
+    def validate(self, attrs):
+        user = self.context["request"].user
+        if user.has_usable_password():
+            old_password = attrs.get("old_password") or ""
+            if not old_password:
+                raise serializers.ValidationError(
+                    {"old_password": ["Ce champ est obligatoire."]}
+                )
+            if not user.check_password(old_password):
+                raise serializers.ValidationError(
+                    {"old_password": ["Mot de passe actuel incorrect."]}
+                )
+        return attrs

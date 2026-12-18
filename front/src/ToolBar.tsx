@@ -13,6 +13,7 @@ import {
   Download,
   Upload,
   Keyboard,
+  Loader2,
 } from "lucide-react"
 import type { CardType, Mode } from "./types"
 import { PROJECT_THEMES } from "./stickers"
@@ -36,6 +37,7 @@ type Props = {
   onExportSvg: () => void
   onExportJson: () => void
   onImportJson: (file: File) => void
+  isImportingJson?: boolean
   onRetourMenu: () => void
   theme: string
   onChangeTheme: (theme: string) => void
@@ -66,6 +68,7 @@ const ToolBar = ({
   onExportSvg,
   onExportJson,
   onImportJson,
+  isImportingJson = false,
   onRetourMenu,
   theme,
   onChangeTheme,
@@ -82,6 +85,12 @@ const ToolBar = ({
   const [shareCopied, setShareCopied] = useState(false)
   const [collabCopied, setCollabCopied] = useState(false)
   const importInputRef = useRef<HTMLInputElement | null>(null)
+
+  const closeActiveDropdown = () => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
+  }
 
   const handleCopyShare = async () => {
     if (!shareToken) return
@@ -283,7 +292,10 @@ const ToolBar = ({
             <li key={value}>
               <button
                 type="button"
-                onClick={() => onChangeTheme(value)}
+                onClick={() => {
+                  onChangeTheme(value)
+                  closeActiveDropdown()
+                }}
                 className={`w-full btn btn-sm btn-block justify-start ${
                   theme === value ? "btn-primary" : "btn-ghost"
                 }`}
@@ -306,36 +318,69 @@ const ToolBar = ({
 
       <div className="dropdown">
         <div tabIndex={0} role="button" className="btn btn-sm btn-ghost border border-base-300 w-full rounded-lg gap-1.5">
-          <Download className="w-3.5 h-3.5" />
-          {t("toolbar.exportImport")}
+          {isImportingJson ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Download className="w-3.5 h-3.5" />
+          )}
+          {isImportingJson ? t("toolbar.importingJson") : t("toolbar.exportImport")}
         </div>
         <ul
           tabIndex={-1}
           className="rounded-lg dropdown-content bg-base-100 border border-base-300 rounded-box z-20 w-52 p-2 shadow-2xl mt-1 space-y-1"
         >
           <li>
-            <button type="button" onClick={onExportPng} className="btn btn-ghost btn-xs w-full justify-start">
+            <button
+              type="button"
+              onClick={() => {
+                onExportPng()
+                closeActiveDropdown()
+              }}
+              className="btn btn-ghost btn-xs w-full justify-start"
+            >
               {t("toolbar.exportPng")}
             </button>
           </li>
           <li>
-            <button type="button" onClick={onExportSvg} className="btn btn-ghost btn-xs w-full justify-start">
+            <button
+              type="button"
+              onClick={() => {
+                onExportSvg()
+                closeActiveDropdown()
+              }}
+              className="btn btn-ghost btn-xs w-full justify-start"
+            >
               {t("toolbar.exportSvg")}
             </button>
           </li>
           <li>
-            <button type="button" onClick={onExportJson} className="btn btn-ghost btn-xs w-full justify-start">
+            <button
+              type="button"
+              onClick={() => {
+                onExportJson()
+                closeActiveDropdown()
+              }}
+              className="btn btn-ghost btn-xs w-full justify-start"
+            >
               {t("toolbar.exportJson")}
             </button>
           </li>
           <li className="border-t border-base-300 pt-1">
             <button
               type="button"
-              onClick={() => importInputRef.current?.click()}
+              disabled={isImportingJson}
+              onClick={() => {
+                closeActiveDropdown()
+                importInputRef.current?.click()
+              }}
               className="btn btn-ghost btn-xs w-full justify-start gap-1.5"
             >
-              <Upload className="w-3.5 h-3.5" />
-              {t("toolbar.importJson")}
+              {isImportingJson ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" />
+              )}
+              {isImportingJson ? t("toolbar.importingJson") : t("toolbar.importJson")}
             </button>
           </li>
         </ul>

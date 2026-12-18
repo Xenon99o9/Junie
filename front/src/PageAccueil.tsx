@@ -1,4 +1,5 @@
-import { Plus, Play, LayoutTemplate } from 'lucide-react';
+import { useState } from 'react';
+import { Plus, Play, LayoutTemplate, Loader2 } from 'lucide-react';
 import type { Projet } from './types';
 import { PROJECT_TEMPLATES, type TemplateId } from './templates';
 import { useI18n } from './i18nContext';
@@ -6,17 +7,32 @@ import ProjectPreview from './ProjectPreview';
 
 interface PageAccueilProps {
   projets: Projet[];
+  isCreatingProject?: boolean;
   onCreerProjet: (title?: string, templateId?: TemplateId) => Promise<void>;
   onOuvrirProjet: (projectId: number) => void;
 }
 
 export default function PageAccueil({
   projets,
+  isCreatingProject = false,
   onCreerProjet,
   onOuvrirProjet,
 }: PageAccueilProps) {
   const { t, locale } = useI18n();
+  const [creatingTarget, setCreatingTarget] = useState<string | null>(null);
   const recentProjects = projets.slice(0, 4);
+
+  const handleCreate = async (targetKey: string, title?: string, templateId?: TemplateId) => {
+    if (isCreatingProject || creatingTarget !== null) return;
+    setCreatingTarget(targetKey);
+    try {
+      await onCreerProjet(title, templateId);
+    } finally {
+      setCreatingTarget(null);
+    }
+  };
+
+  const busy = isCreatingProject || creatingTarget !== null;
 
   return (
     <div className="p-8 space-y-10">
@@ -24,10 +40,15 @@ export default function PageAccueil({
         <h2 className="text-3xl font-bold mb-2">{t('home.heroTitle')}</h2>
         <p className="text-sm text-white/85">{t('home.heroSubtitle')}</p>
         <button
-          onClick={() => void onCreerProjet(undefined, 'blank')}
-          className="flex items-center bg-white text-indigo-600 px-6 py-3 rounded-xl font-semibold mt-6 hover:bg-indigo-50 transition-colors"
+          disabled={busy}
+          onClick={() => void handleCreate('blank', undefined, 'blank')}
+          className="flex items-center bg-white text-indigo-600 px-6 py-3 rounded-xl font-semibold mt-6 hover:bg-indigo-50 transition-colors disabled:opacity-60"
         >
-          <Plus className="w-5 h-5 mr-2" />
+          {creatingTarget === 'blank' ? (
+            <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+          ) : (
+            <Plus className="w-5 h-5 mr-2" />
+          )}
           {t('home.newBlank')}
         </button>
       </section>
@@ -46,14 +67,19 @@ export default function PageAccueil({
               <button
                 key={tpl.id}
                 type="button"
-                onClick={() => void onCreerProjet(defaultTitle, tpl.id)}
-                className="group text-left bg-white rounded-xl border border-gray-200 overflow-hidden hover:shadow-lg transition-all flex flex-col"
+                disabled={busy}
+                onClick={() => void handleCreate(tpl.id, defaultTitle, tpl.id)}
+                className="group text-left bg-white rounded-xl border border-gray-200 overflow-hidden hover:shadow-lg transition-all flex flex-col disabled:opacity-60"
               >
                 <div
                   className={`h-24 bg-gradient-to-br ${tpl.accentClass} p-4 flex items-end justify-between text-white`}
                 >
                   <span className="font-bold text-base">{name}</span>
-                  <Plus className="w-4 h-4 opacity-80 group-hover:scale-125 transition-transform" />
+                  {creatingTarget === tpl.id ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Plus className="w-4 h-4 opacity-80 group-hover:scale-125 transition-transform" />
+                  )}
                 </div>
                 <div className="p-4 text-xs text-gray-600 flex-1">{desc}</div>
               </button>

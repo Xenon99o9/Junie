@@ -1,36 +1,42 @@
-# Remplacer votre-domaine.com par votre vrai nom de domaine.
 # Caddy gère automatiquement les certificats HTTPS (Let's Encrypt) et les WebSockets.
+# En mode Docker Compose, DOMAIN est injecté automatiquement depuis le fichier .env.
+# En mode bare-metal, définir DOMAIN, BACKEND_UPSTREAM, STATIC_ROOT, MEDIA_ROOT et FRONTEND_ROOT
+# dans l'environnement (ou remplacer les valeurs par défaut ci-dessous).
 
-votre-domaine.com {
+{$DOMAIN:localhost} {
 	encode gzip zstd
+
+	request_body {
+		max_size 10MB
+	}
 
 	# API REST, Admin Django et WebSockets (collaboration temps réel)
 	handle /api/* {
-		reverse_proxy 127.0.0.1:8000
+		reverse_proxy {$BACKEND_UPSTREAM:backend:8000}
 	}
 
 	handle /ws/* {
-		reverse_proxy 127.0.0.1:8000
+		reverse_proxy {$BACKEND_UPSTREAM:backend:8000}
 	}
 
 	handle /admin/* {
-		reverse_proxy 127.0.0.1:8000
+		reverse_proxy {$BACKEND_UPSTREAM:backend:8000}
 	}
 
 	# Fichiers statiques Django (admin) et médias uploadés (images de cartes)
 	handle_path /static/* {
-		root * /var/www/junie/back/staticfiles
+		root * {$STATIC_ROOT:/srv/static}
 		file_server
 	}
 
 	handle_path /media/* {
-		root * /var/www/junie/back/media
+		root * {$MEDIA_ROOT:/srv/media}
 		file_server
 	}
 
 	# Frontend React (SPA)
 	handle {
-		root * /var/www/junie/front/dist
+		root * {$FRONTEND_ROOT:/srv/frontend}
 		try_files {path} /index.html
 		file_server
 	}

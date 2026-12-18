@@ -33,6 +33,7 @@ router.register(r'cards', views.CardViewSet)
 router.register(r'wires', views.WireViewSet)
 
 urlpatterns = [
+    path("api/health/", views.HealthCheckView.as_view(), name="health_check"),
     path("api/users/search/", views.UserSearchView.as_view(), name="user_search"),
     path(
         "api/users/<int:user_id>/projects/",
@@ -57,10 +58,11 @@ urlpatterns = [
         name="friend_delete",
     ),
     path("api/", include(router.urls)),
-    path("api-auth/", include("rest_framework.urls", namespace="rest_framework")),
     path('api/register/', views.RegisterView.as_view(), name='register'),
     path('api/login/', views.LoginView.as_view(), name='login'),
+    path('api/logout/', views.LogoutView.as_view(), name='logout'),
     path('api/oauth/providers/', views.OAuthProvidersView.as_view(), name='oauth_providers'),
+    path('api/oauth/state/', views.OAuthStateView.as_view(), name='oauth_state'),
     path('api/oauth/google/', views.GoogleOAuthLoginView.as_view(), name='oauth_google'),
     path('api/oauth/github/', views.GitHubOAuthLoginView.as_view(), name='oauth_github'),
     path('api/me/', views.MeView.as_view(), name='me'),

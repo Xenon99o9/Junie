@@ -1,8 +1,9 @@
-import { useState, useRef, useEffect } from "react"
+import { useState, useRef, useEffect, useCallback, useMemo } from "react"
 import CardItem from "./CardItem"
 import ContextMenu, { type ContextMenuState } from "./ContextMenu"
 import Minimap from "./Minimap"
-import type { RemoteCursor } from "./useCollabSocket"
+import RemoteCursors from "./RemoteCursors"
+import type { CursorStore } from "./useCollabSocket"
 import type {
   ArrowMode,
   BackgroundPattern,
@@ -56,9 +57,10 @@ type Props = {
   defaultWireStyle?: WireStyle
   focusTarget?: { x: number; y: number; seq: number } | null
   cameraCommand?: { kind: "zoom_in" | "zoom_out" | "zoom_reset" | "fit"; seq: number } | null
-  remoteCursors?: RemoteCursor[]
+  cursorStore?: CursorStore
   onPointerMoveWorld?: (x: number, y: number) => void
   onRequestImageUrl?: (cardId: number, currentUrl: string) => void
+  onEditingCardChange?: (cardId: number | null) => void
 }
 
 type LassoRect = {
@@ -71,6 +73,22 @@ type LassoRect = {
 const GRID_STEP = 20
 const snapCoord = (value: number, enabled: boolean) =>
   enabled ? Math.round(value / GRID_STEP) * GRID_STEP : value
+
+let labelMeasureCtx: CanvasRenderingContext2D | null | undefined
+
+function measureWireLabelWidth(text: string): number {
+  if (labelMeasureCtx === undefined && typeof document !== "undefined") {
+    const canvas = document.createElement("canvas")
+    labelMeasureCtx = canvas.getContext("2d")
+    if (labelMeasureCtx) {
+      labelMeasureCtx.font = "600 12px system-ui, -apple-system, sans-serif"
+    }
+  }
+  const textWidth = labelMeasureCtx
+    ? labelMeasureCtx.measureText(text).width
+    : text.length * 8.5
+  return Math.max(36, Math.ceil(textWidth) + 24)
+}
 
 type DraftWire = {
   fromId: number
@@ -150,15 +168,18 @@ const Map = ({
   defaultWireStyle = "curved",
   focusTarget,
   cameraCommand,
-  remoteCursors = [],
+  cursorStore,
   onPointerMoveWorld,
   onRequestImageUrl,
+  onEditingCardChange,
 }: Props) => {
   const [camera, setCamera] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
   const [draftWire, setDraftWire] = useState<DraftWire>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [lasso, setLasso] = useState<LassoRect>(null)
+  const suppressNextCardClickRef = useRef(false)
+  const suppressNextCanvasClickRef = useRef(false)
 
   // Références miroir pour accéder aux valeurs à jour dans les écouteurs fenêtre
   const cameraRef = useRef(camera)
@@ -183,9 +204,25 @@ const Map = ({
   }, [focusTarget])
 
   const cardsRef = useRef(cards)
+  const selectedIdsRef = useRef(selectedIds)
+  const modeRef = useRef(mode)
+  const snapToGridRef = useRef(snapToGrid)
+
   useEffect(() => {
     cardsRef.current = cards
   }, [cards])
+
+  useEffect(() => {
+    selectedIdsRef.current = selectedIds
+  }, [selectedIds])
+
+  useEffect(() => {
+    modeRef.current = mode
+  }, [mode])
+
+  useEffect(() => {
+    snapToGridRef.current = snapToGrid
+  }, [snapToGrid])
 
   useEffect(() => {
     if (!cameraCommand) return
@@ -265,12 +302,15 @@ const Map = ({
     return () => window.removeEventListener("wheel", surMolette)
   }, [])
 
-  const screenToWorld = (screenX: number, screenY: number) => ({
-    x: (screenX - window.innerWidth / 2 - cameraRef.current.x) / zoomRef.current,
-    y: (screenY - window.innerHeight / 2 - cameraRef.current.y) / zoomRef.current,
-  })
+  const screenToWorld = useCallback(
+    (screenX: number, screenY: number) => ({
+      x: (screenX - window.innerWidth / 2 - cameraRef.current.x) / zoomRef.current,
+      y: (screenY - window.innerHeight / 2 - cameraRef.current.y) / zoomRef.current,
+    }),
+    [],
+  )
 
-  const blurActiveTextInput = () => {
+  const blurActiveTextInput = useCallback(() => {
     const active = document.activeElement
     if (
       active instanceof HTMLElement &&
@@ -278,57 +318,77 @@ const Map = ({
     ) {
       active.blur()
     }
-  }
+  }, [])
 
-  const handlePointerDown = (cardId: number, e: React.PointerEvent) => {
-    e.stopPropagation()
-    if (e.button !== 0 || mode === "connect") return
-    blurActiveTextInput()
-    e.preventDefault()
+  const handleCardSelect = useCallback(
+    (id: number, shiftKey: boolean) => {
+      if (suppressNextCardClickRef.current) {
+        suppressNextCardClickRef.current = false
+        return
+      }
+      toggleCardSelection(id, shiftKey)
+    },
+    [toggleCardSelection],
+  )
 
-    let dragIds: number[]
-    if (e.shiftKey) {
-      return
-    } else if (selectedIds.includes(cardId)) {
-      dragIds = selectedIds
-    } else {
-      dragIds = [cardId]
-      setSelectedIds([cardId])
-    }
-    setSelectedWire(null)
+  const handlePointerDown = useCallback(
+    (cardId: number, e: React.PointerEvent) => {
+      e.stopPropagation()
+      if (e.button !== 0 || modeRef.current === "connect") return
+      blurActiveTextInput()
+      e.preventDefault()
 
-    const movingCards = cards.filter((card) => dragIds.includes(card.id))
-    if (movingCards.length === 0) return
+      const currentSelected = selectedIdsRef.current
+      let dragIds: number[]
+      if (e.shiftKey) {
+        return
+      } else if (currentSelected.includes(cardId)) {
+        dragIds = currentSelected
+      } else {
+        dragIds = [cardId]
+        setSelectedIds([cardId])
+      }
+      setSelectedWire(null)
 
-    const startSourisX = e.clientX
-    const startSourisY = e.clientY
-    const startPositions: CardPositionSnapshot[] = movingCards.map((c) => ({
-      id: c.id,
-      x: c.x,
-      y: c.y,
-    }))
-    let latestPositions = startPositions
-    let moved = false
+      const movingCards = cardsRef.current.filter((card) => dragIds.includes(card.id))
+      if (movingCards.length === 0) return
 
-    attachWindowPointerDrag(
-      (moveEvent) => {
-        const dx = (moveEvent.clientX - startSourisX) / zoomRef.current
-        const dy = (moveEvent.clientY - startSourisY) / zoomRef.current
-        latestPositions = startPositions.map((pos) => ({
-          id: pos.id,
-          x: snapCoord(pos.x + dx, snapToGrid),
-          y: snapCoord(pos.y + dy, snapToGrid),
-        }))
-        moved = true
-        updateCardsPositions(latestPositions)
-      },
-      () => {
-        if (moved) {
-          saveCardsPositions(latestPositions, startPositions)
-        }
-      },
-    )
-  }
+      const startSourisX = e.clientX
+      const startSourisY = e.clientY
+      const startPositions: CardPositionSnapshot[] = movingCards.map((c) => ({
+        id: c.id,
+        x: c.x,
+        y: c.y,
+      }))
+      let latestPositions = startPositions
+      let moved = false
+
+      attachWindowPointerDrag(
+        (moveEvent) => {
+          const dx = (moveEvent.clientX - startSourisX) / zoomRef.current
+          const dy = (moveEvent.clientY - startSourisY) / zoomRef.current
+          const snap = snapToGridRef.current
+          latestPositions = startPositions.map((pos) => ({
+            id: pos.id,
+            x: snapCoord(pos.x + dx, snap),
+            y: snapCoord(pos.y + dy, snap),
+          }))
+          moved = true
+          updateCardsPositions(latestPositions)
+        },
+        () => {
+          if (moved) {
+            suppressNextCardClickRef.current = true
+            window.setTimeout(() => {
+              suppressNextCardClickRef.current = false
+            }, 0)
+            saveCardsPositions(latestPositions, startPositions)
+          }
+        },
+      )
+    },
+    [blurActiveTextInput, setSelectedIds, setSelectedWire, updateCardsPositions, saveCardsPositions],
+  )
 
   const quandPointeurEnfonceSurFond = (e: React.PointerEvent) => {
     if (e.button !== 0) return
@@ -365,6 +425,10 @@ const Map = ({
             .map((card) => card.id)
           setSelectedIds(hitIds)
           setLasso(null)
+          suppressNextCanvasClickRef.current = true
+          window.setTimeout(() => {
+            suppressNextCanvasClickRef.current = false
+          }, 0)
         },
       )
       return
@@ -385,40 +449,43 @@ const Map = ({
     })
   }
 
-  const handleStartConnect = (cardId: number, side: Side, e: React.PointerEvent) => {
-    e.stopPropagation()
-    if (e.button !== 0) return
-    e.preventDefault()
+  const handleStartConnect = useCallback(
+    (cardId: number, side: Side, e: React.PointerEvent) => {
+      e.stopPropagation()
+      if (e.button !== 0) return
+      e.preventDefault()
 
-    const worldPos = screenToWorld(e.clientX, e.clientY)
-    setDraftWire({
-      fromId: cardId,
-      fromSide: side,
-      currentX: worldPos.x,
-      currentY: worldPos.y,
-    })
+      const worldPos = screenToWorld(e.clientX, e.clientY)
+      setDraftWire({
+        fromId: cardId,
+        fromSide: side,
+        currentX: worldPos.x,
+        currentY: worldPos.y,
+      })
 
-    attachWindowPointerDrag(
-      (moveEv) => {
-        const pos = screenToWorld(moveEv.clientX, moveEv.clientY)
-        setDraftWire((prev) => (prev ? { ...prev, currentX: pos.x, currentY: pos.y } : null))
-      },
-      (upEv) => {
-        const target = document.elementFromPoint(upEv.clientX, upEv.clientY) as HTMLElement | null
+      attachWindowPointerDrag(
+        (moveEv) => {
+          const pos = screenToWorld(moveEv.clientX, moveEv.clientY)
+          setDraftWire((prev) => (prev ? { ...prev, currentX: pos.x, currentY: pos.y } : null))
+        },
+        (upEv) => {
+          const target = document.elementFromPoint(upEv.clientX, upEv.clientY) as HTMLElement | null
 
-        if (target && target.dataset.isanchor === "true") {
-          const toId = Number(target.dataset.cardid)
-          const toSide = target.dataset.side as Side
+          if (target && target.dataset.isanchor === "true") {
+            const toId = Number(target.dataset.cardid)
+            const toSide = target.dataset.side as Side
 
-          if (toId !== cardId) {
-            addWire(cardId, side, toId, toSide)
+            if (toId !== cardId) {
+              addWire(cardId, side, toId, toSide)
+            }
           }
-        }
 
-        setDraftWire(null)
-      },
-    )
-  }
+          setDraftWire(null)
+        },
+      )
+    },
+    [screenToWorld, addWire],
+  )
 
   const handleMapContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
@@ -432,20 +499,23 @@ const Map = ({
     })
   }
 
-  const handleCardContextMenu = (cardId: number, e: React.MouseEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (!selectedIds.includes(cardId)) {
-      setSelectedIds([cardId])
-    }
-    setSelectedWire(null)
-    setContextMenu({
-      kind: "card",
-      clientX: e.clientX,
-      clientY: e.clientY,
-      cardId,
-    })
-  }
+  const handleCardContextMenu = useCallback(
+    (cardId: number, e: React.MouseEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!selectedIdsRef.current.includes(cardId)) {
+        setSelectedIds([cardId])
+      }
+      setSelectedWire(null)
+      setContextMenu({
+        kind: "card",
+        clientX: e.clientX,
+        clientY: e.clientY,
+        cardId,
+      })
+    },
+    [setSelectedIds, setSelectedWire],
+  )
 
   const adjustZoom = (factor: number) => {
     const nextZoom = Math.min(Math.max(zoomRef.current * factor, 0.1), 5)
@@ -497,9 +567,30 @@ const Map = ({
     setCamera(nextCamera)
   }
 
-  const cardsById = new globalThis.Map(cards.map((card) => [card.id, card]))
+  const cardsById = useMemo(
+    () => new globalThis.Map(cards.map((card) => [card.id, card])),
+    [cards],
+  )
 
-  const patternSize = Math.max(12, 24 * zoom)
+  const wireMarkers = useMemo(() => {
+    const entries: { key: string; fill: string; className: string }[] = [
+      { key: "selected", fill: "currentColor", className: "text-accent" },
+      { key: "default", fill: "currentColor", className: "text-primary" },
+    ]
+    const colorToKey = new globalThis.Map<string, string>()
+    let idx = 0
+    for (const wire of wires) {
+      const resolvedColor = wire.color || defaultWireColor || ""
+      if (resolvedColor && !colorToKey.has(resolvedColor)) {
+        const key = `color-${idx++}`
+        colorToKey.set(resolvedColor, key)
+        entries.push({ key, fill: resolvedColor, className: "" })
+      }
+    }
+    return { entries, colorToKey }
+  }, [wires, defaultWireColor])
+
+  const patternSize = Math.max(10, GRID_STEP * zoom)
   const bgStyle: React.CSSProperties = {
     backgroundColor: backgroundColor || undefined,
     backgroundPosition: `${camera.x}px ${camera.y}px`,
@@ -528,12 +619,15 @@ const Map = ({
       onContextMenu={handleMapContextMenu}
       onClick={(e) => {
         setContextMenu(null)
+        if (suppressNextCanvasClickRef.current) {
+          suppressNextCanvasClickRef.current = false
+          return
+        }
         if (!e.shiftKey) {
           setSelectedIds([])
         }
         setSelectedWire(null)
       }}
-      onClickCapture={() => setSelectedWire(null)}
       style={bgStyle}
       className="relative w-screen h-screen overflow-hidden bg-base-100 text-base-content touch-none"
     >
@@ -547,42 +641,32 @@ const Map = ({
         {/* Calque des fils (placé en premier pour être en dessous des cartes) */}
         <svg className="absolute top-0 left-0 overflow-visible pointer-events-none z-0">
           <defs>
-            {wires.map((wire) => {
-              const isSelected = selectedWire === wire.id
-              const resolvedColor = wire.color || defaultWireColor || ""
-              const markerFill = isSelected ? "currentColor" : resolvedColor || "currentColor"
-              const markerClass = isSelected
-                ? "text-accent"
-                : resolvedColor
-                  ? ""
-                  : "text-primary"
-              return (
-                <g key={`markers-${wire.id}`} className={markerClass}>
-                  <marker
-                    id={`arrow-end-${wire.id}`}
-                    viewBox="0 0 10 10"
-                    refX="8.5"
-                    refY="5"
-                    markerWidth="6"
-                    markerHeight="6"
-                    orient="auto"
-                  >
-                    <path d="M 0 1 L 10 5 L 0 9 z" fill={markerFill} />
-                  </marker>
-                  <marker
-                    id={`arrow-start-${wire.id}`}
-                    viewBox="0 0 10 10"
-                    refX="1.5"
-                    refY="5"
-                    markerWidth="6"
-                    markerHeight="6"
-                    orient="auto"
-                  >
-                    <path d="M 10 1 L 0 5 L 10 9 z" fill={markerFill} />
-                  </marker>
-                </g>
-              )
-            })}
+            {wireMarkers.entries.map(({ key, fill, className }) => (
+              <g key={`markers-${key}`} className={className}>
+                <marker
+                  id={`arrow-end-${key}`}
+                  viewBox="0 0 10 10"
+                  refX="8.5"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto"
+                >
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill={fill} />
+                </marker>
+                <marker
+                  id={`arrow-start-${key}`}
+                  viewBox="0 0 10 10"
+                  refX="1.5"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto"
+                >
+                  <path d="M 10 1 L 0 5 L 10 9 z" fill={fill} />
+                </marker>
+              </g>
+            ))}
           </defs>
           {wires.map((wire) => {
             const fromCard = cardsById.get(wire.fromId)
@@ -593,6 +677,11 @@ const Map = ({
             const end = getAnchorPosition(toCard, wire.toSide)
             const isSelected = selectedWire === wire.id
             const resolvedColor = wire.color || defaultWireColor || ""
+            const markerKey = isSelected
+              ? "selected"
+              : resolvedColor
+                ? (wireMarkers.colorToKey.get(resolvedColor) ?? "default")
+                : "default"
             const resolvedStyle: WireStyle = (wire.style || defaultWireStyle) as WireStyle
             const arrowMode: ArrowMode = wire.arrow_mode || "end"
             const strokeWidth = wire.stroke_width ?? 3
@@ -628,37 +717,40 @@ const Map = ({
                   strokeLinecap="round"
                   markerEnd={
                     arrowMode === "end" || arrowMode === "both"
-                      ? `url(#arrow-end-${wire.id})`
+                      ? `url(#arrow-end-${markerKey})`
                       : undefined
                   }
                   markerStart={
-                    arrowMode === "both" ? `url(#arrow-start-${wire.id})` : undefined
+                    arrowMode === "both" ? `url(#arrow-start-${markerKey})` : undefined
                   }
                   className={isSelected ? "text-accent" : resolvedColor ? "" : "text-primary"}
                   pointerEvents="none"
                 />
-                {labelText && (
-                  <g transform={`translate(${midX}, ${midY})`} pointerEvents="none">
-                    <rect
-                      x={-(labelText.length * 4 + 12)}
-                      y={-12}
-                      width={labelText.length * 8 + 24}
-                      height={24}
-                      rx={12}
-                      className="fill-base-100 stroke-base-300"
-                      strokeWidth={1.5}
-                    />
-                    <text
-                      textAnchor="middle"
-                      dominantBaseline="central"
-                      fontSize={12}
-                      fontWeight={600}
-                      className="fill-base-content select-none"
-                    >
-                      {labelText}
-                    </text>
-                  </g>
-                )}
+                {labelText && (() => {
+                  const pillWidth = measureWireLabelWidth(labelText)
+                  return (
+                    <g transform={`translate(${midX}, ${midY})`} pointerEvents="none">
+                      <rect
+                        x={-pillWidth / 2}
+                        y={-12}
+                        width={pillWidth}
+                        height={24}
+                        rx={12}
+                        className="fill-base-100 stroke-base-300"
+                        strokeWidth={1.5}
+                      />
+                      <text
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize={12}
+                        fontWeight={600}
+                        className="fill-base-content select-none"
+                      >
+                        {labelText}
+                      </text>
+                    </g>
+                  )
+                })()}
               </g>
             )
           })}
@@ -691,7 +783,7 @@ const Map = ({
             zoom={zoom}
             snapToGrid={snapToGrid}
             isSelected={selectedIds.includes(card.id)}
-            onSelect={toggleCardSelection}
+            onSelect={handleCardSelect}
             onPointerDown={handlePointerDown}
             updateCardText={updateCardText}
             saveCardText={saveCardText}
@@ -700,39 +792,15 @@ const Map = ({
             onRequestImageUrl={onRequestImageUrl}
             updateCardPositionAndSize={updateCardPositionAndSize}
             saveCardPositionAndSize={saveCardPositionAndSize}
-            removeCard={removeCard}
             mode={mode}
             onStartConnect={handleStartConnect}
             onContextMenu={handleCardContextMenu}
+            onEditingCardChange={onEditingCardChange}
           />
         ))}
 
         {/* Curseurs temps réel des collaborateurs */}
-        {remoteCursors.map((cursor) => (
-          <div
-            key={cursor.id}
-            style={{
-              left: `${cursor.x}px`,
-              top: `${cursor.y}px`,
-            }}
-            className="absolute z-50 pointer-events-none transition-all duration-75"
-          >
-            <svg width="20" height="20" viewBox="0 0 20 20" className="-translate-x-0.5 -translate-y-0.5 drop-shadow">
-              <path
-                d="M2 2 L16 9 L10 11 L8 17 Z"
-                fill={cursor.color}
-                stroke="#ffffff"
-                strokeWidth="1.5"
-              />
-            </svg>
-            <span
-              style={{ backgroundColor: cursor.color }}
-              className="inline-block ml-3 -mt-1 px-2 py-0.5 rounded-full text-[11px] font-semibold text-white shadow whitespace-nowrap"
-            >
-              {cursor.name}
-            </span>
-          </div>
-        ))}
+        <RemoteCursors store={cursorStore} />
       </div>
 
       {lasso && (

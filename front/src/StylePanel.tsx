@@ -1,3 +1,4 @@
+import { useRef } from "react"
 import {
   X,
   Bold,
@@ -37,7 +38,11 @@ interface StylePanelProps {
   onClose: () => void
   onUpdateProject: (patch: Partial<Projet>) => void
   onUpdateCard: (id: number, patch: Partial<Card>) => void
+  onPreviewCard: (id: number, patch: Partial<Card>) => void
+  onCommitCard: (id: number, patch: Partial<Card>, previous: Partial<Card>) => void
   onUpdateWire: (id: number, patch: Partial<Wire>) => void
+  onPreviewWire: (id: number, patch: Partial<Wire>) => void
+  onCommitWire: (id: number, patch: Partial<Wire>, previous: Partial<Wire>) => void
   onAddSticker: (stickerId: string, defaultColor: string) => void
 }
 
@@ -104,12 +109,83 @@ export default function StylePanel({
   onClose,
   onUpdateProject,
   onUpdateCard,
+  onPreviewCard,
+  onCommitCard,
   onUpdateWire,
+  onPreviewWire,
+  onCommitWire,
   onAddSticker,
 }: StylePanelProps) {
   const { t } = useI18n()
   const lightThemes = PROJECT_THEMES.filter((th) => th.group === "Clair")
   const darkThemes = PROJECT_THEMES.filter((th) => th.group === "Sombre")
+
+  type CardSliderField = "border_width" | "border_radius" | "opacity" | "font_size"
+  const cardSliderStartRef = useRef<{
+    cardId: number
+    field: CardSliderField
+    initialValue: number
+  } | null>(null)
+  const wireStrokeStartRef = useRef<{ wireId: number; initialValue: number } | null>(null)
+  const wireLabelStartRef = useRef<{ wireId: number; initialValue: string } | null>(null)
+
+  const beginCardSlider = (cardId: number, field: CardSliderField, currentValue: number) => {
+    if (
+      !cardSliderStartRef.current ||
+      cardSliderStartRef.current.cardId !== cardId ||
+      cardSliderStartRef.current.field !== field
+    ) {
+      cardSliderStartRef.current = { cardId, field, initialValue: currentValue }
+    }
+  }
+
+  const changeCardSlider = (
+    cardId: number,
+    field: CardSliderField,
+    currentValue: number,
+    nextValue: number,
+  ) => {
+    beginCardSlider(cardId, field, currentValue)
+    onPreviewCard(cardId, { [field]: nextValue })
+  }
+
+  const commitCardSlider = (cardId: number, field: CardSliderField, finalValue: number) => {
+    const start = cardSliderStartRef.current
+    if (!start || start.cardId !== cardId || start.field !== field) return
+    cardSliderStartRef.current = null
+    if (start.initialValue !== finalValue) {
+      onCommitCard(cardId, { [field]: finalValue }, { [field]: start.initialValue })
+    }
+  }
+
+  const beginWireStroke = (wireId: number, currentValue: number) => {
+    if (!wireStrokeStartRef.current || wireStrokeStartRef.current.wireId !== wireId) {
+      wireStrokeStartRef.current = { wireId, initialValue: currentValue }
+    }
+  }
+
+  const changeWireStroke = (wireId: number, currentValue: number, nextValue: number) => {
+    beginWireStroke(wireId, currentValue)
+    onPreviewWire(wireId, { stroke_width: nextValue })
+  }
+
+  const commitWireStroke = (wireId: number, finalValue: number) => {
+    const start = wireStrokeStartRef.current
+    if (!start || start.wireId !== wireId) return
+    wireStrokeStartRef.current = null
+    if (start.initialValue !== finalValue) {
+      onCommitWire(wireId, { stroke_width: finalValue }, { stroke_width: start.initialValue })
+    }
+  }
+
+  const commitWireLabel = (wireId: number, finalValue: string) => {
+    const start = wireLabelStartRef.current
+    if (!start || start.wireId !== wireId) return
+    wireLabelStartRef.current = null
+    if (start.initialValue !== finalValue) {
+      onCommitWire(wireId, { label: finalValue }, { label: start.initialValue })
+    }
+  }
 
   return (
     <aside
@@ -314,8 +390,22 @@ export default function StylePanel({
                     max={8}
                     step={1}
                     value={selectedCard.border_width ?? 2}
+                    onPointerDown={() =>
+                      beginCardSlider(selectedCard.id, "border_width", selectedCard.border_width ?? 2)
+                    }
                     onChange={(e) =>
-                      onUpdateCard(selectedCard.id, { border_width: Number(e.target.value) })
+                      changeCardSlider(
+                        selectedCard.id,
+                        "border_width",
+                        selectedCard.border_width ?? 2,
+                        Number(e.target.value),
+                      )
+                    }
+                    onPointerUp={(e) =>
+                      commitCardSlider(selectedCard.id, "border_width", Number(e.currentTarget.value))
+                    }
+                    onBlur={(e) =>
+                      commitCardSlider(selectedCard.id, "border_width", Number(e.currentTarget.value))
                     }
                     className="range range-xs range-primary"
                   />
@@ -331,8 +421,34 @@ export default function StylePanel({
                     max={36}
                     step={2}
                     value={selectedCard.border_radius ?? 12}
+                    onPointerDown={() =>
+                      beginCardSlider(
+                        selectedCard.id,
+                        "border_radius",
+                        selectedCard.border_radius ?? 12,
+                      )
+                    }
                     onChange={(e) =>
-                      onUpdateCard(selectedCard.id, { border_radius: Number(e.target.value) })
+                      changeCardSlider(
+                        selectedCard.id,
+                        "border_radius",
+                        selectedCard.border_radius ?? 12,
+                        Number(e.target.value),
+                      )
+                    }
+                    onPointerUp={(e) =>
+                      commitCardSlider(
+                        selectedCard.id,
+                        "border_radius",
+                        Number(e.currentTarget.value),
+                      )
+                    }
+                    onBlur={(e) =>
+                      commitCardSlider(
+                        selectedCard.id,
+                        "border_radius",
+                        Number(e.currentTarget.value),
+                      )
                     }
                     className="range range-xs range-primary"
                   />
@@ -370,8 +486,22 @@ export default function StylePanel({
               max={1}
               step={0.05}
               value={selectedCard.opacity ?? 1}
+              onPointerDown={() =>
+                beginCardSlider(selectedCard.id, "opacity", selectedCard.opacity ?? 1)
+              }
               onChange={(e) =>
-                onUpdateCard(selectedCard.id, { opacity: Number(e.target.value) })
+                changeCardSlider(
+                  selectedCard.id,
+                  "opacity",
+                  selectedCard.opacity ?? 1,
+                  Number(e.target.value),
+                )
+              }
+              onPointerUp={(e) =>
+                commitCardSlider(selectedCard.id, "opacity", Number(e.currentTarget.value))
+              }
+              onBlur={(e) =>
+                commitCardSlider(selectedCard.id, "opacity", Number(e.currentTarget.value))
               }
               className="range range-xs range-primary"
             />
@@ -417,8 +547,22 @@ export default function StylePanel({
                   max={48}
                   step={1}
                   value={selectedCard.font_size ?? 16}
+                  onPointerDown={() =>
+                    beginCardSlider(selectedCard.id, "font_size", selectedCard.font_size ?? 16)
+                  }
                   onChange={(e) =>
-                    onUpdateCard(selectedCard.id, { font_size: Number(e.target.value) })
+                    changeCardSlider(
+                      selectedCard.id,
+                      "font_size",
+                      selectedCard.font_size ?? 16,
+                      Number(e.target.value),
+                    )
+                  }
+                  onPointerUp={(e) =>
+                    commitCardSlider(selectedCard.id, "font_size", Number(e.currentTarget.value))
+                  }
+                  onBlur={(e) =>
+                    commitCardSlider(selectedCard.id, "font_size", Number(e.currentTarget.value))
                   }
                   className="range range-xs range-primary"
                 />
@@ -505,7 +649,31 @@ export default function StylePanel({
               type="text"
               placeholder="ex: Yes, Step 2..."
               value={selectedWire.label || ""}
-              onChange={(e) => onUpdateWire(selectedWire.id, { label: e.target.value })}
+              onFocus={() => {
+                wireLabelStartRef.current = {
+                  wireId: selectedWire.id,
+                  initialValue: selectedWire.label || "",
+                }
+              }}
+              onChange={(e) => {
+                if (
+                  !wireLabelStartRef.current ||
+                  wireLabelStartRef.current.wireId !== selectedWire.id
+                ) {
+                  wireLabelStartRef.current = {
+                    wireId: selectedWire.id,
+                    initialValue: selectedWire.label || "",
+                  }
+                }
+                onPreviewWire(selectedWire.id, { label: e.target.value })
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault()
+                  e.currentTarget.blur()
+                }
+              }}
+              onBlur={(e) => commitWireLabel(selectedWire.id, e.currentTarget.value)}
               className="input input-bordered input-sm w-full"
             />
           </div>
@@ -575,8 +743,21 @@ export default function StylePanel({
               max={8}
               step={1}
               value={selectedWire.stroke_width ?? 3}
+              onPointerDown={() =>
+                beginWireStroke(selectedWire.id, selectedWire.stroke_width ?? 3)
+              }
               onChange={(e) =>
-                onUpdateWire(selectedWire.id, { stroke_width: Number(e.target.value) })
+                changeWireStroke(
+                  selectedWire.id,
+                  selectedWire.stroke_width ?? 3,
+                  Number(e.target.value),
+                )
+              }
+              onPointerUp={(e) =>
+                commitWireStroke(selectedWire.id, Number(e.currentTarget.value))
+              }
+              onBlur={(e) =>
+                commitWireStroke(selectedWire.id, Number(e.currentTarget.value))
               }
               className="range range-xs range-primary"
             />
