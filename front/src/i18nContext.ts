@@ -38,6 +38,8 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "shared.clone": "Cloner dans mes projets",
     "collab.session": "Session collaborative",
     "collab.connected": "connecté(s)",
+    "collab.reconnecting": "Reconnexion en cours...",
+    "collab.disconnected": "Connexion temps réel interrompue",
     "home.heroTitle": "Que voulez-vous créer aujourd'hui ?",
     "home.heroSubtitle":
       "Démarrez sur un canevas vierge ou utilisez un modèle prêt à l'emploi.",
@@ -94,6 +96,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "toolbar.exportSvg": "Exporter en SVG",
     "toolbar.exportJson": "Exporter en JSON",
     "toolbar.importJson": "Importer un JSON",
+    "toolbar.importingJson": "Importation...",
     "toolbar.shortcuts": "Raccourcis clavier",
     "toolbar.duplicate": "Dupliquer",
     "connect.pill": "Mode : Relier les cartes — glissez entre deux pastilles",
@@ -197,6 +200,8 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "shared.clone": "Clone to my projects",
     "collab.session": "Collaborative session",
     "collab.connected": "online",
+    "collab.reconnecting": "Reconnecting...",
+    "collab.disconnected": "Real-time connection lost",
     "home.heroTitle": "What will you create today?",
     "home.heroSubtitle":
       "Start on a blank infinite canvas or jump in with a ready-made template.",
@@ -252,6 +257,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "toolbar.exportSvg": "Export as SVG",
     "toolbar.exportJson": "Export as JSON",
     "toolbar.importJson": "Import JSON",
+    "toolbar.importingJson": "Importing...",
     "toolbar.shortcuts": "Keyboard shortcuts",
     "toolbar.duplicate": "Duplicate",
     "connect.pill": "Mode: Connect cards — drag between two anchors",

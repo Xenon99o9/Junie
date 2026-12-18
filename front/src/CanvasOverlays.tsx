@@ -1,6 +1,8 @@
-import { AlertCircle, CheckCircle2, Loader2, Palette, Trash2 } from "lucide-react"
+import { AlertCircle, CheckCircle2, Loader2, Palette, Trash2, WifiOff } from "lucide-react"
 import { useI18n } from "./i18nContext"
+import { ToastStack, type ToastItem } from "./ToastAndDialog"
 import type { ArrowMode, Mode, Projet, Wire, WireStyle } from "./types"
+import type { ConnectionStatus } from "./useCollabSocket"
 
 type Props = {
   activeProject: Projet | null
@@ -11,9 +13,13 @@ type Props = {
   isSharedView: boolean
   isGuest: boolean
   isLocalOnly: boolean
+  hasLiveSocket: boolean
   collabParticipants: string[]
   collabConnected: boolean
+  collabStatus: ConnectionStatus
   saveStatus: "idle" | "saving" | "saved" | "error"
+  toasts: ToastItem[]
+  onDismissToast: (id: number) => void
   onChangeDefaultArrowMode: (mode: ArrowMode) => void
   onExitConnectMode: () => void
   onRequestCloneShared: () => void
@@ -32,9 +38,13 @@ const CanvasOverlays = ({
   isSharedView,
   isGuest,
   isLocalOnly,
+  hasLiveSocket,
   collabParticipants,
   collabConnected,
+  collabStatus,
   saveStatus,
+  toasts,
+  onDismissToast,
   onChangeDefaultArrowMode,
   onExitConnectMode,
   onRequestCloneShared,
@@ -57,12 +67,20 @@ const CanvasOverlays = ({
     { value: "dashed", label: t("style.wireDashed") },
   ]
 
+  const showConnectionBanner = hasLiveSocket && collabStatus !== "connected"
+
   return (
     <>
       {isCollabView || collabParticipants.length > 1 ? (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full bg-emerald-50 border border-emerald-300 px-4 py-1.5 text-xs font-medium text-emerald-900 shadow-lg">
           <span
-            className={`w-2 h-2 rounded-full ${collabConnected ? "bg-emerald-500" : "bg-amber-400"}`}
+            className={`w-2 h-2 rounded-full ${
+              collabConnected
+                ? "bg-emerald-500"
+                : collabStatus === "reconnecting"
+                  ? "bg-amber-400 animate-pulse"
+                  : "bg-red-500"
+            }`}
           />
           <span>
             {t("collab.session")} ({collabParticipants.length} {t("collab.connected")})
@@ -100,93 +118,122 @@ const CanvasOverlays = ({
         )
       )}
 
-      {mode === "connect" && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 rounded-full bg-accent text-accent-content px-4 py-1.5 text-xs font-semibold shadow-lg">
-          <span>{t("connect.pill")}</span>
-          <div className="inline-flex items-center rounded-full bg-black/15 p-0.5 gap-0.5">
-            {arrowOptions.map(({ value, symbol, label }) => (
-              <button
-                key={value}
-                type="button"
-                title={label}
-                onClick={() => onChangeDefaultArrowMode(value)}
-                className={`px-2 py-0.5 rounded-full transition-colors ${
-                  defaultArrowMode === value
-                    ? "bg-base-100 text-base-content shadow-xs"
-                    : "hover:bg-white/15"
-                }`}
-              >
-                {symbol} {label}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={onExitConnectMode}
-            className="underline opacity-90 hover:opacity-100 ml-1"
-          >
-            {t("connect.quit")}
-          </button>
-        </div>
-      )}
+      {/* Unified bottom-center vertical stack: avoids collisions with Minimap and between banners */}
+      <div className="fixed bottom-44 sm:bottom-4 left-4 right-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-40 flex flex-col items-center gap-2 pointer-events-none sm:max-w-[calc(100vw-26rem)]">
+        <ToastStack toasts={toasts} onDismiss={onDismissToast} inline />
 
-      {activeSelectedWire && mode !== "connect" && (
-        <div
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 rounded-full bg-base-100 text-base-content border border-base-300 px-3 py-1.5 text-xs font-medium shadow-xl"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <div className="inline-flex items-center gap-1">
-            {arrowOptions.map(({ value, symbol, label }) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => onUpdateWireStyle(activeSelectedWire.id, { arrow_mode: value })}
-                className={`btn btn-xs rounded-full ${
-                  (activeSelectedWire.arrow_mode || "end") === value
-                    ? "btn-primary"
-                    : "btn-ghost"
-                }`}
-              >
-                {symbol} {label}
-              </button>
-            ))}
-          </div>
-          <span className="w-px h-4 bg-base-300" />
-          <div className="inline-flex items-center gap-1">
-            {wireStyleOptions.map(({ value, label }) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => onUpdateWireStyle(activeSelectedWire.id, { style: value })}
-                className={`btn btn-xs rounded-full ${
-                  (activeSelectedWire.style || activeProject?.wire_style || "curved") === value
-                    ? "btn-secondary"
-                    : "btn-ghost"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <span className="w-px h-4 bg-base-300" />
-          <button
-            type="button"
-            title={t("toolbar.customize")}
-            onClick={onOpenStylePanel}
-            className="btn btn-xs btn-ghost btn-circle"
+        {showConnectionBanner && (
+          <div
+            role="status"
+            className={`pointer-events-auto flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium shadow-lg border ${
+              collabStatus === "reconnecting"
+                ? "bg-amber-50 border-amber-300 text-amber-900"
+                : "bg-red-50 border-red-300 text-red-900"
+            }`}
           >
-            <Palette className="w-3.5 h-3.5" />
-          </button>
-          <button
-            type="button"
-            title={t("common.delete")}
-            onClick={() => onRemoveWire(activeSelectedWire.id)}
-            className="btn btn-xs btn-ghost btn-circle text-error"
+            {collabStatus === "reconnecting" ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />
+                <span>{t("collab.reconnecting")}</span>
+              </>
+            ) : (
+              <>
+                <WifiOff className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                <span>{t("collab.disconnected")}</span>
+              </>
+            )}
+          </div>
+        )}
+
+        {mode === "connect" && (
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-full bg-accent text-accent-content px-4 py-1.5 text-xs font-semibold shadow-lg">
+            <span>{t("connect.pill")}</span>
+            <div className="inline-flex items-center rounded-full bg-black/15 p-0.5 gap-0.5">
+              {arrowOptions.map(({ value, symbol, label }) => (
+                <button
+                  key={value}
+                  type="button"
+                  title={label}
+                  onClick={() => onChangeDefaultArrowMode(value)}
+                  className={`px-2 py-0.5 rounded-full transition-colors ${
+                    defaultArrowMode === value
+                      ? "bg-base-100 text-base-content shadow-xs"
+                      : "hover:bg-white/15"
+                  }`}
+                >
+                  {symbol} {label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={onExitConnectMode}
+              className="underline opacity-90 hover:opacity-100 ml-1"
+            >
+              {t("connect.quit")}
+            </button>
+          </div>
+        )}
+
+        {activeSelectedWire && mode !== "connect" && (
+          <div
+            className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-full bg-base-100 text-base-content border border-base-300 px-3 py-1.5 text-xs font-medium shadow-xl"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
           >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+            <div className="inline-flex items-center gap-1">
+              {arrowOptions.map(({ value, symbol, label }) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => onUpdateWireStyle(activeSelectedWire.id, { arrow_mode: value })}
+                  className={`btn btn-xs rounded-full ${
+                    (activeSelectedWire.arrow_mode || "end") === value
+                      ? "btn-primary"
+                      : "btn-ghost"
+                  }`}
+                >
+                  {symbol} {label}
+                </button>
+              ))}
+            </div>
+            <span className="w-px h-4 bg-base-300" />
+            <div className="inline-flex items-center gap-1">
+              {wireStyleOptions.map(({ value, label }) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => onUpdateWireStyle(activeSelectedWire.id, { style: value })}
+                  className={`btn btn-xs rounded-full ${
+                    (activeSelectedWire.style || activeProject?.wire_style || "curved") === value
+                      ? "btn-secondary"
+                      : "btn-ghost"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="w-px h-4 bg-base-300" />
+            <button
+              type="button"
+              title={t("toolbar.customize")}
+              onClick={onOpenStylePanel}
+              className="btn btn-xs btn-ghost btn-circle"
+            >
+              <Palette className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              title={t("common.delete")}
+              onClick={() => onRemoveWire(activeSelectedWire.id)}
+              className="btn btn-xs btn-ghost btn-circle text-error"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
 
       {!isLocalOnly && saveStatus !== "idle" && (
         <div className="fixed bottom-4 left-4 z-30 flex items-center gap-1.5 rounded-full bg-base-100/95 backdrop-blur border border-base-300 px-3 py-1.5 text-xs font-medium shadow-md">

@@ -19,6 +19,7 @@ interface DashboardLayoutProps {
   user: UserProfile | null;
   projets: Projet[];
   error: string | null;
+  isCreatingProject?: boolean;
   onOuvrirProjet: (projectId: number) => void;
   onCreerProjet: (title?: string, templateId?: TemplateId) => Promise<void>;
   onRenommerProjet: (projectId: number, title: string) => Promise<void>;
@@ -57,6 +58,7 @@ export default function DashboardLayout({
   user,
   projets,
   error,
+  isCreatingProject = false,
   onOuvrirProjet,
   onCreerProjet,
   onRenommerProjet,
@@ -228,6 +230,7 @@ export default function DashboardLayout({
           {pageActive === 'accueil' ? (
             <PageAccueil
               projets={projets}
+              isCreatingProject={isCreatingProject}
               onCreerProjet={onCreerProjet}
               onOuvrirProjet={onOuvrirProjet}
             />
@@ -236,6 +239,7 @@ export default function DashboardLayout({
               projets={projets}
               currentUser={user}
               isGuest={isGuest}
+              isCreatingProject={isCreatingProject}
               onOuvrirProjet={onOuvrirProjet}
               onCreerProjet={onCreerProjet}
               onRenommerProjet={onRenommerProjet}

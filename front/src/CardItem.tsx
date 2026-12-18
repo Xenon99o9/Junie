@@ -26,10 +26,10 @@ type Props = {
     height: number,
     previous?: { x: number; y: number; width: number; height: number },
   ) => void
-  removeCard: (id: number) => void
   mode: Mode
   onStartConnect: (cardId: number, side: Side, e: React.PointerEvent) => void
   onContextMenu: (cardId: number, e: React.MouseEvent) => void
+  onEditingCardChange?: (cardId: number | null) => void
 }
 
 const RESIZE_HANDLES: { dir: Direction; positionClass: string }[] = [
@@ -69,10 +69,10 @@ const CardItem = memo(({
   onRequestImageUrl,
   updateCardPositionAndSize,
   saveCardPositionAndSize,
-  removeCard,
   mode,
   onStartConnect,
   onContextMenu,
+  onEditingCardChange,
 }: Props) => {
   const [isEditing, setIsEditing] = useState(false)
   const initialTextRef = useRef(card.text)
@@ -82,14 +82,18 @@ const CardItem = memo(({
 
   useEffect(() => {
     if (!editing) return
+    onEditingCardChange?.(card.id)
     const frame = window.requestAnimationFrame(() => {
       const el = textareaRef.current
       if (!el) return
       el.focus()
       el.select()
     })
-    return () => window.cancelAnimationFrame(frame)
-  }, [editing])
+    return () => {
+      window.cancelAnimationFrame(frame)
+      onEditingCardChange?.(null)
+    }
+  }, [editing, card.id, onEditingCardChange])
   const cardType = card.card_type || "text"
   const isSticker = cardType === "sticker"
   const hasImage = cardType === "image" || cardType === "image_text"
@@ -219,12 +223,6 @@ const CardItem = memo(({
     >
       <div
         tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === "Delete" && isSelected && !editing) {
-            e.preventDefault()
-            removeCard(card.id)
-          }
-        }}
         style={{
           borderRadius: `${borderRadius}px`,
           borderWidth: isSelected ? "3px" : `${borderWidth}px`,

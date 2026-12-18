@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react"
 import { ZoomIn, ZoomOut, Maximize2 } from "lucide-react"
 import type { Card } from "./types"
 import { useI18n } from "./i18nContext"
@@ -30,8 +31,21 @@ export default function Minimap({
   onFitToView,
 }: MinimapProps) {
   const { t } = useI18n()
-  const viewHalfW = window.innerWidth / (2 * zoom)
-  const viewHalfH = window.innerHeight / (2 * zoom)
+  const [viewport, setViewport] = useState(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }))
+
+  useEffect(() => {
+    const handleResize = () => {
+      setViewport({ width: window.innerWidth, height: window.innerHeight })
+    }
+    window.addEventListener("resize", handleResize)
+    return () => window.removeEventListener("resize", handleResize)
+  }, [])
+
+  const viewHalfW = viewport.width / (2 * zoom)
+  const viewHalfH = viewport.height / (2 * zoom)
   const viewCenterX = -camera.x / zoom
   const viewCenterY = -camera.y / zoom
 

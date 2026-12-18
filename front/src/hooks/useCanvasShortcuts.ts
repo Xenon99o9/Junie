@@ -37,6 +37,16 @@ type UseCanvasShortcutsOptions = {
   pushToast: (message: string, kind?: ToastItem["kind"]) => void
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return (
+    target.tagName === "INPUT" ||
+    target.tagName === "TEXTAREA" ||
+    target.tagName === "SELECT" ||
+    target.isContentEditable
+  )
+}
+
 export function useCanvasShortcuts({
   enabled,
   cards,
@@ -70,14 +80,7 @@ export function useCanvasShortcuts({
 
   useEffect(() => {
     keyHandlerRef.current = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
+      if (isEditableTarget(event.target)) {
         return
       }
 
@@ -100,15 +103,16 @@ export function useCanvasShortcuts({
       } else if (mod && key === "d" && selectedIds.length > 0) {
         event.preventDefault()
         void duplicateSelectedCards()
-      } else if (
-        (event.key === "Delete" || event.key === "Backspace") &&
-        selectedIds.length > 0 &&
-        selectedWire === null
-      ) {
-        event.preventDefault()
-        const toDelete = [...selectedIds]
-        for (const id of toDelete) {
-          void removeCard(id)
+      } else if (event.key === "Delete" || event.key === "Backspace") {
+        if (selectedWire !== null) {
+          event.preventDefault()
+          void removeWire(selectedWire)
+        } else if (selectedIds.length > 0) {
+          event.preventDefault()
+          const toDelete = [...selectedIds]
+          for (const id of toDelete) {
+            void removeCard(id)
+          }
         }
       } else if (event.key === "Escape") {
         if (shortcutsOpen) {
@@ -198,19 +202,4 @@ export function useCanvasShortcuts({
     window.addEventListener("keydown", listener)
     return () => window.removeEventListener("keydown", listener)
   }, [enabled])
-
-  useEffect(() => {
-    if (selectedWire === null) return
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Delete" && event.key !== "Backspace") return
-
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      void removeWire(selectedWire)
-    }
-
-    window.addEventListener("keydown", handleKeyDown, true)
-    return () => window.removeEventListener("keydown", handleKeyDown, true)
-  }, [selectedWire, removeWire])
 }

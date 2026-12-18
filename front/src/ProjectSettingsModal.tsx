@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   X,
   Globe,
@@ -71,6 +71,14 @@ export default function ProjectSettingsModal({
 
   const [saving, setSaving] = useState(false);
   const [copiedKey, setCopiedKey] = useState<'share' | 'collab' | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const previewProject: Projet = {
     ...project,
@@ -167,6 +175,9 @@ export default function ProjectSettingsModal({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="project-settings-modal-title"
         className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto border border-gray-200"
         onClick={(e) => e.stopPropagation()}
       >
@@ -175,7 +186,7 @@ export default function ProjectSettingsModal({
           <ProjectPreview project={previewProject} className="w-full h-full" />
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 via-black/20 to-transparent px-6 py-3 flex items-end justify-between text-white">
             <div>
-              <h2 className="text-lg font-bold leading-tight">
+              <h2 id="project-settings-modal-title" className="text-lg font-bold leading-tight">
                 {isEn ? 'Project settings' : 'Paramètres du projet'}
               </h2>
               <p className="text-xs text-white/80">
