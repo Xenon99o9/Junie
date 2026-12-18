@@ -1,3 +1,5 @@
+import type { Card, PaginatedResponse, Projet } from "./types"
+
 function ensureTrailingSlash(url: string): string {
   return url.endsWith("/") ? url : `${url}/`
 }
@@ -235,4 +237,69 @@ export function apiFetchPatchFormData(resource: string, id: number, formData: Fo
       return details ? `${message}: ${details}` : message
     },
   )
+}
+
+function buildQueryString(params: Record<string, string | number | undefined>): string {
+  const searchParams = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") {
+      searchParams.set(key, String(value))
+    }
+  }
+  const qs = searchParams.toString()
+  return qs ? `?${qs}` : ""
+}
+
+export interface FetchProjectsParams {
+  q?: string
+  scope?: string
+  ordering?: string
+  page?: number
+  page_size?: number
+}
+
+export function fetchProjectsFiltered(
+  params: FetchProjectsParams = {},
+): Promise<PaginatedResponse<Projet> | Projet[]> {
+  const qs = buildQueryString({
+    q: params.q?.trim(),
+    scope: params.scope,
+    ordering: params.ordering,
+    page: params.page,
+    page_size: params.page_size,
+  })
+  return apiFetchGet(`projects/${qs}`)
+}
+
+export interface FetchPublicProjectsParams {
+  q?: string
+  ordering?: string
+  page?: number
+  page_size?: number
+}
+
+export function fetchPublicProjects(
+  params: FetchPublicProjectsParams = {},
+): Promise<PaginatedResponse<Projet> | Projet[]> {
+  const qs = buildQueryString({
+    q: params.q?.trim(),
+    ordering: params.ordering,
+    page: params.page,
+    page_size: params.page_size,
+  })
+  return apiFetchGet(`projects/public/${qs}`)
+}
+
+export function rotateShareToken(projectId: number): Promise<Projet> {
+  return apiFetchPost(`projects/${projectId}/rotate-share-token/`, {})
+}
+
+export function rotateCollabToken(projectId: number): Promise<Projet> {
+  return apiFetchPost(`projects/${projectId}/rotate-collab-token/`, {})
+}
+
+export function bulkUpdateCards(
+  updates: Array<{ id: number } & Partial<Card>>,
+): Promise<Card[]> {
+  return apiFetchPatch("cards/bulk/", { updates })
 }
