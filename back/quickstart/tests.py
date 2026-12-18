@@ -1,7 +1,8 @@
 import io
+import os
 import tempfile
 from unittest.mock import patch
-from asgiref.sync import async_to_sync
+from asgiref.sync import async_to_sync, sync_to_async
 from channels.testing import WebsocketCommunicator
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -17,7 +18,7 @@ from rest_framework.test import APITestCase
 from back.asgi import application as asgi_application
 from back.settings import _DEFAULT_INSECURE_SECRET_KEY, resolve_secret_key
 from .hashers import CustomSHA256Hasher
-from .models import Card, Project, Wire
+from .models import Card, Friendship, Project, Wire
 
 
 class AuthTests(APITestCase):
@@ -434,13 +435,22 @@ class CustomizationTests(APITestCase):
         )
         self.assertEqual(res_bad_opacity.status_code, status.HTTP_400_BAD_REQUEST)
 
+        card2 = Card.objects.create(
+            project=self.project,
+            text="Target card",
+            x=200,
+            y=10,
+            width=120,
+            height=100,
+            index=2,
+        )
         res_wire = self.client.post(
             "/api/wires/",
             {
                 "project": self.project.id,
-                "fromId": 1,
+                "fromId": res_card.data["id"],
                 "fromSide": "n",
-                "toId": 2,
+                "toId": card2.id,
                 "toSide": "s",
                 "color": "#22c55e",
                 "style": "dashed",
@@ -751,9 +761,11 @@ class CollaborativeWebsocketTests(TransactionTestCase):
         project = Project.objects.create(owner=owner, title="Live Board")
 
         async def scenario():
+            origin_headers = [(b"origin", b"http://localhost:5173")]
             communicator = WebsocketCommunicator(
                 asgi_application,
                 f"/ws/collab/{project.collab_token}/?name=Alice",
+                headers=origin_headers,
             )
             connected, _ = await communicator.connect()
             self.assertTrue(connected)
@@ -765,6 +777,7 @@ class CollaborativeWebsocketTests(TransactionTestCase):
             peer = WebsocketCommunicator(
                 asgi_application,
                 f"/ws/collab/{project.collab_token}/?name=Bob",
+                headers=origin_headers,
             )
             peer_connected, _ = await peer.connect()
             self.assertTrue(peer_connected)
@@ -1288,3 +1301,687 @@ class OAuthHardeningAndJwtLifecycleTests(APITestCase):
                     )
                     self.assertEqual(res_json.status_code, status.HTTP_200_OK)
         cache.clear()
+
+
+class DataIntegrityTests(APITestCase):
+    """Ticket #89: Backend data integrity, cloning, validation, file cleanup, health & admin."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="integrity_owner",
+            email="integrity_owner@example.com",
+            password="StrongPassword!2026",
+        )
+        self.other = User.objects.create_user(
+            username="integrity_other",
+            email="integrity_other@example.com",
+            password="StrongPassword!2026",
+        )
+        self.project = Project.objects.create(
+            owner=self.owner,
+            title="Source Board",
+            description="Full styled board",
+            public=True,
+            theme="midnight",
+            background_color="#111827",
+            background_pattern="grid",
+            wire_color="#38bdf8",
+            wire_style="straight",
+        )
+
+    def _make_png(self, name="img.png", color="red"):
+        buf = io.BytesIO()
+        Image.new("RGB", (8, 8), color=color).save(buf, format="PNG")
+        return SimpleUploadedFile(name, buf.getvalue(), content_type="image/png")
+
+    def test_clone_copies_all_style_fields_and_duplicates_image_file_on_disk(self):
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                self.client.force_authenticate(user=self.owner)
+                res_c1 = self.client.post(
+                    "/api/cards/",
+                    {
+                        "project": self.project.id,
+                        "card_type": "image_text",
+                        "text": "Styled Card",
+                        "image": self._make_png("orig.png"),
+                        "background_color": "#fef08a",
+                        "text_color": "#1e293b",
+                        "border_color": "#ef4444",
+                        "border_width": 6,
+                        "border_radius": 24,
+                        "shadow": "lg",
+                        "text_align": "right",
+                        "font_family": "serif",
+                        "font_size": 22,
+                        "font_bold": True,
+                        "font_italic": True,
+                        "font_underline": True,
+                        "opacity": 0.85,
+                        "x": 10,
+                        "y": 20,
+                        "width": 200,
+                        "height": 150,
+                        "index": 3,
+                    },
+                    format="multipart",
+                )
+                self.assertEqual(res_c1.status_code, status.HTTP_201_CREATED)
+                c1 = Card.objects.get(pk=res_c1.data["id"])
+                c2 = Card.objects.create(
+                    project=self.project,
+                    text="Second",
+                    x=300,
+                    y=20,
+                    width=120,
+                    height=100,
+                    index=4,
+                )
+                Wire.objects.create(
+                    project=self.project,
+                    fromId=c1.id,
+                    fromSide="e",
+                    toId=c2.id,
+                    toSide="w",
+                    color="#22c55e",
+                    style="dashed",
+                    stroke_width=5,
+                    label="Flow",
+                    arrow_mode="both",
+                )
+
+                self.client.force_authenticate(user=self.other)
+                res_copy = self.client.post(f"/api/projects/{self.project.id}/copy/")
+                self.assertEqual(res_copy.status_code, status.HTTP_201_CREATED)
+
+                cloned_proj = Project.objects.get(pk=res_copy.data["project"]["id"])
+                self.assertEqual(cloned_proj.background_pattern, "grid")
+                self.assertEqual(cloned_proj.wire_style, "straight")
+                self.assertEqual(cloned_proj.background_color, "#111827")
+                self.assertEqual(cloned_proj.wire_color, "#38bdf8")
+
+                cloned_c1 = cloned_proj.cards.get(text="Styled Card")
+                self.assertEqual(cloned_c1.border_color, "#ef4444")
+                self.assertEqual(cloned_c1.border_width, 6)
+                self.assertEqual(cloned_c1.border_radius, 24)
+                self.assertEqual(cloned_c1.shadow, "lg")
+                self.assertEqual(cloned_c1.text_align, "right")
+                self.assertTrue(cloned_c1.font_underline)
+                self.assertTrue(cloned_c1.font_bold)
+                self.assertTrue(cloned_c1.font_italic)
+
+                # Image file must be duplicated to a distinct path on disk
+                self.assertTrue(bool(cloned_c1.image.name))
+                self.assertNotEqual(cloned_c1.image.name, c1.image.name)
+                self.assertTrue(os.path.exists(c1.image.path))
+                self.assertTrue(os.path.exists(cloned_c1.image.path))
+
+                cloned_wire = cloned_proj.wires.first()
+                self.assertEqual(cloned_wire.style, "dashed")
+                self.assertEqual(cloned_wire.stroke_width, 5)
+                self.assertEqual(cloned_wire.label, "Flow")
+                self.assertEqual(cloned_wire.arrow_mode, "both")
+
+                # Deleting cloned card removes only the cloned image file, not the source file
+                cloned_path = cloned_c1.image.path
+                res_del = self.client.delete(f"/api/cards/{cloned_c1.id}/")
+                self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)
+                self.assertFalse(os.path.exists(cloned_path))
+                self.assertTrue(os.path.exists(c1.image.path))
+
+    def test_clone_rejects_malformed_inputs_with_400_and_rolls_back_atomically(self):
+        self.client.force_authenticate(user=self.other)
+        initial_project_count = Project.objects.count()
+        initial_card_count = Card.objects.count()
+
+        bad_payloads = [
+            {"cards": "not-a-list"},
+            {"cards": [{"x": "not-a-number", "y": 0, "width": 100, "height": 100, "index": 1}]},
+            {"cards": [{"x": 0, "y": 0, "width": 100, "height": 100, "index": 1, "border_color": "red;url(x)"}]},
+            {"cards": ["not-a-dict"]},
+            {"wires": [{"fromId": "abc", "toId": 1}]},
+            ["not-a-dict-root"],
+        ]
+        for payload in bad_payloads:
+            res = self.client.post(
+                f"/api/shared/{self.project.share_token}/clone/",
+                payload,
+                format="json",
+            )
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, msg=f"Failed for {payload}")
+
+        self.assertEqual(Project.objects.count(), initial_project_count)
+        self.assertEqual(Card.objects.count(), initial_card_count)
+
+    def test_wire_serializer_validates_cards_exist_and_belong_to_project(self):
+        self.client.force_authenticate(user=self.owner)
+        other_project = Project.objects.create(owner=self.owner, title="Other Board")
+        c1 = Card.objects.create(project=self.project, text="A", x=0, y=0, width=100, height=100, index=1)
+        c2 = Card.objects.create(project=self.project, text="B", x=200, y=0, width=100, height=100, index=2)
+        c_other = Card.objects.create(project=other_project, text="C", x=0, y=0, width=100, height=100, index=1)
+
+        # Non-existent card IDs rejected
+        res_missing = self.client.post(
+            "/api/wires/",
+            {"project": self.project.id, "fromId": 999999, "fromSide": "e", "toId": c2.id, "toSide": "w"},
+            format="json",
+        )
+        self.assertEqual(res_missing.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Cross-project card ID rejected
+        res_cross = self.client.post(
+            "/api/wires/",
+            {"project": self.project.id, "fromId": c1.id, "fromSide": "e", "toId": c_other.id, "toSide": "w"},
+            format="json",
+        )
+        self.assertEqual(res_cross.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Valid same-project cards accepted
+        res_ok = self.client.post(
+            "/api/wires/",
+            {"project": self.project.id, "fromId": c1.id, "fromSide": "e", "toId": c2.id, "toSide": "w"},
+            format="json",
+        )
+        self.assertEqual(res_ok.status_code, status.HTTP_201_CREATED)
+
+    def test_card_delete_cascades_attached_wires_and_updates_project_updated_at(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        self.client.force_authenticate(user=self.owner)
+        past = timezone.now() - timedelta(hours=2)
+        Project.objects.filter(pk=self.project.id).update(updated_at=past)
+
+        res_c1 = self.client.post(
+            "/api/cards/",
+            {"project": self.project.id, "text": "C1", "x": 0, "y": 0, "width": 100, "height": 100, "index": 1},
+            format="json",
+        )
+        self.assertEqual(res_c1.status_code, status.HTTP_201_CREATED)
+        self.project.refresh_from_db()
+        self.assertGreater(self.project.updated_at, past)
+
+        c2 = Card.objects.create(project=self.project, text="C2", x=100, y=0, width=100, height=100, index=2)
+        Project.objects.filter(pk=self.project.id).update(updated_at=past)
+        res_wire = self.client.post(
+            "/api/wires/",
+            {"project": self.project.id, "fromId": res_c1.data["id"], "fromSide": "e", "toId": c2.id, "toSide": "w"},
+            format="json",
+        )
+        self.assertEqual(res_wire.status_code, status.HTTP_201_CREATED)
+        self.project.refresh_from_db()
+        self.assertGreater(self.project.updated_at, past)
+
+        # Delete C1 -> attached wire must be cascade-deleted and updated_at refreshed
+        Project.objects.filter(pk=self.project.id).update(updated_at=past)
+        res_del = self.client.delete(f"/api/cards/{res_c1.data['id']}/")
+        self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Wire.objects.filter(pk=res_wire.data["id"]).exists())
+        self.project.refresh_from_db()
+        self.assertGreater(self.project.updated_at, past)
+
+    def test_non_numeric_id_params_return_400(self):
+        self.client.force_authenticate(user=self.owner)
+        self.assertEqual(self.client.get("/api/cards/?project=abc").status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.client.get("/api/wires/?project=abc").status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self.client.post("/api/friends/request/", {"to_user": "abc"}, format="json").status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post("/api/friends/request/", {"to_user": True}, format="json").status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_card_image_cleanup_on_replace_clear_and_shared_reference(self):
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                self.client.force_authenticate(user=self.owner)
+                res_c = self.client.post(
+                    "/api/cards/",
+                    {
+                        "project": self.project.id,
+                        "card_type": "image",
+                        "image": self._make_png("first.png", "red"),
+                        "x": 0,
+                        "y": 0,
+                        "width": 100,
+                        "height": 100,
+                        "index": 1,
+                    },
+                    format="multipart",
+                )
+                self.assertEqual(res_c.status_code, status.HTTP_201_CREATED)
+                card = Card.objects.get(pk=res_c.data["id"])
+                first_path = card.image.path
+                self.assertTrue(os.path.exists(first_path))
+
+                # Replace image -> old file deleted
+                res_rep = self.client.patch(
+                    f"/api/cards/{card.id}/",
+                    {"image": self._make_png("second.png", "blue")},
+                    format="multipart",
+                )
+                self.assertEqual(res_rep.status_code, status.HTTP_200_OK)
+                card.refresh_from_db()
+                second_path = card.image.path
+                self.assertFalse(os.path.exists(first_path))
+                self.assertTrue(os.path.exists(second_path))
+
+                # If another card references the same image name, clearing one does NOT delete the file
+                twin = Card.objects.create(
+                    project=self.project,
+                    card_type="image",
+                    image=card.image.name,
+                    x=50,
+                    y=50,
+                    width=100,
+                    height=100,
+                    index=2,
+                )
+                res_clear = self.client.patch(
+                    f"/api/cards/{card.id}/",
+                    {"image": None},
+                    format="json",
+                )
+                self.assertEqual(res_clear.status_code, status.HTTP_200_OK)
+                self.assertTrue(os.path.exists(second_path))
+
+                # Deleting the last card referencing it deletes the file
+                res_del_twin = self.client.delete(f"/api/cards/{twin.id}/")
+                self.assertEqual(res_del_twin.status_code, status.HTTP_204_NO_CONTENT)
+                self.assertFalse(os.path.exists(second_path))
+
+    def test_color_validation_in_project_card_and_wire_serializers(self):
+        self.client.force_authenticate(user=self.owner)
+        res_bad_proj = self.client.patch(
+            f"/api/projects/{self.project.id}/",
+            {"background_color": "#12; background: url(evil)"},
+            format="json",
+        )
+        self.assertEqual(res_bad_proj.status_code, status.HTTP_400_BAD_REQUEST)
+
+        res_ok_proj = self.client.patch(
+            f"/api/projects/{self.project.id}/",
+            {"background_color": "#112233aa", "wire_color": "rgba(10, 20, 30, 0.5)"},
+            format="json",
+        )
+        self.assertEqual(res_ok_proj.status_code, status.HTTP_200_OK)
+
+        res_bad_card = self.client.post(
+            "/api/cards/",
+            {
+                "project": self.project.id,
+                "text": "Bad color",
+                "border_color": "#zzzzzz",
+                "x": 0,
+                "y": 0,
+                "width": 100,
+                "height": 100,
+                "index": 1,
+            },
+            format="json",
+        )
+        self.assertEqual(res_bad_card.status_code, status.HTTP_400_BAD_REQUEST)
+
+        c1 = Card.objects.create(project=self.project, text="A", x=0, y=0, width=100, height=100, index=1)
+        c2 = Card.objects.create(project=self.project, text="B", x=100, y=0, width=100, height=100, index=2)
+        res_bad_wire = self.client.post(
+            "/api/wires/",
+            {
+                "project": self.project.id,
+                "fromId": c1.id,
+                "fromSide": "e",
+                "toId": c2.id,
+                "toSide": "w",
+                "color": "expression(alert(1))",
+            },
+            format="json",
+        )
+        self.assertEqual(res_bad_wire.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_email_backend_admin_registration_and_health_endpoint(self):
+        from django.contrib import admin as django_admin
+
+        self.assertTrue(hasattr(settings, "EMAIL_BACKEND"))
+        self.assertFalse(hasattr(settings, "MAILERS"))
+        for model in (Project, Card, Wire, Friendship):
+            self.assertIn(model, django_admin.site._registry)
+
+        res = self.client.get("/api/health/")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data, {"status": "ok"})
+
+    def test_friendship_mutual_request_and_oauth_username_collision_safety(self):
+        from django.db import IntegrityError
+        from quickstart.oauth import get_or_create_oauth_user
+
+        self.client.force_authenticate(user=self.owner)
+        res1 = self.client.post("/api/friends/request/", {"to_user": self.other.id}, format="json")
+        self.assertEqual(res1.status_code, status.HTTP_201_CREATED)
+
+        # Mutual request auto-accepts atomically without creating duplicate pair
+        self.client.force_authenticate(user=self.other)
+        res2 = self.client.post("/api/friends/request/", {"to_user": self.owner.id}, format="json")
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertEqual(res2.data["status"], Friendship.Status.ACCEPTED)
+        self.assertEqual(Friendship.objects.count(), 1)
+
+        # OAuth user creation retries safely on IntegrityError username race
+        real_save = User.save
+        call_count = {"n": 0}
+
+        def flaky_save(user_self, *args, **kwargs):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                raise IntegrityError("duplicate username race")
+            return real_save(user_self, *args, **kwargs)
+
+        with patch.object(User, "save", flaky_save):
+            created_user, created = get_or_create_oauth_user("race@example.com", "racer")
+        self.assertTrue(created)
+        self.assertEqual(created_user.email, "race@example.com")
+        self.assertGreaterEqual(call_count["n"], 2)
+
+
+class PostgresRedisAndQueryOptimizationTests(APITestCase):
+    """Ticket #93: PostgreSQL DATABASE_URL, Redis presence store, DB indexes & N+1 elimination."""
+
+    def test_database_url_configuration_and_sqlite_fallback(self):
+        from back.settings import build_databases_config
+
+        sqlite_cfg = build_databases_config("")
+        self.assertEqual(sqlite_cfg["default"]["ENGINE"], "django.db.backends.sqlite3")
+
+        pg_cfg = build_databases_config(
+            "postgres://junie_user:secret@db.internal:5432/junie_prod",
+            conn_max_age=120,
+            ssl_require=False,
+        )
+        self.assertEqual(pg_cfg["default"]["ENGINE"], "django.db.backends.postgresql")
+        self.assertEqual(pg_cfg["default"]["NAME"], "junie_prod")
+        self.assertEqual(pg_cfg["default"]["USER"], "junie_user")
+        self.assertEqual(pg_cfg["default"]["HOST"], "db.internal")
+        self.assertEqual(pg_cfg["default"]["PORT"], 5432)
+        self.assertEqual(pg_cfg["default"]["CONN_MAX_AGE"], 120)
+
+    def test_project_endpoints_avoid_n_plus_1_queries(self):
+        owner = User.objects.create_user(
+            username="n1_owner", email="n1_owner@example.com", password="StrongPassword!2026"
+        )
+        viewer = User.objects.create_user(
+            username="n1_viewer", email="n1_viewer@example.com", password="StrongPassword!2026"
+        )
+        projects = []
+        for idx in range(6):
+            p = Project.objects.create(owner=owner, title=f"Board {idx}", public=True)
+            c1 = Card.objects.create(project=p, text="C1", x=0, y=0, width=100, height=100, index=1)
+            c2 = Card.objects.create(project=p, text="C2", x=100, y=0, width=100, height=100, index=2)
+            Wire.objects.create(project=p, fromId=c1.id, fromSide="e", toId=c2.id, toSide="w")
+            projects.append(p)
+
+        self.client.force_authenticate(user=owner)
+        # Constant queries regardless of 6 projects (1 main + 3 prefetches = 4)
+        with self.assertNumQueries(4):
+            res_list = self.client.get("/api/projects/")
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_list.data), 6)
+
+        self.client.force_authenticate(user=viewer)
+        # User lookup (1) + projects (1) + cards prefetch (1) + wires prefetch (1) = 4
+        with self.assertNumQueries(4):
+            res_pub = self.client.get(f"/api/users/{owner.id}/projects/")
+        self.assertEqual(res_pub.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_pub.data), 6)
+
+        self.client.force_authenticate(user=None)
+        # SharedProjectDetailView: project+owner (1) + cards (1) + wires (1) = 3
+        with self.assertNumQueries(3):
+            res_shared = self.client.get(f"/api/shared/{projects[0].share_token}/")
+        self.assertEqual(res_shared.status_code, status.HTTP_200_OK)
+
+        # CollabProjectDetailView: project+owner (1) + collaborators (1) + cards (1) + wires (1) = 4
+        with self.assertNumQueries(4):
+            res_collab = self.client.get(f"/api/collab/{projects[0].collab_token}/")
+        self.assertEqual(res_collab.status_code, status.HTTP_200_OK)
+
+    def test_redis_presence_store_with_mocked_redis_client(self):
+        from quickstart import consumers
+
+        class FakeAsyncRedis:
+            def __init__(self, store, ttls):
+                self.store = store
+                self.ttls = ttls
+
+            async def hset(self, key, field, value):
+                self.store.setdefault(key, {})[field] = value
+
+            async def expire(self, key, ttl):
+                self.ttls[key] = ttl
+
+            async def hdel(self, key, field):
+                if key in self.store:
+                    self.store[key].pop(field, None)
+
+            async def hlen(self, key):
+                return len(self.store.get(key, {}))
+
+            async def delete(self, key):
+                self.store.pop(key, None)
+
+            async def hvals(self, key):
+                return list(self.store.get(key, {}).values())
+
+            async def aclose(self):
+                return None
+
+        backing_store = {}
+        ttls = {}
+
+        async def scenario():
+            with patch.object(
+                consumers,
+                "_get_redis_client",
+                side_effect=lambda: FakeAsyncRedis(backing_store, ttls),
+            ):
+                await consumers._presence_set("collab_abc", "ch1", "Alice")
+                await consumers._presence_set("collab_abc", "ch2", "Bob")
+                participants = await consumers._presence_list("collab_abc")
+                self.assertCountEqual(participants, ["Alice", "Bob"])
+                self.assertEqual(
+                    ttls[f"{consumers.PRESENCE_KEY_PREFIX}collab_abc"],
+                    consumers.PRESENCE_TTL_SECONDS,
+                )
+
+                has_more = await consumers._presence_remove("collab_abc", "ch1")
+                self.assertTrue(has_more)
+                self.assertEqual(await consumers._presence_list("collab_abc"), ["Bob"])
+
+                has_more = await consumers._presence_remove("collab_abc", "ch2")
+                self.assertFalse(has_more)
+                self.assertNotIn(f"{consumers.PRESENCE_KEY_PREFIX}collab_abc", backing_store)
+
+        async_to_sync(scenario)()
+
+
+class WebsocketHardeningTests(TransactionTestCase):
+    """Ticket #92 (backend): Origin validation, safe UTF-8 QS, finite coords, throttling, update_name & broadcasts."""
+
+    def test_origin_validator_rejects_disallowed_or_missing_origin(self):
+        owner = User.objects.create_user(
+            username="ws_sec_owner", email="ws_sec@example.com", password="StrongPassword!2026"
+        )
+        project = Project.objects.create(owner=owner, title="Origin Guard Board")
+
+        async def scenario():
+            # Missing Origin header rejected
+            no_origin = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project.collab_token}/?name=NoOrigin",
+            )
+            connected, _ = await no_origin.connect()
+            self.assertFalse(connected)
+
+            # Disallowed Origin rejected
+            evil_origin = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project.collab_token}/?name=Evil",
+                headers=[(b"origin", b"https://evil.example.com")],
+            )
+            connected, _ = await evil_origin.connect()
+            self.assertFalse(connected)
+
+            # Allowed Origin accepted
+            ok_origin = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project.collab_token}/?name=Good",
+                headers=[(b"origin", b"http://localhost:5173")],
+            )
+            connected, _ = await ok_origin.connect()
+            self.assertTrue(connected)
+            await ok_origin.disconnect()
+
+        async_to_sync(scenario)()
+
+    def test_invalid_utf8_query_string_and_invalid_cursor_coords_handled_safely(self):
+        from quickstart.consumers import _is_finite_number
+
+        self.assertFalse(_is_finite_number(True))
+        self.assertFalse(_is_finite_number(False))
+        self.assertFalse(_is_finite_number(float("nan")))
+        self.assertFalse(_is_finite_number(float("inf")))
+        self.assertFalse(_is_finite_number(float("-inf")))
+        self.assertFalse(_is_finite_number("123"))
+        self.assertTrue(_is_finite_number(0))
+        self.assertTrue(_is_finite_number(-42.5))
+
+        owner = User.objects.create_user(
+            username="ws_utf8_owner", email="ws_utf8@example.com", password="StrongPassword!2026"
+        )
+        project = Project.objects.create(owner=owner, title="UTF8 Board")
+
+        async def scenario():
+            origin_headers = [(b"origin", b"http://localhost:5173")]
+            # Invalid UTF-8 bytes in query_string must not crash
+            comm_bad_qs = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project.collab_token}/",
+                headers=origin_headers,
+            )
+            comm_bad_qs.scope["query_string"] = b"name=\xff\xfeAlice"
+            connected, _ = await comm_bad_qs.connect()
+            self.assertTrue(connected)
+            msg = await comm_bad_qs.receive_json_from()
+            self.assertEqual(msg["type"], "presence")
+
+            peer = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project.collab_token}/?name=Peer",
+                headers=origin_headers,
+            )
+            peer_ok, _ = await peer.connect()
+            self.assertTrue(peer_ok)
+            await comm_bad_qs.receive_json_from()
+            await peer.receive_json_from()
+
+            # Boolean coordinates must be ignored (not broadcast)
+            await comm_bad_qs.send_json_to({"type": "cursor_move", "x": True, "y": 10})
+            self.assertTrue(await peer.receive_nothing(timeout=0.1))
+
+            await comm_bad_qs.disconnect()
+            await peer.disconnect()
+
+        async_to_sync(scenario)()
+
+    def test_cursor_move_throttling_and_update_name(self):
+        owner = User.objects.create_user(
+            username="ws_thr_owner", email="ws_thr@example.com", password="StrongPassword!2026"
+        )
+        project = Project.objects.create(owner=owner, title="Throttle & Name Board")
+
+        async def scenario():
+            origin_headers = [(b"origin", b"http://localhost:5173")]
+            alice = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project.collab_token}/?name=Alice",
+                headers=origin_headers,
+            )
+            bob = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project.collab_token}/?name=Bob",
+                headers=origin_headers,
+            )
+            self.assertTrue((await alice.connect())[0])
+            await alice.receive_json_from()
+            self.assertTrue((await bob.connect())[0])
+            await alice.receive_json_from()
+            await bob.receive_json_from()
+
+            # Rapid cursor moves: first delivered, immediate second throttled
+            await alice.send_json_to({"type": "cursor_move", "x": 10, "y": 20})
+            await alice.send_json_to({"type": "cursor_move", "x": 99, "y": 99})
+            first = await bob.receive_json_from()
+            self.assertEqual(first["type"], "cursor_move")
+            self.assertEqual(first["payload"]["x"], 10.0)
+            self.assertTrue(await bob.receive_nothing(timeout=0.05))
+
+            # update_name updates presence without reconnecting
+            await alice.send_json_to({"type": "update_name", "name": "Alice Pro"})
+            presence_for_bob = await bob.receive_json_from()
+            self.assertEqual(presence_for_bob["type"], "presence")
+            self.assertIn("Alice Pro", presence_for_bob["payload"]["participants"])
+            self.assertNotIn("Alice", presence_for_bob["payload"]["participants"])
+
+            await alice.disconnect()
+            await bob.disconnect()
+
+        async_to_sync(scenario)()
+
+    def test_project_deleted_and_card_project_change_ws_broadcasts(self):
+        from rest_framework.test import APIClient
+
+        owner = User.objects.create_user(
+            username="ws_del_owner", email="ws_del@example.com", password="StrongPassword!2026"
+        )
+        project_a = Project.objects.create(owner=owner, title="Board A")
+        project_b = Project.objects.create(owner=owner, title="Board B")
+        card = Card.objects.create(
+            project=project_a, text="Movable", x=0, y=0, width=100, height=100, index=1
+        )
+
+        api_client = APIClient()
+        api_client.force_authenticate(user=owner)
+
+        async def scenario():
+            origin_headers = [(b"origin", b"http://localhost:5173")]
+            peer_a = WebsocketCommunicator(
+                asgi_application,
+                f"/ws/collab/{project_a.collab_token}/?name=WatcherA",
+                headers=origin_headers,
+            )
+            self.assertTrue((await peer_a.connect())[0])
+            await peer_a.receive_json_from()  # initial presence
+
+            # Move card from project A to project B -> peer A receives card_deleted
+            res_move = await sync_to_async(api_client.patch)(
+                f"/api/cards/{card.id}/",
+                {"project": project_b.id},
+                format="json",
+            )
+            self.assertEqual(res_move.status_code, status.HTTP_200_OK)
+            del_card_msg = await peer_a.receive_json_from()
+            self.assertEqual(del_card_msg["type"], "card_deleted")
+            self.assertEqual(del_card_msg["payload"]["id"], card.id)
+
+            # Delete project A -> peer A receives project_deleted
+            res_del_proj = await sync_to_async(api_client.delete)(
+                f"/api/projects/{project_a.id}/"
+            )
+            self.assertEqual(res_del_proj.status_code, status.HTTP_204_NO_CONTENT)
+            del_proj_msg = await peer_a.receive_json_from()
+            self.assertEqual(del_proj_msg["type"], "project_deleted")
+            self.assertEqual(del_proj_msg["payload"]["id"], project_a.id)
+
+            await peer_a.disconnect()
+
+        async_to_sync(scenario)()

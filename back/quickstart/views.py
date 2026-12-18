@@ -1,11 +1,18 @@
+import math
+import os
+
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.conf import settings
 from django.contrib.auth.models import Group, User
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import generics, parsers, permissions, status, viewsets
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
@@ -40,8 +47,50 @@ from .serializers import (
     SoftUserSerializer,
     UserSerializer,
     WireSerializer,
+    validate_css_color,
 )
 from .throttles import ImageUploadRateThrottle
+
+
+def touch_project(project_id: int) -> None:
+    Project.objects.filter(pk=project_id).update(updated_at=timezone.now())
+
+
+def _delete_image_if_unused(image_name: str) -> None:
+    if not image_name:
+        return
+    if not Card.objects.filter(image=image_name).exists():
+        try:
+            if default_storage.exists(image_name):
+                default_storage.delete(image_name)
+        except Exception:
+            pass
+
+
+def _parse_int_id(raw_value, field_name: str) -> int:
+    if raw_value is None or isinstance(raw_value, bool):
+        raise ValidationError({field_name: ["Identifiant numérique invalide."]})
+    try:
+        return int(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError({field_name: ["Identifiant numérique invalide."]}) from exc
+
+
+class HealthCheckView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                cursor.fetchone()
+        except Exception:
+            return Response(
+                {"status": "error"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response({"status": "ok"}, status=status.HTTP_200_OK)
 
 
 class UserViewSet(viewsets.ModelViewSet):
@@ -75,18 +124,22 @@ def _get_collab_project(request) -> Project | None:
         return None
 
 
-def broadcast_project_event(project: Project, event_type: str, payload: dict):
+def broadcast_project_event_by_token(collab_token: str, event_type: str, payload: dict):
     channel_layer = get_channel_layer()
     if channel_layer is None:
         return
     async_to_sync(channel_layer.group_send)(
-        collab_group_name(str(project.collab_token)),
+        collab_group_name(str(collab_token)),
         {
             "type": "collab.event",
             "event_type": event_type,
             "payload": payload,
         },
     )
+
+
+def broadcast_project_event(project: Project, event_type: str, payload: dict):
+    broadcast_project_event_by_token(str(project.collab_token), event_type, payload)
 
 
 def blacklist_user_tokens(user: User) -> None:
@@ -123,7 +176,11 @@ class ProjectViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         collab_project = _get_collab_project(self.request)
         if collab_project is not None:
-            return Project.objects.filter(pk=collab_project.pk)
+            return (
+                Project.objects.filter(pk=collab_project.pk)
+                .select_related("owner")
+                .prefetch_related("collaborators", "cards", "wires")
+            )
         if not self.request.user.is_authenticated:
             return Project.objects.none()
         return (
@@ -164,6 +221,19 @@ class ProjectViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Seul le propriétaire peut supprimer ce projet.")
         return super().destroy(request, *args, **kwargs)
 
+    def perform_destroy(self, instance):
+        project_id = instance.id
+        collab_token = str(instance.collab_token)
+        image_names = list(
+            instance.cards.exclude(image="")
+            .exclude(image__isnull=True)
+            .values_list("image", flat=True)
+        )
+        instance.delete()
+        for image_name in image_names:
+            _delete_image_if_unused(image_name)
+        broadcast_project_event_by_token(collab_token, "project_deleted", {"id": project_id})
+
 
 class ProjectScopedMixin:
     permission_classes = [IsAuthenticatedOrCollabToken]
@@ -180,7 +250,8 @@ class ProjectScopedMixin:
         ).distinct()
         project_id = self.request.query_params.get("project")
         if project_id is not None:
-            qs = qs.filter(project_id=project_id)
+            project_id_int = _parse_int_id(project_id, "project")
+            qs = qs.filter(project_id=project_id_int)
         return qs
 
 
@@ -192,6 +263,7 @@ class CardViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         card = serializer.save()
+        touch_project(card.project_id)
         broadcast_project_event(
             card.project,
             "card_created",
@@ -199,7 +271,16 @@ class CardViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
         )
 
     def perform_update(self, serializer):
+        old_project = serializer.instance.project
+        old_image_name = serializer.instance.image.name if serializer.instance.image else ""
         card = serializer.save()
+        new_image_name = card.image.name if card.image else ""
+        if old_image_name and old_image_name != new_image_name:
+            _delete_image_if_unused(old_image_name)
+        touch_project(card.project_id)
+        if old_project.id != card.project_id:
+            touch_project(old_project.id)
+            broadcast_project_event(old_project, "card_deleted", {"id": card.id})
         broadcast_project_event(
             card.project,
             "card_updated",
@@ -209,7 +290,16 @@ class CardViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         project = instance.project
         card_id = instance.id
-        instance.delete()
+        old_image_name = instance.image.name if instance.image else ""
+        with transaction.atomic():
+            attached_wires = Wire.objects.filter(Q(fromId=card_id) | Q(toId=card_id))
+            deleted_wire_ids = list(attached_wires.values_list("id", flat=True))
+            attached_wires.delete()
+            instance.delete()
+            touch_project(project.id)
+        _delete_image_if_unused(old_image_name)
+        for wire_id in deleted_wire_ids:
+            broadcast_project_event(project, "wire_deleted", {"id": wire_id})
         broadcast_project_event(project, "card_deleted", {"id": card_id})
 
 
@@ -219,6 +309,7 @@ class WireViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         wire = serializer.save()
+        touch_project(wire.project_id)
         broadcast_project_event(
             wire.project,
             "wire_created",
@@ -226,7 +317,11 @@ class WireViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
         )
 
     def perform_update(self, serializer):
+        old_project_id = serializer.instance.project_id
         wire = serializer.save()
+        touch_project(wire.project_id)
+        if old_project_id != wire.project_id:
+            touch_project(old_project_id)
         broadcast_project_event(
             wire.project,
             "wire_updated",
@@ -237,6 +332,7 @@ class WireViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
         project = instance.project
         wire_id = instance.id
         instance.delete()
+        touch_project(project.id)
         broadcast_project_event(project, "wire_deleted", {"id": wire_id})
 
 class RegisterView(generics.CreateAPIView):
@@ -423,135 +519,339 @@ class GitHubOAuthLoginView(OAuthLoginView):
     provider = "github"
 
 
+def _clone_parse_int(value, default: int, field_name: str, *, min_val: int | None = None, max_val: int | None = None) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValidationError({field_name: ["Valeur entière invalide."]})
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError({field_name: ["Valeur entière invalide."]}) from exc
+    if min_val is not None and parsed < min_val:
+        raise ValidationError({field_name: [f"La valeur doit être >= {min_val}."]})
+    if max_val is not None and parsed > max_val:
+        raise ValidationError({field_name: [f"La valeur doit être <= {max_val}."]})
+    return parsed
+
+
+def _clone_parse_float(value, default: float, field_name: str, *, min_val: float | None = None, max_val: float | None = None) -> float:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValidationError({field_name: ["Valeur numérique invalide."]})
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError({field_name: ["Valeur numérique invalide."]}) from exc
+    if not math.isfinite(parsed):
+        raise ValidationError({field_name: ["Valeur numérique finie requise."]})
+    if min_val is not None and parsed < min_val:
+        raise ValidationError({field_name: [f"La valeur doit être >= {min_val}."]})
+    if max_val is not None and parsed > max_val:
+        raise ValidationError({field_name: [f"La valeur doit être <= {max_val}."]})
+    return parsed
+
+
+def _clone_parse_str(value, default: str, field_name: str, *, max_length: int | None = None) -> str:
+    if value is None:
+        return default
+    if not isinstance(value, str):
+        raise ValidationError({field_name: ["Chaîne de caractères attendue."]})
+    if max_length is not None and len(value) > max_length:
+        raise ValidationError({field_name: [f"Maximum {max_length} caractères."]})
+    return value
+
+
+def _clone_parse_color(value, default: str, field_name: str) -> str:
+    if value is None:
+        return default
+    if not isinstance(value, str):
+        raise ValidationError({field_name: ["Chaîne de couleur attendue."]})
+    try:
+        return validate_css_color(value)
+    except ValidationError as exc:
+        raise ValidationError({field_name: exc.detail}) from exc
+
+
+def _duplicate_card_image(source_card: Card, target_card: Card, created_files: list[str]) -> None:
+    if not source_card.image or not source_card.image.name:
+        return
+    try:
+        if not default_storage.exists(source_card.image.name):
+            return
+        with default_storage.open(source_card.image.name, "rb") as src_file:
+            data = src_file.read()
+        base_name = os.path.basename(source_card.image.name) or "card_image"
+        target_card.image.save(base_name, ContentFile(data), save=False)
+        if target_card.image and target_card.image.name:
+            created_files.append(target_card.image.name)
+    except Exception:
+        target_card.image = None
+
+
 def clone_project_for_user(
     source_project: Project,
     target_user: User,
     override_data: dict | None = None,
 ) -> tuple[Project, list[Card], list[Wire]]:
+    if override_data is not None and not isinstance(override_data, dict):
+        raise ValidationError({"detail": "Le corps de la requête doit être un objet JSON."})
     override = override_data or {}
-    project_override = override.get("project") if isinstance(override.get("project"), dict) else {}
 
-    title = (
-        override.get("title")
-        or project_override.get("title")
-        or f"{source_project.title} (copie)"
+    raw_project_override = override.get("project")
+    if raw_project_override is not None and not isinstance(raw_project_override, dict):
+        raise ValidationError({"project": ["Le champ 'project' doit être un objet JSON."]})
+    project_override = raw_project_override or {}
+
+    raw_title = override.get("title")
+    if raw_title is None:
+        raw_title = project_override.get("title")
+    if raw_title is not None and not isinstance(raw_title, str):
+        raise ValidationError({"title": ["Le titre doit être une chaîne de caractères."]})
+    title = (raw_title or "").strip() or f"{source_project.title} (copie)"
+
+    description = project_override.get("description", source_project.description)
+    if description is not None and not isinstance(description, str):
+        raise ValidationError({"description": ["La description doit être une chaîne de caractères."]})
+
+    theme = _clone_parse_str(
+        project_override.get("theme"), source_project.theme, "theme", max_length=40
     )
-    cloned_project = Project.objects.create(
-        owner=target_user,
-        title=title,
-        description=project_override.get("description", source_project.description),
-        public=False,
-        theme=project_override.get("theme", source_project.theme),
-        background_color=project_override.get(
-            "background_color", source_project.background_color
-        ),
-        background_pattern=project_override.get(
-            "background_pattern", source_project.background_pattern
-        ),
-        wire_color=project_override.get("wire_color", source_project.wire_color),
-        wire_style=project_override.get("wire_style", source_project.wire_style),
+    background_color = _clone_parse_color(
+        project_override.get("background_color"),
+        source_project.background_color,
+        "background_color",
+    )
+    background_pattern = _clone_parse_str(
+        project_override.get("background_pattern"),
+        source_project.background_pattern,
+        "background_pattern",
+        max_length=16,
+    )
+    wire_color = _clone_parse_color(
+        project_override.get("wire_color"), source_project.wire_color, "wire_color"
+    )
+    wire_style = _clone_parse_str(
+        project_override.get("wire_style"), source_project.wire_style, "wire_style", max_length=16
     )
 
     cards_payload = override.get("cards")
     wires_payload = override.get("wires")
+    if cards_payload is not None and not isinstance(cards_payload, list):
+        raise ValidationError({"cards": ["Le champ 'cards' doit être une liste."]})
+    if wires_payload is not None and not isinstance(wires_payload, list):
+        raise ValidationError({"wires": ["Le champ 'wires' doit être une liste."]})
 
-    id_map: dict[int, int] = {}
-    cloned_cards: list[Card] = []
+    valid_card_types = {choice[0] for choice in Card.CardType.choices}
+    valid_wire_sides = {choice[0] for choice in Wire.Side.choices}
+    valid_arrow_modes = {"none", "end", "both"}
 
-    if isinstance(cards_payload, list):
-        for item in cards_payload:
-            if not isinstance(item, dict):
-                continue
-            new_card = Card.objects.create(
-                project=cloned_project,
-                card_type=item.get("card_type") or Card.CardType.TEXT,
-                text=item.get("text") or "",
-                image_url=item.get("image_url") or None,
-                sticker_name=item.get("sticker_name") or "",
-                background_color=item.get("background_color") or "",
-                text_color=item.get("text_color") or "",
-                font_family=item.get("font_family") or "sans",
-                font_size=int(item.get("font_size") or 16),
-                font_bold=bool(item.get("font_bold", False)),
-                font_italic=bool(item.get("font_italic", False)),
-                opacity=float(item.get("opacity", 1.0)),
-                x=float(item.get("x", 0)),
-                y=float(item.get("y", 0)),
-                width=float(item.get("width", 120)),
-                height=float(item.get("height", 100)),
-                index=int(item.get("index", 10)),
+    created_image_files: list[str] = []
+    try:
+        with transaction.atomic():
+            cloned_project = Project.objects.create(
+                owner=target_user,
+                title=title,
+                description=description,
+                public=False,
+                theme=theme,
+                background_color=background_color,
+                background_pattern=background_pattern,
+                wire_color=wire_color,
+                wire_style=wire_style,
             )
-            if item.get("id") is not None:
-                id_map[int(item["id"])] = new_card.id
-            cloned_cards.append(new_card)
-    else:
-        for card in source_project.cards.all():
-            new_card = Card.objects.create(
-                project=cloned_project,
-                card_type=card.card_type,
-                text=card.text,
-                image=card.image,
-                image_url=card.image_url,
-                sticker_name=card.sticker_name,
-                background_color=card.background_color,
-                text_color=card.text_color,
-                font_family=card.font_family,
-                font_size=card.font_size,
-                font_bold=card.font_bold,
-                font_italic=card.font_italic,
-                opacity=card.opacity,
-                x=card.x,
-                y=card.y,
-                width=card.width,
-                height=card.height,
-                index=card.index,
-            )
-            id_map[card.id] = new_card.id
-            cloned_cards.append(new_card)
 
-    cloned_wires: list[Wire] = []
-    if isinstance(wires_payload, list):
-        for item in wires_payload:
-            if not isinstance(item, dict):
-                continue
-            from_id = id_map.get(int(item["fromId"])) if item.get("fromId") is not None else None
-            to_id = id_map.get(int(item["toId"])) if item.get("toId") is not None else None
-            if from_id and to_id:
-                cloned_wires.append(
-                    Wire.objects.create(
-                        project=cloned_project,
-                        fromId=from_id,
-                        fromSide=item.get("fromSide") or Wire.Side.NORTH,
-                        toId=to_id,
-                        toSide=item.get("toSide") or Wire.Side.NORTH,
-                        color=item.get("color") or "",
-                        style=item.get("style") or "",
-                        stroke_width=int(item.get("stroke_width") or 3),
-                        label=item.get("label") or "",
-                        arrow_mode=item.get("arrow_mode") or "end",
-                    )
-                )
-    else:
-        for wire in source_project.wires.all():
-            from_id = id_map.get(wire.fromId) if wire.fromId is not None else None
-            to_id = id_map.get(wire.toId) if wire.toId is not None else None
-            if from_id and to_id:
-                cloned_wires.append(
-                    Wire.objects.create(
-                        project=cloned_project,
-                        fromId=from_id,
-                        fromSide=wire.fromSide,
-                        toId=to_id,
-                        toSide=wire.toSide,
-                        color=wire.color,
-                        style=wire.style,
-                        stroke_width=wire.stroke_width,
-                        label=wire.label,
-                        arrow_mode=wire.arrow_mode,
-                    )
-                )
+            source_ids: list[int | None] = []
+            cards_to_create: list[Card] = []
 
-    return cloned_project, cloned_cards, cloned_wires
+            if cards_payload is not None:
+                source_cards_by_id = {c.id: c for c in source_project.cards.all()}
+                for idx, item in enumerate(cards_payload):
+                    if not isinstance(item, dict):
+                        raise ValidationError(
+                            {"cards": [f"Élément invalide à l'index {idx} (objet attendu)."]}
+                        )
+                    card_type = _clone_parse_str(
+                        item.get("card_type"), Card.CardType.TEXT, "card_type", max_length=20
+                    ) or Card.CardType.TEXT
+                    if card_type not in valid_card_types:
+                        raise ValidationError({"card_type": [f"Type de carte invalide: {card_type}."]})
+
+                    raw_text = item.get("text")
+                    if raw_text is not None and not isinstance(raw_text, str):
+                        raise ValidationError({"text": ["Le texte de la carte doit être une chaîne."]})
+
+                    raw_image_url = item.get("image_url")
+                    if raw_image_url is not None and not isinstance(raw_image_url, str):
+                        raise ValidationError({"image_url": ["URL d'image invalide."]})
+
+                    item_id: int | None = None
+                    if item.get("id") is not None:
+                        item_id = _clone_parse_int(item.get("id"), 0, "id")
+
+                    new_card = Card(
+                        project=cloned_project,
+                        card_type=card_type,
+                        text=raw_text or "",
+                        image_url=raw_image_url or None,
+                        sticker_name=_clone_parse_str(
+                            item.get("sticker_name"), "", "sticker_name", max_length=40
+                        ),
+                        background_color=_clone_parse_color(
+                            item.get("background_color"), "", "background_color"
+                        ),
+                        text_color=_clone_parse_color(item.get("text_color"), "", "text_color"),
+                        border_color=_clone_parse_color(
+                            item.get("border_color"), "", "border_color"
+                        ),
+                        border_width=_clone_parse_int(
+                            item.get("border_width"), 2, "border_width", min_val=0, max_val=10
+                        ),
+                        border_radius=_clone_parse_int(
+                            item.get("border_radius"), 12, "border_radius", min_val=0, max_val=48
+                        ),
+                        shadow=_clone_parse_str(item.get("shadow"), "md", "shadow", max_length=16) or "md",
+                        text_align=_clone_parse_str(
+                            item.get("text_align"), "center", "text_align", max_length=16
+                        ) or "center",
+                        font_family=_clone_parse_str(
+                            item.get("font_family"), "sans", "font_family", max_length=60
+                        ) or "sans",
+                        font_size=_clone_parse_int(
+                            item.get("font_size"), 16, "font_size", min_val=10, max_val=72
+                        ),
+                        font_bold=bool(item.get("font_bold", False)),
+                        font_italic=bool(item.get("font_italic", False)),
+                        font_underline=bool(item.get("font_underline", False)),
+                        opacity=_clone_parse_float(
+                            item.get("opacity"), 1.0, "opacity", min_val=0.1, max_val=1.0
+                        ),
+                        x=_clone_parse_float(item.get("x"), 0.0, "x"),
+                        y=_clone_parse_float(item.get("y"), 0.0, "y"),
+                        width=_clone_parse_float(item.get("width"), 120.0, "width"),
+                        height=_clone_parse_float(item.get("height"), 100.0, "height"),
+                        index=_clone_parse_int(item.get("index"), 10, "index"),
+                    )
+                    if item_id is not None and item_id in source_cards_by_id:
+                        _duplicate_card_image(
+                            source_cards_by_id[item_id], new_card, created_image_files
+                        )
+                    cards_to_create.append(new_card)
+                    source_ids.append(item_id)
+            else:
+                for card in source_project.cards.all():
+                    new_card = Card(
+                        project=cloned_project,
+                        card_type=card.card_type,
+                        text=card.text,
+                        image_url=card.image_url,
+                        sticker_name=card.sticker_name,
+                        background_color=card.background_color,
+                        text_color=card.text_color,
+                        border_color=card.border_color,
+                        border_width=card.border_width,
+                        border_radius=card.border_radius,
+                        shadow=card.shadow,
+                        text_align=card.text_align,
+                        font_family=card.font_family,
+                        font_size=card.font_size,
+                        font_bold=card.font_bold,
+                        font_italic=card.font_italic,
+                        font_underline=card.font_underline,
+                        opacity=card.opacity,
+                        x=card.x,
+                        y=card.y,
+                        width=card.width,
+                        height=card.height,
+                        index=card.index,
+                    )
+                    _duplicate_card_image(card, new_card, created_image_files)
+                    cards_to_create.append(new_card)
+                    source_ids.append(card.id)
+
+            cloned_cards = Card.objects.bulk_create(cards_to_create) if cards_to_create else []
+            id_map: dict[int, int] = {
+                src_id: card.id
+                for src_id, card in zip(source_ids, cloned_cards)
+                if src_id is not None
+            }
+
+            wires_to_create: list[Wire] = []
+            if wires_payload is not None:
+                for idx, item in enumerate(wires_payload):
+                    if not isinstance(item, dict):
+                        raise ValidationError(
+                            {"wires": [f"Élément invalide à l'index {idx} (objet attendu)."]}
+                        )
+                    raw_from = item.get("fromId")
+                    raw_to = item.get("toId")
+                    from_key = _clone_parse_int(raw_from, 0, "fromId") if raw_from is not None else None
+                    to_key = _clone_parse_int(raw_to, 0, "toId") if raw_to is not None else None
+                    from_id = id_map.get(from_key) if from_key is not None else None
+                    to_id = id_map.get(to_key) if to_key is not None else None
+                    if from_id and to_id:
+                        from_side = _clone_parse_str(
+                            item.get("fromSide"), Wire.Side.NORTH, "fromSide", max_length=1
+                        ) or Wire.Side.NORTH
+                        to_side = _clone_parse_str(
+                            item.get("toSide"), Wire.Side.NORTH, "toSide", max_length=1
+                        ) or Wire.Side.NORTH
+                        if from_side not in valid_wire_sides or to_side not in valid_wire_sides:
+                            raise ValidationError({"wires": ["Côté de connexion invalide (n, s, e ou w)."]})
+                        arrow_mode = _clone_parse_str(
+                            item.get("arrow_mode"), "end", "arrow_mode", max_length=16
+                        ) or "end"
+                        if arrow_mode not in valid_arrow_modes:
+                            raise ValidationError(
+                                {"arrow_mode": ["Mode de flèche invalide (none, end ou both)."]}
+                            )
+                        wires_to_create.append(
+                            Wire(
+                                project=cloned_project,
+                                fromId=from_id,
+                                fromSide=from_side,
+                                toId=to_id,
+                                toSide=to_side,
+                                color=_clone_parse_color(item.get("color"), "", "color"),
+                                style=_clone_parse_str(item.get("style"), "", "style", max_length=16),
+                                stroke_width=_clone_parse_int(
+                                    item.get("stroke_width"), 3, "stroke_width", min_val=1, max_val=10
+                                ),
+                                label=_clone_parse_str(item.get("label"), "", "label", max_length=120),
+                                arrow_mode=arrow_mode,
+                            )
+                        )
+            else:
+                for wire in source_project.wires.all():
+                    from_id = id_map.get(wire.fromId) if wire.fromId is not None else None
+                    to_id = id_map.get(wire.toId) if wire.toId is not None else None
+                    if from_id and to_id:
+                        wires_to_create.append(
+                            Wire(
+                                project=cloned_project,
+                                fromId=from_id,
+                                fromSide=wire.fromSide,
+                                toId=to_id,
+                                toSide=wire.toSide,
+                                color=wire.color,
+                                style=wire.style,
+                                stroke_width=wire.stroke_width,
+                                label=wire.label,
+                                arrow_mode=wire.arrow_mode,
+                            )
+                        )
+
+            cloned_wires = Wire.objects.bulk_create(wires_to_create) if wires_to_create else []
+            return cloned_project, cloned_cards, cloned_wires
+    except Exception:
+        for file_name in created_image_files:
+            try:
+                if default_storage.exists(file_name):
+                    default_storage.delete(file_name)
+            except Exception:
+                pass
+        raise
 
 
 class SharedProjectDetailView(APIView):
@@ -559,7 +859,10 @@ class SharedProjectDetailView(APIView):
     authentication_classes = []
 
     def get(self, request, share_token):
-        project = get_object_or_404(Project, share_token=share_token)
+        project = get_object_or_404(
+            Project.objects.select_related("owner").prefetch_related("cards", "wires"),
+            share_token=share_token,
+        )
         return Response(
             {
                 "project": ProjectPublicSerializer(project, context={"request": request}).data,
@@ -578,7 +881,12 @@ class CollabProjectDetailView(APIView):
     authentication_classes = []
 
     def get(self, request, collab_token):
-        project = get_object_or_404(Project, collab_token=collab_token)
+        project = get_object_or_404(
+            Project.objects.select_related("owner").prefetch_related(
+                "collaborators", "cards", "wires"
+            ),
+            collab_token=collab_token,
+        )
         return Response(
             {
                 "project": ProjectSerializer(project, context={"request": request}).data,
@@ -597,9 +905,20 @@ class SharedProjectCloneView(APIView):
     throttle_scope = "clone"
 
     def post(self, request, share_token):
-        source = get_object_or_404(Project, share_token=share_token)
+        source = get_object_or_404(
+            Project.objects.prefetch_related("cards", "wires"),
+            share_token=share_token,
+        )
+        override_data = None
+        if request.data:
+            if not isinstance(request.data, dict):
+                return Response(
+                    {"detail": "Le corps de la requête doit être un objet JSON."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            override_data = request.data
         cloned_project, cloned_cards, cloned_wires = clone_project_for_user(
-            source, request.user, request.data if isinstance(request.data, dict) else None
+            source, request.user, override_data
         )
         return Response(
             {
@@ -685,12 +1004,13 @@ class FriendRequestCreateView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        to_user_id = request.data.get("to_user")
-        if not to_user_id:
+        raw_to_user = request.data.get("to_user")
+        if raw_to_user is None or raw_to_user == "":
             return Response(
                 {"detail": "Champ 'to_user' requis."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        to_user_id = _parse_int_id(raw_to_user, "to_user")
         target = get_object_or_404(User, pk=to_user_id)
         if target.pk == request.user.pk:
             return Response(
@@ -698,27 +1018,42 @@ class FriendRequestCreateView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        existing = Friendship.objects.filter(
-            Q(from_user=request.user, to_user=target)
-            | Q(from_user=target, to_user=request.user)
-        ).first()
-        if existing:
-            if (
-                existing.status == Friendship.Status.PENDING
-                and existing.from_user_id == target.pk
-            ):
-                existing.status = Friendship.Status.ACCEPTED
-                existing.save(update_fields=["status"])
-                return Response(FriendshipSerializer(existing).data, status=status.HTTP_200_OK)
+        try:
+            with transaction.atomic():
+                # Lock both user rows in deterministic PK order to serialize (A,B)/(B,A) races
+                list(
+                    User.objects.select_for_update()
+                    .filter(pk__in=sorted([request.user.pk, target.pk]))
+                    .order_by("pk")
+                )
+                existing = Friendship.objects.filter(
+                    Q(from_user=request.user, to_user=target)
+                    | Q(from_user=target, to_user=request.user)
+                ).first()
+                if existing:
+                    if (
+                        existing.status == Friendship.Status.PENDING
+                        and existing.from_user_id == target.pk
+                    ):
+                        existing.status = Friendship.Status.ACCEPTED
+                        existing.save(update_fields=["status"])
+                        return Response(
+                            FriendshipSerializer(existing).data, status=status.HTTP_200_OK
+                        )
+                    return Response(
+                        {"detail": "Une demande d'ami ou une amitié existe déjà."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                friendship = Friendship.objects.create(from_user=request.user, to_user=target)
+                return Response(
+                    FriendshipSerializer(friendship).data, status=status.HTTP_201_CREATED
+                )
+        except IntegrityError:
             return Response(
                 {"detail": "Une demande d'ami ou une amitié existe déjà."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
-        friendship = Friendship.objects.create(from_user=request.user, to_user=target)
-        return Response(
-            FriendshipSerializer(friendship).data, status=status.HTTP_201_CREATED
-        )
 
 
 class FriendRequestAcceptView(APIView):

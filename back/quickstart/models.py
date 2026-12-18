@@ -29,6 +29,12 @@ class Project(models.Model):
     collab_token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     updated_at = models.DateTimeField(auto_now=True)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=['owner', 'updated_at'], name='project_owner_updated_idx'),
+            models.Index(fields=['public'], name='project_public_idx'),
+        ]
+
     def __str__(self):
         return self.title
 
@@ -127,6 +133,9 @@ class Friendship(models.Model):
 
     class Meta:
         unique_together = ('from_user', 'to_user')
+        indexes = [
+            models.Index(fields=['to_user', 'status'], name='friendship_to_user_status_idx'),
+        ]
 
     def __str__(self):
         return f"{self.from_user.username} -> {self.to_user.username} ({self.status})"

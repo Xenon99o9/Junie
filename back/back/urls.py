@@ -33,6 +33,7 @@ router.register(r'cards', views.CardViewSet)
 router.register(r'wires', views.WireViewSet)
 
 urlpatterns = [
+    path("api/health/", views.HealthCheckView.as_view(), name="health_check"),
     path("api/users/search/", views.UserSearchView.as_view(), name="user_search"),
     path(
         "api/users/<int:user_id>/projects/",
