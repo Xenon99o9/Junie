@@ -10,6 +10,57 @@ export type RemoteCursor = {
   y: number
 }
 
+export type CursorStore = {
+  getSnapshot: () => RemoteCursor[]
+  subscribe: (listener: () => void) => () => void
+}
+
+type MutableCursorStore = CursorStore & {
+  set: (cursor: RemoteCursor) => void
+  remove: (id: string) => void
+  clear: () => void
+}
+
+const EMPTY_CURSORS: RemoteCursor[] = []
+
+function createCursorStore(): MutableCursorStore {
+  const cursors = new Map<string, RemoteCursor>()
+  const listeners = new Set<() => void>()
+  let snapshot: RemoteCursor[] = EMPTY_CURSORS
+
+  const notify = () => {
+    for (const listener of listeners) {
+      listener()
+    }
+  }
+
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    set: (cursor) => {
+      cursors.set(cursor.id, cursor)
+      snapshot = Array.from(cursors.values())
+      notify()
+    },
+    remove: (id) => {
+      if (!cursors.delete(id)) return
+      snapshot = cursors.size > 0 ? Array.from(cursors.values()) : EMPTY_CURSORS
+      notify()
+    },
+    clear: () => {
+      if (cursors.size === 0) return
+      cursors.clear()
+      snapshot = EMPTY_CURSORS
+      notify()
+    },
+  }
+}
+
 export type CollabEvent =
   | { type: "presence"; payload: { participants: string[] } }
   | { type: "cursor_move"; payload: RemoteCursor }
@@ -28,8 +79,8 @@ export function useCollabSocket(
   onEvent: (event: CollabEvent) => void,
 ) {
   const [participants, setParticipants] = useState<string[]>([])
-  const [remoteCursors, setRemoteCursors] = useState<Record<string, RemoteCursor>>({})
   const [connected, setConnected] = useState(false)
+  const [cursorStore] = useState<MutableCursorStore>(() => createCursorStore())
   const onEventRef = useRef(onEvent)
   const socketRef = useRef<WebSocket | null>(null)
   const lastCursorSentRef = useRef(0)
@@ -41,6 +92,7 @@ export function useCollabSocket(
   useEffect(() => {
     if (!collabToken) {
       socketRef.current = null
+      cursorStore.clear()
       return
     }
 
@@ -62,19 +114,11 @@ export function useCollabSocket(
           return
         }
         if (parsed.type === "cursor_move") {
-          setRemoteCursors((prev) => ({
-            ...prev,
-            [parsed.payload.id]: parsed.payload,
-          }))
+          cursorStore.set(parsed.payload)
           return
         }
         if (parsed.type === "cursor_leave") {
-          setRemoteCursors((prev) => {
-            if (!(parsed.payload.id in prev)) return prev
-            const next = { ...prev }
-            delete next[parsed.payload.id]
-            return next
-          })
+          cursorStore.remove(parsed.payload.id)
           return
         }
         onEventRef.current(parsed)
@@ -86,7 +130,7 @@ export function useCollabSocket(
     socket.onclose = () => {
       setConnected(false)
       setParticipants([])
-      setRemoteCursors({})
+      cursorStore.clear()
       if (socketRef.current === socket) {
         socketRef.current = null
       }
@@ -97,9 +141,10 @@ export function useCollabSocket(
     }
 
     return () => {
+      cursorStore.clear()
       socket.close()
     }
-  }, [collabToken, displayName])
+  }, [collabToken, displayName, cursorStore])
 
   const sendCursor = useCallback((x: number, y: number) => {
     const socket = socketRef.current
@@ -110,5 +155,5 @@ export function useCollabSocket(
     socket.send(JSON.stringify({ type: "cursor_move", x, y }))
   }, [])
 
-  return { participants, remoteCursors, connected, sendCursor }
+  return { participants, cursorStore: cursorStore as CursorStore, connected, sendCursor }
 }
