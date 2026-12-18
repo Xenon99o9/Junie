@@ -75,6 +75,26 @@ export type PreviewWire = {
   arrow_mode?: ArrowMode
 }
 
+export type CollaboratorRole = "viewer" | "editor"
+
+export type ProjectRole = "owner" | CollaboratorRole
+
+export type ProjectCollaborator = SoftUser & {
+  role: CollaboratorRole
+}
+
+export type CollaboratorRoleInput = {
+  user_id: number
+  role: CollaboratorRole
+}
+
+export type PaginatedResponse<T> = {
+  count: number
+  next: string | null
+  previous: string | null
+  results: T[]
+}
+
 export type Projet = {
   id: number
   owner?: number
@@ -90,6 +110,9 @@ export type Projet = {
   wire_style?: WireStyle
   share_token?: string
   collab_token?: string
+  share_enabled?: boolean
+  collab_enabled?: boolean
+  my_role?: ProjectRole
   updated_at?: string
   cards_count?: number
   wires_count?: number
@@ -124,6 +147,7 @@ export type UserProfile = {
 export type SoftUser = {
   id: number
   username: string
+  role?: CollaboratorRole
 }
 
 export type FriendshipItem = {
