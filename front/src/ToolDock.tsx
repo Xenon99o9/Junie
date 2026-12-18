@@ -1,11 +1,13 @@
 import { useState, type ReactNode } from "react"
 import {
   Copy,
+  Frame,
   HelpCircle,
   Image as ImageIcon,
   ImagePlus,
   Magnet,
   MousePointer2,
+  PanelLeftClose,
   PanelLeftOpen,
   Redo2,
   Search,
@@ -70,7 +72,7 @@ function DockButton({
       : "btn-primary shadow-sm"
 
   return (
-    <div className="relative group">
+    <div className="relative group shrink-0">
       <button
         type="button"
         disabled={disabled}
@@ -92,7 +94,7 @@ function DockButton({
 
       <div
         role="tooltip"
-        className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute left-full ml-3 top-1/2 -translate-y-1/2 whitespace-nowrap rounded-lg bg-base-content text-base-100 px-2.5 py-1 text-xs font-medium shadow-xl flex items-center gap-1.5 z-50"
+        className="pointer-events-none hidden md:flex opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute left-full ml-3 top-1/2 -translate-y-1/2 whitespace-nowrap rounded-lg bg-base-content text-base-100 px-2.5 py-1 text-xs font-medium shadow-xl items-center gap-1.5 z-50"
       >
         <span>{label}</span>
         {shortcut && (
@@ -142,10 +144,10 @@ export default function ToolDock({
 
   return (
     <>
-      {/* Floating Left-Center Tool Dock */}
+      {/* Floating Left-Center Tool Dock (desktop) / Compact Bottom Horizontal Bar (mobile) */}
       {collapsed ? (
         <div
-          className="fixed left-3 top-1/2 -translate-y-1/2 z-30 select-none"
+          className="fixed bottom-3 left-3 md:top-1/2 md:bottom-auto md:-translate-y-1/2 z-30 rounded-2xl bg-base-100/95 backdrop-blur-md border border-base-300/80 shadow-lg p-1 select-none"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
@@ -159,7 +161,7 @@ export default function ToolDock({
       ) : (
         <aside
           aria-label={t("toolbar.tools")}
-          className="fixed left-3 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-1 rounded-2xl bg-base-100/95 backdrop-blur-md border border-base-300/80 text-base-content shadow-xl p-1.5 select-none"
+          className="fixed bottom-3 left-1/2 -translate-x-1/2 max-w-[calc(100vw-1rem)] z-30 flex flex-row items-center gap-1 overflow-x-auto rounded-2xl bg-base-100/95 backdrop-blur-md border border-base-300/80 text-base-content shadow-xl p-1.5 select-none md:left-3 md:translate-x-0 md:top-1/2 md:bottom-auto md:-translate-y-1/2 md:flex-col md:overflow-visible md:max-w-none"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
@@ -172,7 +174,7 @@ export default function ToolDock({
             onClick={() => setMode("select")}
           />
 
-          <div className="w-6 h-px bg-base-300 my-0.5" />
+          <div className="w-px h-6 mx-0.5 shrink-0 bg-base-300 md:w-6 md:h-px md:mx-0 md:my-0.5" />
 
           {/* Creation tools */}
           <DockButton
@@ -197,7 +199,14 @@ export default function ToolDock({
           />
 
           {/* Stickers popover trigger */}
-          <div className="relative" data-toolbar-popover="stickers">
+          <DockButton
+            icon={<Frame className="w-4 h-4" />}
+            label={t("toolbar.addFrame")}
+            disabled={readOnly}
+            onClick={() => addCard("frame")}
+          />
+
+          <div className="relative shrink-0" data-toolbar-popover="stickers">
             <DockButton
               icon={<Sparkles className="w-4 h-4" />}
               label={t("toolbar.stickers")}
@@ -207,47 +216,9 @@ export default function ToolDock({
               disabled={readOnly}
               onClick={onToggleStickers}
             />
-
-            {!readOnly && stickersOpen && (
-              <div
-                role="dialog"
-                aria-label={t("toolbar.stickers")}
-                className={`absolute left-full ml-3 top-1/2 -translate-y-1/2 w-72 max-w-[calc(100vw-5rem)] rounded-2xl bg-base-100 text-base-content border border-base-300 shadow-2xl p-3 space-y-2.5 z-50 transition-opacity ${
-                  draggingSticker ? "opacity-35 pointer-events-none" : "opacity-100"
-                }`}
-              >
-                <div className="flex items-center justify-between border-b border-base-300 pb-2">
-                  <span className="text-xs font-bold uppercase tracking-wide flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-accent" />
-                    {t("toolbar.stickers")}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onCloseStickers}
-                    aria-label={t("common.close")}
-                    className="btn btn-ghost btn-xs btn-circle"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <StickerGrid
-                  hint={t("toolbar.stickerHint")}
-                  onAddSticker={(stickerId, defaultColor) => {
-                    onAddSticker(stickerId, defaultColor)
-                    onCloseStickers()
-                  }}
-                  onStickerDragStart={() => setDraggingSticker(true)}
-                  onStickerDragEnd={() => {
-                    setDraggingSticker(false)
-                    onCloseStickers()
-                  }}
-                />
-              </div>
-            )}
           </div>
 
-          <div className="w-6 h-px bg-base-300 my-0.5" />
+          <div className="w-px h-6 mx-0.5 shrink-0 bg-base-300 md:w-6 md:h-px md:mx-0 md:my-0.5" />
 
           {/* Connect & Grid */}
           <DockButton
@@ -270,7 +241,7 @@ export default function ToolDock({
 
           {!readOnly && selectedCount > 0 && (
             <>
-              <div className="w-6 h-px bg-base-300 my-0.5" />
+              <div className="w-px h-6 mx-0.5 shrink-0 bg-base-300 md:w-6 md:h-px md:mx-0 md:my-0.5" />
               <DockButton
                 icon={<Copy className="w-4 h-4" />}
                 label={t("toolbar.duplicate")}
@@ -280,12 +251,86 @@ export default function ToolDock({
               />
             </>
           )}
+
+          {/* Mobile-only inline secondary controls & collapse toggle */}
+          <div className="flex md:hidden items-center gap-1 shrink-0">
+            <div className="w-px h-6 mx-0.5 bg-base-300 shrink-0" />
+            <DockButton
+              icon={<Undo2 className="w-4 h-4" />}
+              label={t("toolbar.undo")}
+              disabled={readOnly || undoCount === 0}
+              onClick={onUndo}
+            />
+            <DockButton
+              icon={<Redo2 className="w-4 h-4" />}
+              label={t("toolbar.redo")}
+              disabled={readOnly || redoCount === 0}
+              onClick={onRedo}
+            />
+            <DockButton
+              icon={<Search className="w-4 h-4" />}
+              label={t("toolbar.search")}
+              onClick={onOpenSearch}
+            />
+            <DockButton
+              icon={<HelpCircle className="w-4 h-4" />}
+              label={t("toolbar.shortcuts")}
+              onClick={onOpenShortcuts}
+            />
+            <DockButton
+              icon={<PanelLeftClose className="w-4 h-4" />}
+              label={t("toolbar.hideDock")}
+              onClick={onToggleCollapsed}
+            />
+          </div>
         </aside>
       )}
 
-      {/* Discreet Bottom-Left Secondary Controls: Undo / Redo / Search / Help */}
+      {/* Stickers popover rendered outside the scrollable dock to avoid clipping on mobile */}
+      {!collapsed && !readOnly && stickersOpen && (
+        <div
+          role="dialog"
+          aria-label={t("toolbar.stickers")}
+          data-toolbar-popover="stickers"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className={`fixed inset-x-3 bottom-16 max-h-[50vh] overflow-y-auto md:inset-x-auto md:bottom-auto md:left-16 md:top-1/2 md:-translate-y-1/2 md:w-72 md:max-h-none md:overflow-visible rounded-2xl bg-base-100 text-base-content border border-base-300 shadow-2xl p-3 space-y-2.5 z-50 transition-opacity ${
+            draggingSticker ? "opacity-35 pointer-events-none" : "opacity-100"
+          }`}
+        >
+          <div className="flex items-center justify-between border-b border-base-300 pb-2">
+            <span className="text-xs font-bold uppercase tracking-wide flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-accent" />
+              {t("toolbar.stickers")}
+            </span>
+            <button
+              type="button"
+              onClick={onCloseStickers}
+              aria-label={t("common.close")}
+              className="btn btn-ghost btn-xs btn-circle"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <StickerGrid
+            hint={t("toolbar.stickerHint")}
+            onAddSticker={(stickerId, defaultColor) => {
+              onAddSticker(stickerId, defaultColor)
+              onCloseStickers()
+            }}
+            onStickerDragStart={() => setDraggingSticker(true)}
+            onStickerDragEnd={() => {
+              setDraggingSticker(false)
+              onCloseStickers()
+            }}
+          />
+        </div>
+      )}
+
+      {/* Discreet Bottom-Left Secondary Controls (desktop): Undo / Redo / Search / Help */}
       <div
-        className="fixed bottom-3 left-3 z-30 flex items-center gap-0.5 rounded-xl bg-base-100/95 backdrop-blur-md border border-base-300/80 text-base-content shadow-lg p-1 select-none"
+        className="hidden md:flex fixed bottom-3 left-3 z-30 items-center gap-0.5 rounded-xl bg-base-100/95 backdrop-blur-md border border-base-300/80 text-base-content shadow-lg p-1 select-none"
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >

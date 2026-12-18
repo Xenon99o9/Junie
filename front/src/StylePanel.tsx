@@ -1,6 +1,8 @@
-import { useRef } from "react"
+import { useRef, useState } from "react"
 import {
   X,
+  ChevronDown,
+  ChevronUp,
   Bold,
   Italic,
   Underline,
@@ -23,6 +25,7 @@ import type {
   BackgroundPattern,
   Card,
   CardShadow,
+  CardShape,
   FontFamily,
   Projet,
   TextAlign,
@@ -37,7 +40,7 @@ import {
   PROJECT_THEMES,
   STICKERS,
 } from "./stickers"
-import { useI18n } from "./i18nContext"
+import { useI18n, type TranslationKey } from "./i18nContext"
 import StickerGrid from "./StickerGrid"
 
 interface StylePanelProps {
@@ -142,6 +145,7 @@ export default function StylePanel({
   onAddSticker,
 }: StylePanelProps) {
   const { t, locale } = useI18n()
+  const [mobileCollapsed, setMobileCollapsed] = useState(false)
   const lightThemes = PROJECT_THEMES.filter((th) => th.group === "light")
   const darkThemes = PROJECT_THEMES.filter((th) => th.group === "dark")
 
@@ -259,21 +263,48 @@ export default function StylePanel({
 
   return (
     <aside
-      className="fixed top-16 right-3 z-40 w-80 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-2xl bg-base-100/95 backdrop-blur-md text-base-content shadow-2xl border border-base-300 p-4 space-y-5"
+      className={`fixed inset-x-2 bottom-16 z-40 rounded-2xl bg-base-100/95 backdrop-blur-md text-base-content shadow-2xl border border-base-300 md:inset-x-auto md:bottom-auto md:top-16 md:right-3 md:w-80 md:max-h-[calc(100vh-5rem)] md:overflow-y-auto ${
+        mobileCollapsed ? "overflow-hidden" : "max-h-[55vh] overflow-y-auto"
+      }`}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="flex items-center justify-between border-b border-base-300 pb-2">
-        <h3 className="font-bold text-sm">{t("style.title")}</h3>
+      <div className="sticky top-0 z-10 bg-base-100/95 backdrop-blur-md px-4 pt-2 pb-2.5 border-b border-base-300">
         <button
           type="button"
-          onClick={onClose}
-          aria-label={t("common.close")}
-          className="btn btn-ghost btn-xs btn-circle"
-        >
-          <X className="w-4 h-4" />
-        </button>
+          onClick={() => setMobileCollapsed((prev) => !prev)}
+          aria-label={mobileCollapsed ? "Expand panel" : "Collapse panel"}
+          className="md:hidden mx-auto mb-1.5 block w-10 h-1 rounded-full bg-base-content/25"
+        />
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-bold text-sm">{t("style.title")}</h3>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setMobileCollapsed((prev) => !prev)}
+              aria-expanded={!mobileCollapsed}
+              aria-label={mobileCollapsed ? "Expand panel" : "Collapse panel"}
+              className="btn btn-ghost btn-xs btn-circle md:hidden"
+            >
+              {mobileCollapsed ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t("common.close")}
+              className="btn btn-ghost btn-xs btn-circle"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
       </div>
+
+      <div className={`${mobileCollapsed ? "hidden md:block" : "block"} p-4 space-y-5`}>
 
       {/* Style du projet */}
       <section className="space-y-3">
@@ -479,6 +510,7 @@ export default function StylePanel({
                     border_color: "",
                     border_width: 2,
                     border_radius: 12,
+                    shape: "rect",
                     shadow: "md",
                     text_align: "center",
                     font_family: "sans",
@@ -577,6 +609,33 @@ export default function StylePanel({
                     ))}
                   </div>
                 </div>
+
+                {hasTextCard && (
+                  <div>
+                    <label className="block text-xs font-medium mb-1">{t("style.shape")}</label>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          ["rect", "style.shapeRect"],
+                          ["diamond", "style.shapeDiamond"],
+                          ["pill", "style.shapePill"],
+                          ["circle", "style.shapeCircle"],
+                        ] as [CardShape, TranslationKey][]
+                      ).map(([shape, labelKey]) => (
+                        <button
+                          key={shape}
+                          type="button"
+                          onClick={() => applyCardPatch({ shape })}
+                          className={`btn btn-xs px-1 ${
+                            (primaryCard.shape || "rect") === shape ? "btn-primary" : "btn-outline"
+                          }`}
+                        >
+                          {t(labelKey)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </>
             )}
 
@@ -850,6 +909,7 @@ export default function StylePanel({
         </h4>
         <StickerGrid onAddSticker={onAddSticker} hint={t("toolbar.stickerHint")} />
       </section>
+      </div>
     </aside>
   )
 }

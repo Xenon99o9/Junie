@@ -1,6 +1,7 @@
 import { useEffect } from "react"
 import {
   Plus,
+  Frame,
   Image as ImageIcon,
   ZoomIn,
   ZoomOut,
@@ -141,6 +142,17 @@ export default function ContextMenu({
               >
                 <ImageIcon className="w-4 h-4 text-secondary" />
                 {t("ctx.newImageText")}
+              </button>
+              <button
+                type="button"
+                className={itemClass}
+                onClick={() => {
+                  onAddCardAt("frame", menu.worldX, menu.worldY)
+                  onClose()
+                }}
+              >
+                <Frame className="w-4 h-4 text-accent" />
+                {t("ctx.newFrame")}
               </button>
 
               <div className="my-1 border-t border-base-300" />

@@ -51,6 +51,7 @@ function buildCardCreatePayload(card: Card) {
     border_color: card.border_color || "",
     border_width: card.border_width ?? 2,
     border_radius: card.border_radius ?? 12,
+    shape: card.shape || "rect",
     shadow: card.shadow || "md",
     text_align: card.text_align || "center",
     font_family: card.font_family || "sans",

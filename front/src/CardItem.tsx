@@ -1,10 +1,11 @@
 import { memo, useState, useRef, useEffect } from "react"
 import type React from "react"
-import { ImagePlus, Link as LinkIcon } from "lucide-react"
+import { ImagePlus, Link as LinkIcon, MessageSquare, Plus } from "lucide-react"
 import type { Card, Direction, Mode, Side } from "./types"
 import { CARD_SHADOW_CSS, getFontCss, getStickerById } from "./stickers"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
 import { useI18n } from "./i18nContext"
+import { MarkdownContent } from "./MarkdownContent"
 
 export type RemoteCardSelector = {
   channel: string
@@ -43,31 +44,48 @@ type Props = {
   onEditingCardChange?: (cardId: number | null) => void
   autoEdit?: boolean
   onAutoEditConsumed?: () => void
+  onOpenComments?: (cardId: number) => void
+  onToggleReaction?: (cardId: number, emoji: string) => void
 }
 
-const RESIZE_HANDLES: { dir: Direction; positionClass: string }[] = [
-  { dir: "n", positionClass: "-top-1 left-1/2 -translate-x-1/2 cursor-ns-resize" },
-  { dir: "s", positionClass: "-bottom-1 left-1/2 -translate-x-1/2 cursor-ns-resize" },
-  { dir: "w", positionClass: "top-1/2 -translate-y-1/2 -left-1 cursor-ew-resize" },
-  { dir: "e", positionClass: "top-1/2 -translate-y-1/2 -right-1 cursor-ew-resize" },
-  { dir: "nw", positionClass: "-top-1 -left-1 cursor-nwse-resize" },
-  { dir: "ne", positionClass: "-top-1 -right-1 cursor-nesw-resize" },
-  { dir: "sw", positionClass: "-bottom-1 -left-1 cursor-nesw-resize" },
-  { dir: "se", positionClass: "-bottom-1 -right-1 cursor-nwse-resize" },
+const QUICK_REACTIONS = ["👍", "❤️", "🎉", "👀", "🔥", "✅"]
+
+const RESIZE_HANDLES: {
+  dir: Direction
+  cursorClass: string
+  posStyle: React.CSSProperties
+  translate: string
+}[] = [
+  { dir: "n", cursorClass: "cursor-ns-resize", posStyle: { top: 0, left: "50%" }, translate: "translate(-50%, -50%)" },
+  { dir: "s", cursorClass: "cursor-ns-resize", posStyle: { bottom: 0, left: "50%" }, translate: "translate(-50%, 50%)" },
+  { dir: "w", cursorClass: "cursor-ew-resize", posStyle: { top: "50%", left: 0 }, translate: "translate(-50%, -50%)" },
+  { dir: "e", cursorClass: "cursor-ew-resize", posStyle: { top: "50%", right: 0 }, translate: "translate(50%, -50%)" },
+  { dir: "nw", cursorClass: "cursor-nwse-resize", posStyle: { top: 0, left: 0 }, translate: "translate(-50%, -50%)" },
+  { dir: "ne", cursorClass: "cursor-nesw-resize", posStyle: { top: 0, right: 0 }, translate: "translate(50%, -50%)" },
+  { dir: "sw", cursorClass: "cursor-nesw-resize", posStyle: { bottom: 0, left: 0 }, translate: "translate(-50%, 50%)" },
+  { dir: "se", cursorClass: "cursor-nwse-resize", posStyle: { bottom: 0, right: 0 }, translate: "translate(50%, 50%)" },
 ]
 
-const CONNECT_ANCHORS: { side: Side; positionClass: string }[] = [
-  { side: "n", positionClass: "-top-2 left-1/2 -translate-x-1/2" },
-  { side: "s", positionClass: "-bottom-2 left-1/2 -translate-x-1/2" },
-  { side: "w", positionClass: "top-1/2 -translate-y-1/2 -left-2" },
-  { side: "e", positionClass: "top-1/2 -translate-y-1/2 -right-2" },
+const CONNECT_ANCHORS: {
+  side: Side
+  posStyle: React.CSSProperties
+  translate: string
+}[] = [
+  { side: "n", posStyle: { top: 0, left: "50%" }, translate: "translate(-50%, -50%)" },
+  { side: "s", posStyle: { bottom: 0, left: "50%" }, translate: "translate(-50%, 50%)" },
+  { side: "w", posStyle: { top: "50%", left: 0 }, translate: "translate(-50%, -50%)" },
+  { side: "e", posStyle: { top: "50%", right: 0 }, translate: "translate(50%, -50%)" },
 ]
 
-const QUICK_CONNECT_HANDLES: { side: Side; positionClass: string }[] = [
-  { side: "n", positionClass: "-top-5 left-1/2 -translate-x-1/2" },
-  { side: "s", positionClass: "-bottom-5 left-1/2 -translate-x-1/2" },
-  { side: "w", positionClass: "top-1/2 -translate-y-1/2 -left-5" },
-  { side: "e", positionClass: "top-1/2 -translate-y-1/2 -right-5" },
+const QUICK_CONNECT_HANDLES: {
+  side: Side
+  getPosStyle: (offset: number) => React.CSSProperties
+  translate: string
+}[] = [
+  { side: "n", getPosStyle: (offset) => ({ top: `${-offset}px`, left: "50%" }), translate: "translate(-50%, -50%)" },
+  { side: "s", getPosStyle: (offset) => ({ bottom: `${-offset}px`, left: "50%" }), translate: "translate(-50%, 50%)" },
+  { side: "w", getPosStyle: (offset) => ({ top: "50%", left: `${-offset}px` }), translate: "translate(-50%, -50%)" },
+  { side: "e", getPosStyle: (offset) => ({ top: "50%", right: `${-offset}px` }), translate: "translate(50%, -50%)" },
 ]
 
 const MIN_CARD_SIZE = 50
@@ -98,8 +116,11 @@ const CardItem = memo(({
   onEditingCardChange,
   autoEdit = false,
   onAutoEditConsumed,
+  onOpenComments,
+  onToggleReaction,
 }: Props) => {
   const { t } = useI18n()
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
   const initialTextRef = useRef(card.text)
   const latestTextRef = useRef(card.text)
@@ -109,8 +130,10 @@ const CardItem = memo(({
   const cardType = card.card_type || "text"
   const isSticker = cardType === "sticker"
   const hasImage = cardType === "image" || cardType === "image_text"
+  const isFrame = cardType === "frame"
   const hasText = cardType === "text" || cardType === "image_text"
-  const editing = !readOnly && isSelected && hasText && (isEditing || autoEdit)
+  const canEditText = hasText || isFrame
+  const editing = !readOnly && isSelected && canEditText && (isEditing || autoEdit)
   const primaryRemoteSelector =
     remoteSelectors && remoteSelectors.length > 0
       ? (remoteSelectors.find((s) => s.isEditing) ?? remoteSelectors[0])
@@ -155,9 +178,31 @@ const CardItem = memo(({
     color: card.text_color || undefined,
   }
 
-  const borderRadius = isSticker ? 12 : (card.border_radius ?? 12)
+  const shape = cardType === "text" ? (card.shape ?? "rect") : "rect"
+  const isDiamond = shape === "diamond"
+  const baseRadius = isSticker ? 12 : (card.border_radius ?? (isFrame ? 16 : 12))
+  const borderRadius = shape === "pill" ? 9999 : shape === "circle" ? card.width : baseRadius
+  const borderRadiusCss = shape === "circle" ? "50%" : `${borderRadius}px`
   const borderWidth = isSticker ? 1 : (card.border_width ?? 2)
-  const boxShadow = isSticker ? "none" : CARD_SHADOW_CSS[card.shadow || "md"]
+  const shapeShadow = isSticker ? "none" : CARD_SHADOW_CSS[card.shadow || "md"]
+  const boxShadow = isDiamond || isFrame ? "none" : shapeShadow
+  const diamondFilter =
+    isDiamond && (card.shadow || "md") !== "none"
+      ? "drop-shadow(0 4px 6px rgba(0,0,0,0.22))"
+      : undefined
+  const shapePadding: React.CSSProperties | undefined = isDiamond
+    ? { padding: `${card.height * 0.25}px ${card.width * 0.25}px` }
+    : shape === "circle"
+      ? { padding: `${card.height * 0.146}px ${card.width * 0.146}px` }
+      : shape === "pill"
+        ? { padding: `4px ${Math.min(card.width, card.height) * 0.3}px` }
+        : undefined
+  const fillColor = card.background_color || "var(--color-secondary)"
+  const diamondStroke = isSelected
+    ? "var(--color-primary)"
+    : card.border_color || "color-mix(in oklab, var(--color-neutral) 40%, transparent)"
+  const invScale = 1 / Math.max(zoom, 0.1)
+  const quickConnectOffset = 20 * invScale
 
   const handleResize = (dir: Direction, e: React.PointerEvent) => {
     e.stopPropagation()
@@ -239,7 +284,7 @@ const CardItem = memo(({
       }}
       onDoubleClick={(e) => {
         e.stopPropagation()
-        if (readOnly || !hasText) return
+        if (readOnly || !canEditText) return
         if (!isSelected) {
           onSelect(card.id, false)
         }
@@ -255,27 +300,55 @@ const CardItem = memo(({
         top: `${card.y}px`,
         width: `${card.width}px`,
         height: `${card.height}px`,
-        zIndex: isSelected ? 1000 : card.index,
+        zIndex: isSelected && !isFrame ? 1000 : card.index,
         opacity: card.opacity ?? 1,
-        borderRadius: `${borderRadius}px`,
+        borderRadius: borderRadiusCss,
         boxShadow,
-        backgroundColor: !isSticker && card.background_color ? card.background_color : undefined,
+        filter: diamondFilter,
+        backgroundColor: isDiamond
+          ? "transparent"
+          : isFrame
+            ? `color-mix(in oklab, ${card.background_color || "#94a3b8"} 18%, transparent)`
+            : !isSticker && card.background_color
+              ? card.background_color
+              : undefined,
+        WebkitTouchCallout: "none",
       }}
-      className={`group absolute -translate-x-1/2 -translate-y-1/2 select-none ${
+      className={`group absolute -translate-x-1/2 -translate-y-1/2 select-none touch-none ${
         readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
       } ${
-        isSticker ? "bg-transparent" : card.background_color ? "" : "bg-secondary"
+        isSticker || isDiamond || isFrame ? "bg-transparent" : card.background_color ? "" : "bg-secondary"
       }`}
     >
+      {isDiamond && (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+        >
+          <polygon
+            points="50,0 100,50 50,100 0,50"
+            style={{
+              fill: fillColor,
+              stroke: diamondStroke,
+              strokeWidth: isSelected ? 3 : borderWidth,
+            }}
+            vectorEffect="non-scaling-stroke"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
       <div
         tabIndex={0}
         style={{
-          borderRadius: `${borderRadius}px`,
-          borderWidth: isSelected ? "3px" : `${borderWidth}px`,
+          borderRadius: borderRadiusCss,
+          borderWidth: isDiamond ? 0 : isSelected ? "3px" : `${isFrame ? Math.max(borderWidth, 1) : borderWidth}px`,
           borderColor: !isSelected && !isSticker && card.border_color ? card.border_color : undefined,
-          borderStyle: "solid",
+          borderStyle: isFrame && !isSelected ? "dashed" : "solid",
+          ...shapePadding,
         }}
-        className={`h-full w-full flex flex-col items-center justify-center p-2 overflow-hidden ${
+        className={`h-full w-full flex flex-col items-center justify-center p-2 overflow-hidden relative ${
           isSelected
             ? "border-primary"
             : isSticker
@@ -359,6 +432,49 @@ const CardItem = memo(({
           </div>
         )}
 
+        {isFrame && (
+          <div
+            className="absolute inset-x-0 top-0 h-9 px-3 flex items-center"
+            style={{
+              backgroundColor: `color-mix(in oklab, ${card.border_color || card.background_color || "#64748b"} 18%, transparent)`,
+            }}
+          >
+            {editing ? (
+              <input
+                value={card.text || ""}
+                onChange={(e) => updateCardText(card.id, e.target.value)}
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === "Escape") {
+                    e.preventDefault()
+                    e.currentTarget.blur()
+                  }
+                }}
+                onBlur={(e) => {
+                  if (e.currentTarget.value !== initialTextRef.current) {
+                    saveCardText(card.id, e.currentTarget.value, initialTextRef.current)
+                  }
+                  setIsEditing(false)
+                  if (autoEdit) {
+                    onAutoEditConsumed?.()
+                  }
+                }}
+                style={{ ...textStyle, textAlign: "left", fontSize: "15px" }}
+                className="w-full bg-transparent font-bold outline-none cursor-text select-text"
+                autoFocus
+              />
+            ) : (
+              <span
+                style={{ ...textStyle, textAlign: "left", fontSize: "15px", fontWeight: 700 }}
+                className="truncate text-sm opacity-80 select-none"
+              >
+                {card.text}
+              </span>
+            )}
+          </div>
+        )}
+
         {hasText && (
           <div className={`w-full ${cardType === "image_text" ? "h-2/5" : "h-full"} flex items-center justify-center`}>
             {editing ? (
@@ -388,26 +504,35 @@ const CardItem = memo(({
                 autoFocus
               />
             ) : (
-              <p
+              <MarkdownContent
+                text={card.text || ""}
+                onToggleChecklist={(nextText) => saveCardText(card.id, nextText, card.text)}
+                readOnly={readOnly}
+                textAlign={card.text_align}
+                fontSize={card.font_size}
                 style={textStyle}
-                className="text-secondary-content text-center w-full break-words select-none"
-              >
-                {card.text}
-              </p>
+                className="text-secondary-content"
+              />
             )}
           </div>
         )}
 
-        {isSelected &&
-          !readOnly &&
-          RESIZE_HANDLES.map(({ dir, positionClass }) => (
-            <div
-              key={dir}
-              onPointerDown={(e) => handleResize(dir, e)}
-              className={`absolute w-3 h-3 bg-base-100 border-2 border-primary rounded-full ${positionClass}`}
-            />
-          ))}
       </div>
+
+      {isSelected &&
+        !readOnly &&
+        RESIZE_HANDLES.map(({ dir, cursorClass, posStyle, translate }) => (
+          <div
+            key={dir}
+            onPointerDown={(e) => handleResize(dir, e)}
+            style={{
+              ...posStyle,
+              transform: `${translate} scale(${invScale})`,
+              transformOrigin: "center",
+            }}
+            className={`absolute w-3.5 h-3.5 bg-base-100 border-2 border-primary rounded-full z-30 shadow-xs ${cursorClass}`}
+          />
+        ))}
 
       {/* Indicateur de sélection / édition distante (Collaboration v2) */}
       {primaryRemoteSelector && (
@@ -415,14 +540,20 @@ const CardItem = memo(({
           <div
             aria-hidden="true"
             style={{
-              borderRadius: `${borderRadius + 2}px`,
+              borderRadius: shape === "circle" ? "50%" : `${borderRadius + 2}px`,
               boxShadow: `0 0 0 2.5px ${primaryRemoteSelector.color}`,
             }}
             className="pointer-events-none absolute -inset-0.5 z-20"
           />
           <div
-            style={{ backgroundColor: primaryRemoteSelector.color }}
-            className="pointer-events-none absolute -top-6 left-0 z-30 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white shadow-md whitespace-nowrap"
+            style={{
+              backgroundColor: primaryRemoteSelector.color,
+              bottom: `calc(100% + ${6 * invScale}px)`,
+              left: 0,
+              transform: `scale(${invScale})`,
+              transformOrigin: "bottom left",
+            }}
+            className="pointer-events-none absolute z-30 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white shadow-md whitespace-nowrap"
           >
             {primaryRemoteSelector.isEditing && (
               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse shrink-0" />
@@ -439,17 +570,131 @@ const CardItem = memo(({
         </>
       )}
 
+      {/* Commentaires & réactions (cartes serveur uniquement) */}
+      {onOpenComments && (card.unresolved_comments_count ?? 0) > 0 && (
+        <button
+          type="button"
+          data-comments-toggle
+          title={t("comments.unreadBadge", { count: card.unresolved_comments_count ?? 0 })}
+          aria-label={t("comments.unreadBadge", { count: card.unresolved_comments_count ?? 0 })}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpenComments(card.id)
+          }}
+          style={{
+            top: 0,
+            right: 0,
+            transform: `translate(40%, -40%) scale(${invScale})`,
+            transformOrigin: "center",
+          }}
+          className="absolute z-30 flex items-center gap-0.5 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-content shadow-md"
+        >
+          <MessageSquare className="h-2.5 w-2.5" />
+          {card.unresolved_comments_count}
+        </button>
+      )}
+      {onOpenComments && isSelected && (card.unresolved_comments_count ?? 0) === 0 && (
+        <button
+          type="button"
+          data-comments-toggle
+          title={t("comments.open")}
+          aria-label={t("comments.open")}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpenComments(card.id)
+          }}
+          style={{
+            top: 0,
+            right: 0,
+            transform: `translate(40%, -40%) scale(${invScale})`,
+            transformOrigin: "center",
+          }}
+          className="absolute z-30 rounded-full bg-base-100 p-1 text-base-content/70 shadow-md hover:text-primary"
+        >
+          <MessageSquare className="h-3 w-3" />
+        </button>
+      )}
+      {onToggleReaction && ((card.reactions?.length ?? 0) > 0 || isSelected) && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          style={{
+            top: "100%",
+            left: 0,
+            transform: `translateY(${4 * invScale}px) scale(${invScale})`,
+            transformOrigin: "top left",
+          }}
+          className="absolute z-30 flex cursor-default items-center gap-1 whitespace-nowrap"
+        >
+          {(card.reactions ?? []).map((r) => (
+            <button
+              key={r.emoji}
+              type="button"
+              aria-pressed={r.reacted_by_me}
+              title={t("reactions.toggle", { emoji: r.emoji })}
+              onClick={() => onToggleReaction(card.id, r.emoji)}
+              className={`rounded-full border px-1.5 py-0.5 text-[11px] leading-none shadow-sm ${
+                r.reacted_by_me
+                  ? "border-primary bg-primary/15 text-primary"
+                  : "border-base-300 bg-base-100 text-base-content/80"
+              }`}
+            >
+              {r.emoji} {r.count}
+            </button>
+          ))}
+          {isSelected && (
+            <div className="relative">
+              <button
+                type="button"
+                title={t("reactions.add")}
+                aria-label={t("reactions.add")}
+                aria-expanded={pickerOpen}
+                onClick={() => setPickerOpen((v) => !v)}
+                className="rounded-full border border-base-300 bg-base-100 p-1 text-base-content/70 shadow-sm hover:text-primary"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+              {pickerOpen && (
+                <div className="absolute left-0 top-full mt-1 flex gap-0.5 rounded-full border border-base-300 bg-base-100 p-1 shadow-lg">
+                  {QUICK_REACTIONS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => {
+                        setPickerOpen(false)
+                        onToggleReaction(card.id, emoji)
+                      }}
+                      className="rounded-full px-1 py-0.5 text-sm hover:bg-base-200"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Pastilles de connexion (visibles uniquement en mode "connect") */}
       {!readOnly &&
         mode === "connect" &&
-        CONNECT_ANCHORS.map(({ side, positionClass }) => (
+        CONNECT_ANCHORS.map(({ side, posStyle, translate }) => (
           <div
             key={side}
             data-side={side}
             data-cardid={card.id}
             data-isanchor="true"
             onPointerDown={(e) => onStartConnect(card.id, side, e)}
-            className={`absolute w-4 h-4 bg-accent border-2 border-base-100 rounded-full cursor-crosshair z-30 hover:scale-125 transition-transform ${positionClass}`}
+            style={{
+              ...posStyle,
+              transform: `${translate} scale(${invScale})`,
+              transformOrigin: "center",
+            }}
+            className="absolute w-4 h-4 bg-accent border-2 border-base-100 rounded-full cursor-crosshair z-30 hover:scale-125 transition-transform"
           />
         ))}
 
@@ -458,7 +703,7 @@ const CardItem = memo(({
         mode !== "connect" &&
         !editing &&
         onStartQuickConnect &&
-        QUICK_CONNECT_HANDLES.map(({ side, positionClass }) => (
+        QUICK_CONNECT_HANDLES.map(({ side, getPosStyle, translate }) => (
           <div
             key={`qc-${side}`}
             data-side={side}
@@ -467,11 +712,16 @@ const CardItem = memo(({
             title={t("card.quickConnectHint")}
             onPointerDown={(e) => onStartQuickConnect(card.id, side, e)}
             onClick={(e) => e.stopPropagation()}
+            style={{
+              ...getPosStyle(quickConnectOffset),
+              transform: `${translate} scale(${invScale})`,
+              transformOrigin: "center",
+            }}
             className={`absolute w-3.5 h-3.5 rounded-full bg-primary/80 hover:bg-primary border-2 border-base-100 shadow-sm cursor-crosshair z-30 flex items-center justify-center transition-all hover:scale-125 ${
               isSelected
                 ? "opacity-75 group-hover:opacity-100"
                 : "opacity-0 group-hover:opacity-85 hover:!opacity-100"
-            } ${positionClass}`}
+            }`}
           >
             <span className="w-1 h-1 rounded-full bg-primary-content pointer-events-none" />
           </div>

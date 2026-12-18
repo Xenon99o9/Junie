@@ -3,19 +3,22 @@ import type { CursorStore } from "./useCollabSocket"
 
 type Props = {
   store?: CursorStore
+  zoom?: number
 }
 
 const EMPTY_CURSORS: ReturnType<CursorStore["getSnapshot"]> = []
 const noopSubscribe = () => () => {}
 const emptySnapshot = () => EMPTY_CURSORS
 
-const RemoteCursors = memo(({ store }: Props) => {
+const RemoteCursors = memo(({ store, zoom = 1 }: Props) => {
   const cursors = useSyncExternalStore(
     store ? store.subscribe : noopSubscribe,
     store ? store.getSnapshot : emptySnapshot,
   )
 
   if (cursors.length === 0) return null
+
+  const invScale = 1 / Math.max(zoom, 0.1)
 
   return (
     <>
@@ -25,6 +28,8 @@ const RemoteCursors = memo(({ store }: Props) => {
           style={{
             left: `${cursor.x}px`,
             top: `${cursor.y}px`,
+            transform: `scale(${invScale})`,
+            transformOrigin: "0 0",
           }}
           className="absolute z-50 pointer-events-none transition-all duration-75"
         >

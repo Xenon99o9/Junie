@@ -1,4 +1,12 @@
-import type { Card, PaginatedResponse, Projet } from "./types"
+import type {
+  Card,
+  CardCommentItem,
+  CardReactionSummary,
+  PaginatedResponse,
+  ProjectRestoredPayload,
+  ProjectSnapshotItem,
+  Projet,
+} from "./types"
 import { translate } from "./i18nContext"
 
 function ensureTrailingSlash(url: string): string {
@@ -311,4 +319,49 @@ export function bulkUpdateCards(
   updates: Array<{ id: number } & Partial<Card>>,
 ): Promise<Card[]> {
   return apiFetchPatch("cards/bulk/", { updates })
+}
+
+export function fetchProjectSnapshots(projectId: number): Promise<ProjectSnapshotItem[]> {
+  return apiFetchGet(`projects/${projectId}/snapshots/`)
+}
+
+export function createProjectSnapshot(
+  projectId: number,
+  label: string,
+): Promise<ProjectSnapshotItem> {
+  return apiFetchPost(`projects/${projectId}/snapshots/`, { label })
+}
+
+export function restoreProjectSnapshot(
+  projectId: number,
+  snapshotId: number,
+): Promise<ProjectRestoredPayload> {
+  return apiFetchPost(`projects/${projectId}/snapshots/${snapshotId}/restore/`, {})
+}
+
+export function fetchCardComments(cardId: number): Promise<CardCommentItem[]> {
+  return apiFetchGet(`cards/${cardId}/comments/`)
+}
+
+export function createCardComment(cardId: number, content: string): Promise<CardCommentItem> {
+  return apiFetchPost(`cards/${cardId}/comments/`, { content })
+}
+
+export function deleteCardComment(cardId: number, commentId: number): Promise<boolean> {
+  return apiFetchDeletePath(`cards/${cardId}/comments/${commentId}/`)
+}
+
+export function resolveCardComment(
+  cardId: number,
+  commentId: number,
+  resolved: boolean,
+): Promise<CardCommentItem> {
+  return apiFetchPost(`cards/${cardId}/comments/${commentId}/resolve/`, { resolved })
+}
+
+export function toggleCardReaction(
+  cardId: number,
+  emoji: string,
+): Promise<CardReactionSummary[]> {
+  return apiFetchPost(`cards/${cardId}/reactions/`, { emoji })
 }

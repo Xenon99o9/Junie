@@ -1,4 +1,6 @@
-export type CardType = "text" | "image" | "image_text" | "sticker"
+export type CardType = "text" | "image" | "image_text" | "sticker" | "frame"
+
+export type CardShape = "rect" | "diamond" | "pill" | "circle"
 
 export type FontFamily =
   | "sans"
@@ -33,6 +35,7 @@ export type Card = {
   border_color?: string
   border_width?: number
   border_radius?: number
+  shape?: CardShape
   shadow?: CardShadow
   text_align?: TextAlign
   font_family?: FontFamily
@@ -46,6 +49,44 @@ export type Card = {
   width: number
   height: number
   index: number
+  unresolved_comments_count?: number
+  reactions?: CardReactionSummary[]
+}
+
+export type CardReactionSummary = {
+  emoji: string
+  count: number
+  reacted_by_me: boolean
+}
+
+export type CardCommentItem = {
+  id: number
+  card: number
+  author: number
+  author_info: SoftUser
+  content: string
+  resolved: boolean
+  created_at: string
+}
+
+export type ProjectSnapshotItem = {
+  id: number
+  label: string
+  is_auto: boolean
+  created_by_info: SoftUser | null
+  created_at: string
+  cards_count: number
+  wires_count: number
+  preview_cards: PreviewCard[]
+  preview_wires: PreviewWire[]
+}
+
+export type ProjectRestoredPayload = {
+  project: Projet
+  cards: Card[]
+  wires: Wire[]
+  snapshot_id?: number
+  backup_snapshot_id?: number
 }
 
 export type PreviewCard = {
@@ -56,6 +97,7 @@ export type PreviewCard = {
   background_color?: string
   border_color?: string
   border_radius?: number
+  shape?: CardShape
   text_color?: string
   x: number
   y: number

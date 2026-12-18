@@ -15,6 +15,7 @@ const CARD_TYPE_LABEL_KEYS: Record<CardType, TranslationKey> = {
   image: "card.typeImage",
   image_text: "card.typeImageText",
   sticker: "card.typeSticker",
+  frame: "card.typeFrame",
 }
 
 export default function SearchBar({ cards, onSelectCard, onClose }: SearchBarProps) {

@@ -80,6 +80,13 @@ class Card(models.Model):
         IMAGE = 'image', 'Image'
         IMAGE_TEXT = 'image_text', 'Image + Text'
         STICKER = 'sticker', 'Sticker'
+        FRAME = 'frame', 'Frame'
+
+    class CardShape(models.TextChoices):
+        RECT = 'rect', 'Rectangle'
+        DIAMOND = 'diamond', 'Diamond'
+        PILL = 'pill', 'Pill'
+        CIRCLE = 'circle', 'Circle'
 
     project = models.ForeignKey(
         Project,
@@ -91,6 +98,11 @@ class Card(models.Model):
         max_length=20,
         choices=CardType.choices,
         default=CardType.TEXT,
+    )
+    shape = models.CharField(
+        max_length=16,
+        choices=CardShape.choices,
+        default=CardShape.RECT,
     )
     text = models.TextField(null=True, blank=True)
     image = models.ImageField(upload_to='cards/', null=True, blank=True)
@@ -174,3 +186,81 @@ class Friendship(models.Model):
 
     def __str__(self):
         return f"{self.from_user.username} -> {self.to_user.username} ({self.status})"
+
+
+class ProjectSnapshot(models.Model):
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name='snapshots',
+    )
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        related_name='project_snapshots',
+        null=True,
+        blank=True,
+    )
+    label = models.CharField(max_length=120, blank=True, default='')
+    is_auto = models.BooleanField(default=False)
+    data_json = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['project', '-created_at'], name='snapshot_proj_created_idx'),
+        ]
+
+    def __str__(self):
+        kind = 'auto' if self.is_auto else 'named'
+        return f"Snapshot #{self.pk} ({kind}) on {self.project.title}"
+
+
+class CardComment(models.Model):
+    card = models.ForeignKey(
+        Card,
+        on_delete=models.CASCADE,
+        related_name='comments',
+    )
+    author = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='card_comments',
+    )
+    content = models.TextField()
+    resolved = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+        indexes = [
+            models.Index(fields=['card', 'created_at'], name='comment_card_created_idx'),
+            models.Index(fields=['card', 'resolved'], name='comment_card_resolved_idx'),
+        ]
+
+    def __str__(self):
+        return f"Comment #{self.pk} by {self.author.username} on Card #{self.card_id}"
+
+
+class CardReaction(models.Model):
+    card = models.ForeignKey(
+        Card,
+        on_delete=models.CASCADE,
+        related_name='reactions',
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='card_reactions',
+    )
+    emoji = models.CharField(max_length=16)
+
+    class Meta:
+        unique_together = ('card', 'user', 'emoji')
+        indexes = [
+            models.Index(fields=['card', 'emoji'], name='reaction_card_emoji_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.user.username} {self.emoji} on Card #{self.card_id}"

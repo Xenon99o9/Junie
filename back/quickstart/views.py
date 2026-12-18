@@ -11,6 +11,7 @@ from django.core.files.storage import default_storage
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Count, Prefetch, Q
 from django.db.models.functions import Lower
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, parsers, permissions, status, viewsets
@@ -28,7 +29,16 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .consumers import collab_group_name
-from .models import Card, Friendship, Project, ProjectCollaborator, Wire
+from .models import (
+    Card,
+    CardComment,
+    CardReaction,
+    Friendship,
+    Project,
+    ProjectCollaborator,
+    ProjectSnapshot,
+    Wire,
+)
 from .oauth import (
     OAuthError,
     exchange_github_code,
@@ -39,6 +49,7 @@ from .oauth import (
     validate_redirect_uri,
 )
 from .serializers import (
+    CardCommentSerializer,
     CardSerializer,
     ChangePasswordSerializer,
     EmailOrUsernameTokenObtainPairSerializer,
@@ -47,10 +58,12 @@ from .serializers import (
     ProfileSerializer,
     ProjectPublicSerializer,
     ProjectSerializer,
+    ProjectSnapshotSerializer,
     RegisterSerializer,
     SoftUserSerializer,
     UserSerializer,
     WireSerializer,
+    build_card_reactions_summary,
     validate_css_color,
 )
 from .throttles import ImageUploadRateThrottle
@@ -423,6 +436,9 @@ class CardViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
     parser_classes = [parsers.MultiPartParser, parsers.FormParser, parsers.JSONParser]
     throttle_classes = [ImageUploadRateThrottle]
 
+    def get_queryset(self):
+        return super().get_queryset().prefetch_related("comments", "reactions")
+
     def perform_create(self, serializer):
         card = serializer.save()
         touch_project(card.project_id)
@@ -508,7 +524,9 @@ class CardViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
 
         cards_by_id = {
             c.id: c
-            for c in Card.objects.select_related("project").filter(pk__in=set(card_ids))
+            for c in Card.objects.select_related("project")
+            .prefetch_related("comments", "reactions")
+            .filter(pk__in=set(card_ids))
         }
         missing_ids = [cid for cid in card_ids if cid not in cards_by_id]
         if missing_ids:
@@ -928,6 +946,7 @@ def clone_project_for_user(
         raise ValidationError({"wires": ["Le champ 'wires' doit être une liste."]})
 
     valid_card_types = {choice[0] for choice in Card.CardType.choices}
+    valid_card_shapes = {choice[0] for choice in Card.CardShape.choices}
     valid_wire_sides = {choice[0] for choice in Wire.Side.choices}
     valid_arrow_modes = {"none", "end", "both"}
 
@@ -962,6 +981,12 @@ def clone_project_for_user(
                     if card_type not in valid_card_types:
                         raise ValidationError({"card_type": [f"Type de carte invalide: {card_type}."]})
 
+                    shape = _clone_parse_str(
+                        item.get("shape"), Card.CardShape.RECT, "shape", max_length=16
+                    ) or Card.CardShape.RECT
+                    if shape not in valid_card_shapes:
+                        raise ValidationError({"shape": [f"Forme de carte invalide: {shape}."]})
+
                     raw_text = item.get("text")
                     if raw_text is not None and not isinstance(raw_text, str):
                         raise ValidationError({"text": ["Le texte de la carte doit être une chaîne."]})
@@ -977,6 +1002,7 @@ def clone_project_for_user(
                     new_card = Card(
                         project=cloned_project,
                         card_type=card_type,
+                        shape=shape,
                         text=raw_text or "",
                         image_url=raw_image_url or None,
                         sticker_name=_clone_parse_str(
@@ -1028,6 +1054,7 @@ def clone_project_for_user(
                     new_card = Card(
                         project=cloned_project,
                         card_type=card.card_type,
+                        shape=card.shape,
                         text=card.text,
                         image_url=card.image_url,
                         sticker_name=card.sticker_name,
@@ -1144,7 +1171,9 @@ class SharedProjectDetailView(APIView):
 
     def get(self, request, share_token):
         project = get_object_or_404(
-            Project.objects.select_related("owner").prefetch_related("cards", "wires"),
+            Project.objects.select_related("owner").prefetch_related(
+                "cards__comments", "cards__reactions", "wires"
+            ),
             share_token=share_token,
         )
         if not project.share_enabled:
@@ -1172,7 +1201,10 @@ class CollabProjectDetailView(APIView):
     def get(self, request, collab_token):
         project = get_object_or_404(
             Project.objects.select_related("owner").prefetch_related(
-                _collaborator_memberships_prefetch(), "cards", "wires"
+                _collaborator_memberships_prefetch(),
+                "cards__comments",
+                "cards__reactions",
+                "wires",
             ),
             collab_token=collab_token,
         )
@@ -1380,3 +1412,464 @@ class FriendshipDeleteView(APIView):
         )
         friendship.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+MAX_AUTO_SNAPSHOTS_PER_PROJECT = 30
+MAX_COMMENT_LENGTH = 2000
+MAX_EMOJI_LENGTH = 16
+
+
+def build_snapshot_data(project: Project) -> dict:
+    cards = list(project.cards.all().order_by("index", "id"))
+    wires = list(project.wires.all().order_by("id"))
+    return {
+        "project": {
+            "title": project.title,
+            "description": project.description,
+            "theme": project.theme,
+            "background_color": project.background_color,
+            "background_pattern": project.background_pattern,
+            "wire_color": project.wire_color,
+            "wire_style": project.wire_style,
+        },
+        "cards": [
+            {
+                "id": c.id,
+                "card_type": c.card_type,
+                "shape": c.shape,
+                "text": c.text,
+                "image": c.image.name if c.image else "",
+                "image_url": c.image_url,
+                "sticker_name": c.sticker_name,
+                "background_color": c.background_color,
+                "text_color": c.text_color,
+                "border_color": c.border_color,
+                "border_width": c.border_width,
+                "border_radius": c.border_radius,
+                "shadow": c.shadow,
+                "text_align": c.text_align,
+                "font_family": c.font_family,
+                "font_size": c.font_size,
+                "font_bold": c.font_bold,
+                "font_italic": c.font_italic,
+                "font_underline": c.font_underline,
+                "opacity": c.opacity,
+                "x": c.x,
+                "y": c.y,
+                "width": c.width,
+                "height": c.height,
+                "index": c.index,
+            }
+            for c in cards
+        ],
+        "wires": [
+            {
+                "id": w.id,
+                "fromId": w.fromId,
+                "fromSide": w.fromSide,
+                "toId": w.toId,
+                "toSide": w.toSide,
+                "color": w.color,
+                "style": w.style,
+                "stroke_width": w.stroke_width,
+                "label": w.label,
+                "arrow_mode": w.arrow_mode,
+            }
+            for w in wires
+        ],
+    }
+
+
+def prune_auto_snapshots(
+    project: Project, keep: int = MAX_AUTO_SNAPSHOTS_PER_PROJECT
+) -> None:
+    stale_ids = list(
+        ProjectSnapshot.objects.filter(project=project, is_auto=True)
+        .order_by("-created_at", "-id")
+        .values_list("id", flat=True)[keep:]
+    )
+    if stale_ids:
+        ProjectSnapshot.objects.filter(id__in=stale_ids).delete()
+
+
+def create_project_snapshot(
+    project: Project,
+    *,
+    created_by: User | None = None,
+    label: str = "",
+    is_auto: bool = False,
+) -> ProjectSnapshot:
+    snapshot = ProjectSnapshot.objects.create(
+        project=project,
+        created_by=created_by,
+        label=label,
+        is_auto=is_auto,
+        data_json=build_snapshot_data(project),
+    )
+    if is_auto:
+        prune_auto_snapshots(project)
+    return snapshot
+
+
+def _get_accessible_project_or_404(request, project_id: int) -> tuple[Project, str]:
+    project = get_object_or_404(Project.objects.select_related("owner"), pk=project_id)
+    role = _get_project_role(request, project)
+    if role is None:
+        raise Http404
+    return project, role
+
+
+def _get_accessible_card_or_404(request, card_id: int) -> tuple[Card, str]:
+    card = get_object_or_404(Card.objects.select_related("project"), pk=card_id)
+    role = _get_project_role(request, card.project)
+    if role is None:
+        raise Http404
+    return card, role
+
+
+class ProjectSnapshotListCreateView(APIView):
+    permission_classes = [IsAuthenticatedOrCollabToken]
+
+    def get(self, request, project_id):
+        project, _ = _get_accessible_project_or_404(request, project_id)
+        snapshots = (
+            ProjectSnapshot.objects.filter(project=project)
+            .select_related("created_by")
+            .order_by("-created_at", "-id")
+        )
+        return Response(
+            ProjectSnapshotSerializer(snapshots, many=True).data,
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, project_id):
+        project, role = _get_accessible_project_or_404(request, project_id)
+        if role not in ("owner", ProjectCollaborator.Role.EDITOR):
+            raise PermissionDenied("Les spectateurs ne peuvent pas créer de snapshot.")
+
+        raw_label = request.data.get("label", "") if isinstance(request.data, dict) else ""
+        if raw_label is None:
+            raw_label = ""
+        if not isinstance(raw_label, str):
+            raise ValidationError({"label": ["Chaîne de caractères attendue."]})
+        label = raw_label.strip()[:120]
+
+        raw_is_auto = request.data.get("is_auto", False) if isinstance(request.data, dict) else False
+        if not isinstance(raw_is_auto, bool):
+            raise ValidationError({"is_auto": ["Booléen attendu."]})
+
+        created_by = request.user if request.user.is_authenticated else None
+        snapshot = create_project_snapshot(
+            project,
+            created_by=created_by,
+            label=label,
+            is_auto=raw_is_auto,
+        )
+        return Response(
+            ProjectSnapshotSerializer(snapshot).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ProjectSnapshotRestoreView(APIView):
+    permission_classes = [IsAuthenticatedOrCollabToken]
+
+    def post(self, request, project_id, snap_id):
+        project, role = _get_accessible_project_or_404(request, project_id)
+        if role not in ("owner", ProjectCollaborator.Role.EDITOR):
+            raise PermissionDenied("Les spectateurs ne peuvent pas restaurer un snapshot.")
+
+        snapshot = get_object_or_404(ProjectSnapshot, pk=snap_id, project=project)
+        created_by = request.user if request.user.is_authenticated else None
+
+        data = snapshot.data_json if isinstance(snapshot.data_json, dict) else {}
+        proj_data = data.get("project") if isinstance(data.get("project"), dict) else {}
+        cards_data = data.get("cards") if isinstance(data.get("cards"), list) else []
+        wires_data = data.get("wires") if isinstance(data.get("wires"), list) else []
+
+        valid_card_types = {choice[0] for choice in Card.CardType.choices}
+        valid_card_shapes = {choice[0] for choice in Card.CardShape.choices}
+        valid_wire_sides = {choice[0] for choice in Wire.Side.choices}
+        valid_arrow_modes = {"none", "end", "both"}
+
+        with transaction.atomic():
+            # 1. Always create an automatic backup of the current state BEFORE restoring
+            backup = create_project_snapshot(
+                project,
+                created_by=created_by,
+                label="Auto-backup before restore",
+                is_auto=True,
+            )
+
+            # 2. Restore project settings / styles
+            if isinstance(proj_data.get("title"), str) and proj_data["title"].strip():
+                project.title = proj_data["title"]
+            if "description" in proj_data and (
+                proj_data["description"] is None or isinstance(proj_data["description"], str)
+            ):
+                project.description = proj_data["description"]
+            if isinstance(proj_data.get("theme"), str) and proj_data["theme"]:
+                project.theme = proj_data["theme"][:40]
+            if "background_color" in proj_data and isinstance(proj_data["background_color"], str):
+                project.background_color = proj_data["background_color"][:32]
+            if isinstance(proj_data.get("background_pattern"), str) and proj_data["background_pattern"]:
+                project.background_pattern = proj_data["background_pattern"][:16]
+            if "wire_color" in proj_data and isinstance(proj_data["wire_color"], str):
+                project.wire_color = proj_data["wire_color"][:32]
+            if isinstance(proj_data.get("wire_style"), str) and proj_data["wire_style"]:
+                project.wire_style = proj_data["wire_style"][:16]
+            project.save()
+
+            # 3. Replace cards and wires cleanly
+            Wire.objects.filter(project=project).delete()
+            Card.objects.filter(project=project).delete()
+
+            old_ids: list[int | None] = []
+            cards_to_create: list[Card] = []
+            for item in cards_data:
+                if not isinstance(item, dict):
+                    continue
+                card_type = item.get("card_type", Card.CardType.TEXT)
+                if card_type not in valid_card_types:
+                    card_type = Card.CardType.TEXT
+                shape = item.get("shape", Card.CardShape.RECT)
+                if shape not in valid_card_shapes:
+                    shape = Card.CardShape.RECT
+                image_name = item.get("image") or ""
+                if not isinstance(image_name, str):
+                    image_name = ""
+
+                new_card = Card(
+                    project=project,
+                    card_type=card_type,
+                    shape=shape,
+                    text=item.get("text") if isinstance(item.get("text"), str) else "",
+                    image=image_name or None,
+                    image_url=item.get("image_url") if isinstance(item.get("image_url"), str) else None,
+                    sticker_name=(item.get("sticker_name") or "")[:40],
+                    background_color=(item.get("background_color") or "")[:32],
+                    text_color=(item.get("text_color") or "")[:32],
+                    border_color=(item.get("border_color") or "")[:32],
+                    border_width=int(item.get("border_width", 2)),
+                    border_radius=int(item.get("border_radius", 12)),
+                    shadow=(item.get("shadow") or "md")[:16],
+                    text_align=(item.get("text_align") or "center")[:16],
+                    font_family=(item.get("font_family") or "sans")[:60],
+                    font_size=int(item.get("font_size", 16)),
+                    font_bold=bool(item.get("font_bold", False)),
+                    font_italic=bool(item.get("font_italic", False)),
+                    font_underline=bool(item.get("font_underline", False)),
+                    opacity=float(item.get("opacity", 1.0)),
+                    x=float(item.get("x", 0.0)),
+                    y=float(item.get("y", 0.0)),
+                    width=float(item.get("width", 120.0)),
+                    height=float(item.get("height", 100.0)),
+                    index=int(item.get("index", 10)),
+                )
+                cards_to_create.append(new_card)
+                raw_old_id = item.get("id")
+                old_ids.append(
+                    int(raw_old_id)
+                    if isinstance(raw_old_id, int) and not isinstance(raw_old_id, bool)
+                    else None
+                )
+
+            restored_cards = Card.objects.bulk_create(cards_to_create) if cards_to_create else []
+            id_map: dict[int, int] = {
+                old_id: new_card.id
+                for old_id, new_card in zip(old_ids, restored_cards)
+                if old_id is not None
+            }
+
+            wires_to_create: list[Wire] = []
+            for item in wires_data:
+                if not isinstance(item, dict):
+                    continue
+                raw_from = item.get("fromId")
+                raw_to = item.get("toId")
+                from_id = id_map.get(raw_from) if isinstance(raw_from, int) else None
+                to_id = id_map.get(raw_to) if isinstance(raw_to, int) else None
+                if from_id is None or to_id is None:
+                    continue
+                from_side = item.get("fromSide", Wire.Side.NORTH)
+                if from_side not in valid_wire_sides:
+                    from_side = Wire.Side.NORTH
+                to_side = item.get("toSide", Wire.Side.NORTH)
+                if to_side not in valid_wire_sides:
+                    to_side = Wire.Side.NORTH
+                arrow_mode = item.get("arrow_mode", "end")
+                if arrow_mode not in valid_arrow_modes:
+                    arrow_mode = "end"
+                wires_to_create.append(
+                    Wire(
+                        project=project,
+                        fromId=from_id,
+                        fromSide=from_side,
+                        toId=to_id,
+                        toSide=to_side,
+                        color=(item.get("color") or "")[:32],
+                        style=(item.get("style") or "")[:16],
+                        stroke_width=int(item.get("stroke_width", 3)),
+                        label=(item.get("label") or "")[:120],
+                        arrow_mode=arrow_mode,
+                    )
+                )
+
+            if wires_to_create:
+                Wire.objects.bulk_create(wires_to_create)
+
+            touch_project(project.id)
+
+        refreshed_project = (
+            Project.objects.select_related("owner")
+            .prefetch_related(
+                _collaborator_memberships_prefetch(),
+                "cards__comments",
+                "cards__reactions",
+                "wires",
+            )
+            .get(pk=project.id)
+        )
+        payload = {
+            "project": ProjectSerializer(refreshed_project, context={"request": request}).data,
+            "cards": CardSerializer(
+                refreshed_project.cards.all(), many=True, context={"request": request}
+            ).data,
+            "wires": WireSerializer(
+                refreshed_project.wires.all(), many=True, context={"request": request}
+            ).data,
+            "snapshot_id": snapshot.id,
+            "backup_snapshot_id": backup.id,
+        }
+        broadcast_project_event(refreshed_project, "project_restored", payload)
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class CardCommentListCreateView(APIView):
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [IsAuthenticatedOrCollabToken()]
+        return [permissions.IsAuthenticated()]
+
+    def get(self, request, card_id):
+        card, _ = _get_accessible_card_or_404(request, card_id)
+        comments = (
+            CardComment.objects.filter(card=card)
+            .select_related("author")
+            .order_by("created_at", "id")
+        )
+        return Response(
+            CardCommentSerializer(comments, many=True).data,
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, card_id):
+        card, _ = _get_accessible_card_or_404(request, card_id)
+        raw_content = request.data.get("content") if isinstance(request.data, dict) else None
+        if not isinstance(raw_content, str) or not raw_content.strip():
+            raise ValidationError({"content": ["Le commentaire ne peut pas être vide."]})
+        cleaned = raw_content.strip()
+        if len(cleaned) > MAX_COMMENT_LENGTH:
+            raise ValidationError(
+                {"content": [f"Le commentaire ne doit pas dépasser {MAX_COMMENT_LENGTH} caractères."]}
+            )
+        comment = CardComment.objects.create(
+            card=card,
+            author=request.user,
+            content=cleaned,
+        )
+        serialized = CardCommentSerializer(comment).data
+        broadcast_project_event(card.project, "comment_created", serialized)
+        return Response(serialized, status=status.HTTP_201_CREATED)
+
+
+class CardCommentDeleteView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def delete(self, request, card_id, comment_id):
+        card, _ = _get_accessible_card_or_404(request, card_id)
+        comment = get_object_or_404(CardComment, pk=comment_id, card=card)
+        if comment.author_id != request.user.id and card.project.owner_id != request.user.id:
+            raise PermissionDenied(
+                "Seul l'auteur du commentaire ou le propriétaire du projet peut le supprimer."
+            )
+        comment.delete()
+        broadcast_project_event(
+            card.project,
+            "comment_deleted",
+            {"id": comment_id, "card": card.id, "card_id": card.id},
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CardCommentResolveView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, card_id, comment_id):
+        card, role = _get_accessible_card_or_404(request, card_id)
+        comment = get_object_or_404(
+            CardComment.objects.select_related("author"), pk=comment_id, card=card
+        )
+        if (
+            role not in ("owner", ProjectCollaborator.Role.EDITOR)
+            and comment.author_id != request.user.id
+        ):
+            raise PermissionDenied("Vous n'avez pas la permission de résoudre ce commentaire.")
+
+        if isinstance(request.data, dict) and "resolved" in request.data:
+            raw_resolved = request.data.get("resolved")
+            if not isinstance(raw_resolved, bool):
+                raise ValidationError({"resolved": ["Booléen attendu."]})
+            comment.resolved = raw_resolved
+        else:
+            comment.resolved = True
+
+        comment.save(update_fields=["resolved"])
+        serialized = CardCommentSerializer(comment).data
+        broadcast_project_event(card.project, "comment_resolved", serialized)
+        return Response(serialized, status=status.HTTP_200_OK)
+
+
+class CardReactionToggleView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, card_id):
+        card, _ = _get_accessible_card_or_404(request, card_id)
+        raw_emoji = request.data.get("emoji") if isinstance(request.data, dict) else None
+        if not isinstance(raw_emoji, str) or not raw_emoji.strip():
+            raise ValidationError({"emoji": ["Emoji requis."]})
+        emoji = raw_emoji.strip()
+        if len(emoji) > MAX_EMOJI_LENGTH:
+            raise ValidationError(
+                {"emoji": [f"L'emoji ne doit pas dépasser {MAX_EMOJI_LENGTH} caractères."]}
+            )
+
+        with transaction.atomic():
+            existing = CardReaction.objects.filter(
+                card=card, user=request.user, emoji=emoji
+            ).first()
+            if existing is not None:
+                existing.delete()
+                reacted = False
+            else:
+                CardReaction.objects.create(card=card, user=request.user, emoji=emoji)
+                reacted = True
+
+        all_reactions = list(CardReaction.objects.filter(card=card))
+        summary = build_card_reactions_summary(all_reactions, request.user.id)
+        broadcast_project_event(
+            card.project,
+            "reaction_toggled",
+            {
+                "card": card.id,
+                "card_id": card.id,
+                "emoji": emoji,
+                "user_id": request.user.id,
+                "reacted": reacted,
+                "reactions": [
+                    {"emoji": item["emoji"], "count": item["count"]}
+                    for item in summary
+                ],
+            },
+        )
+        return Response(summary, status=status.HTTP_200_OK)

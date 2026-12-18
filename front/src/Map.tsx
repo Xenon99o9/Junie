@@ -78,6 +78,8 @@ type Props = {
   onPointerMoveWorld?: (x: number, y: number) => void
   onRequestImageUrl?: (cardId: number, currentUrl: string) => void
   onEditingCardChange?: (cardId: number | null) => void
+  onOpenComments?: (cardId: number) => void
+  onToggleReaction?: (cardId: number, emoji: string) => void
 }
 
 type LassoRect = {
@@ -88,6 +90,8 @@ type LassoRect = {
 } | null
 
 const GRID_STEP = 20
+const LONG_PRESS_DELAY_MS = 500
+const LONG_PRESS_MOVE_THRESHOLD_PX = 8
 const snapCoord = (value: number, enabled: boolean) =>
   enabled ? Math.round(value / GRID_STEP) * GRID_STEP : value
 
@@ -203,6 +207,8 @@ const Map = ({
   onPointerMoveWorld,
   onRequestImageUrl,
   onEditingCardChange,
+  onOpenComments,
+  onToggleReaction,
 }: Props) => {
   const { t } = useI18n()
   const [camera, setCamera] = useState({ x: 0, y: 0 })
@@ -214,6 +220,72 @@ const Map = ({
   const [isImageDragOver, setIsImageDragOver] = useState(false)
   const suppressNextCardClickRef = useRef(false)
   const suppressNextCanvasClickRef = useRef(false)
+  const activeDragCleanupRef = useRef<(() => void) | null>(null)
+  const touchPointersRef = useRef(new globalThis.Map<number, { x: number; y: number }>())
+  const pinchStateRef = useRef<{ dist: number; midX: number; midY: number } | null>(null)
+  const isPinchingRef = useRef(false)
+  const longPressRef = useRef<{
+    timerId: number
+    pointerId: number
+    startX: number
+    startY: number
+  } | null>(null)
+
+  const cancelActiveDrag = useCallback(() => {
+    if (activeDragCleanupRef.current) {
+      activeDragCleanupRef.current()
+      activeDragCleanupRef.current = null
+    }
+  }, [])
+
+  const cancelLongPress = useCallback(() => {
+    if (longPressRef.current !== null) {
+      window.clearTimeout(longPressRef.current.timerId)
+      longPressRef.current = null
+    }
+  }, [])
+
+  const startTrackedDrag = useCallback(
+    (onMove: (event: PointerEvent) => void, onUp?: (event: PointerEvent) => void) => {
+      cancelActiveDrag()
+      const cleanup = attachWindowPointerDrag(onMove, (upEvent) => {
+        if (activeDragCleanupRef.current === cleanup) {
+          activeDragCleanupRef.current = null
+        }
+        onUp?.(upEvent)
+      })
+      activeDragCleanupRef.current = cleanup
+      return cleanup
+    },
+    [cancelActiveDrag],
+  )
+
+  const scheduleLongPress = useCallback(
+    (pointerId: number, clientX: number, clientY: number, onTrigger: () => void) => {
+      cancelLongPress()
+      const timerId = window.setTimeout(() => {
+        longPressRef.current = null
+        cancelActiveDrag()
+        suppressNextCanvasClickRef.current = true
+        suppressNextCardClickRef.current = true
+        onTrigger()
+      }, LONG_PRESS_DELAY_MS)
+      longPressRef.current = {
+        timerId,
+        pointerId,
+        startX: clientX,
+        startY: clientY,
+      }
+    },
+    [cancelLongPress, cancelActiveDrag],
+  )
+
+  useEffect(() => {
+    return () => {
+      cancelLongPress()
+      cancelActiveDrag()
+    }
+  }, [cancelLongPress, cancelActiveDrag])
 
   // Références miroir pour accéder aux valeurs à jour dans les écouteurs fenêtre
   const cameraRef = useRef(camera)
@@ -394,6 +466,93 @@ const Map = ({
     return () => window.removeEventListener("wheel", surMolette)
   }, [])
 
+  // Pinch-to-zoom, 2-finger pan, and long-press cancellation for touch pointers
+  useEffect(() => {
+    const handleWindowPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== "touch") return
+
+      const lp = longPressRef.current
+      if (lp && lp.pointerId === e.pointerId) {
+        if (Math.hypot(e.clientX - lp.startX, e.clientY - lp.startY) > LONG_PRESS_MOVE_THRESHOLD_PX) {
+          cancelLongPress()
+        }
+      }
+
+      if (!touchPointersRef.current.has(e.pointerId)) return
+      touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+      if (touchPointersRef.current.size >= 2) {
+        const pts = Array.from(touchPointersRef.current.values())
+        const p1 = pts[0]
+        const p2 = pts[1]
+        const newDist = Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y))
+        const newMidX = (p1.x + p2.x) / 2
+        const newMidY = (p1.y + p2.y) / 2
+
+        const prev = pinchStateRef.current
+        if (prev) {
+          const distRatio = newDist / prev.dist
+          const currentZoom = zoomRef.current
+          const nextZoom = Math.min(Math.max(currentZoom * distRatio, 0.1), 5)
+          const actualRatio = nextZoom / currentZoom
+
+          const halfW = window.innerWidth / 2
+          const halfH = window.innerHeight / 2
+          const prevRelX = prev.midX - halfW
+          const prevRelY = prev.midY - halfH
+          const newRelX = newMidX - halfW
+          const newRelY = newMidY - halfH
+
+          const currentCam = cameraRef.current
+          const nextCameraX = newRelX - (prevRelX - currentCam.x) * actualRatio
+          const nextCameraY = newRelY - (prevRelY - currentCam.y) * actualRatio
+
+          zoomRef.current = nextZoom
+          cameraRef.current = { x: nextCameraX, y: nextCameraY }
+          setZoom(nextZoom)
+          setCamera({ x: nextCameraX, y: nextCameraY })
+        }
+
+        pinchStateRef.current = { dist: newDist, midX: newMidX, midY: newMidY }
+      }
+    }
+
+    const handleWindowPointerEnd = (e: PointerEvent) => {
+      if (e.pointerType !== "touch") return
+
+      if (longPressRef.current && longPressRef.current.pointerId === e.pointerId) {
+        cancelLongPress()
+      }
+
+      touchPointersRef.current.delete(e.pointerId)
+
+      if (touchPointersRef.current.size < 2) {
+        pinchStateRef.current = null
+      }
+
+      if (touchPointersRef.current.size === 0) {
+        if (isPinchingRef.current) {
+          isPinchingRef.current = false
+        }
+        if (suppressNextCanvasClickRef.current || suppressNextCardClickRef.current) {
+          window.setTimeout(() => {
+            suppressNextCanvasClickRef.current = false
+            suppressNextCardClickRef.current = false
+          }, 50)
+        }
+      }
+    }
+
+    window.addEventListener("pointermove", handleWindowPointerMove)
+    window.addEventListener("pointerup", handleWindowPointerEnd)
+    window.addEventListener("pointercancel", handleWindowPointerEnd)
+    return () => {
+      window.removeEventListener("pointermove", handleWindowPointerMove)
+      window.removeEventListener("pointerup", handleWindowPointerEnd)
+      window.removeEventListener("pointercancel", handleWindowPointerEnd)
+    }
+  }, [cancelLongPress])
+
   const screenToWorld = useCallback(
     (screenX: number, screenY: number) => ({
       x: (screenX - window.innerWidth / 2 - cameraRef.current.x) / zoomRef.current,
@@ -494,10 +653,59 @@ const Map = ({
     [toggleCardSelection],
   )
 
+  const handleRootPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "touch") return
+    const target = e.target as HTMLElement | null
+    if (target?.closest("[data-map-overlay]")) return
+
+    touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+    if (touchPointersRef.current.size >= 2) {
+      cancelLongPress()
+      cancelActiveDrag()
+      setDraftWire(null)
+      setLasso(null)
+      isPinchingRef.current = true
+      suppressNextCanvasClickRef.current = true
+      suppressNextCardClickRef.current = true
+      onStopFollowingRef.current?.()
+
+      const pts = Array.from(touchPointersRef.current.values())
+      const p1 = pts[0]
+      const p2 = pts[1]
+      pinchStateRef.current = {
+        dist: Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+        midX: (p1.x + p2.x) / 2,
+        midY: (p1.y + p2.y) / 2,
+      }
+    }
+  }
+
   const handlePointerDown = useCallback(
     (cardId: number, e: React.PointerEvent) => {
       e.stopPropagation()
-      if (e.button !== 0 || modeRef.current === "connect") return
+      if (isPinchingRef.current || touchPointersRef.current.size >= 2) return
+      if (e.button !== 0) return
+
+      if (e.pointerType === "touch" && !readOnlyRef.current) {
+        const lpX = e.clientX
+        const lpY = e.clientY
+        scheduleLongPress(e.pointerId, lpX, lpY, () => {
+          if (readOnlyRef.current) return
+          if (!selectedIdsRef.current.includes(cardId)) {
+            setSelectedIds([cardId])
+          }
+          setSelectedWire(null)
+          setContextMenu({
+            kind: "card",
+            clientX: lpX,
+            clientY: lpY,
+            cardId,
+          })
+        })
+      }
+
+      if (modeRef.current === "connect") return
       blurActiveTextInput()
       e.preventDefault()
 
@@ -521,11 +729,28 @@ const Map = ({
       }
       setSelectedWire(null)
 
-      const movingCards = cardsRef.current.filter((card) => dragIds.includes(card.id))
+      // Frames : embarquer les cartes dont le centre est dans le cadre
+      const dragIdSet = new Set(dragIds)
+      const draggedFrames = cardsRef.current.filter(
+        (card) => dragIdSet.has(card.id) && card.card_type === "frame",
+      )
+      if (draggedFrames.length > 0) {
+        for (const child of cardsRef.current) {
+          if (child.card_type === "frame" || dragIdSet.has(child.id)) continue
+          const inside = draggedFrames.some(
+            (f) =>
+              Math.abs(child.x - f.x) <= f.width / 2 && Math.abs(child.y - f.y) <= f.height / 2,
+          )
+          if (inside) dragIdSet.add(child.id)
+        }
+      }
+
+      const movingCards = cardsRef.current.filter((card) => dragIdSet.has(card.id))
       if (movingCards.length === 0) return
 
       const startSourisX = e.clientX
       const startSourisY = e.clientY
+      const isTouch = e.pointerType === "touch"
       const startPositions: CardPositionSnapshot[] = movingCards.map((c) => ({
         id: c.id,
         x: c.x,
@@ -534,8 +759,15 @@ const Map = ({
       let latestPositions = startPositions
       let moved = false
 
-      attachWindowPointerDrag(
+      startTrackedDrag(
         (moveEvent) => {
+          if (
+            isTouch &&
+            !moved &&
+            Math.hypot(moveEvent.clientX - startSourisX, moveEvent.clientY - startSourisY) <= 4
+          ) {
+            return
+          }
           const dx = (moveEvent.clientX - startSourisX) / zoomRef.current
           const dy = (moveEvent.clientY - startSourisY) / zoomRef.current
           const snap = snapToGridRef.current
@@ -558,15 +790,39 @@ const Map = ({
         },
       )
     },
-    [blurActiveTextInput, setSelectedIds, setSelectedWire, updateCardsPositions, saveCardsPositions],
+    [
+      blurActiveTextInput,
+      scheduleLongPress,
+      startTrackedDrag,
+      setSelectedIds,
+      setSelectedWire,
+      updateCardsPositions,
+      saveCardsPositions,
+    ],
   )
 
   const quandPointeurEnfonceSurFond = (e: React.PointerEvent) => {
+    if (isPinchingRef.current || touchPointersRef.current.size >= 2) return
     if (e.button !== 0) return
     blurActiveTextInput()
     e.preventDefault()
 
     setSelectedWire(null)
+
+    if (e.pointerType === "touch") {
+      const lpX = e.clientX
+      const lpY = e.clientY
+      scheduleLongPress(e.pointerId, lpX, lpY, () => {
+        const worldPos = screenToWorld(lpX, lpY)
+        setContextMenu({
+          kind: "map",
+          clientX: lpX,
+          clientY: lpY,
+          worldX: worldPos.x,
+          worldY: worldPos.y,
+        })
+      })
+    }
 
     // Shift + drag sur le fond : sélection au lasso
     if (e.shiftKey) {
@@ -576,7 +832,7 @@ const Map = ({
       let endY = startY
       setLasso({ startX, startY, currentX: startX, currentY: startY })
 
-      attachWindowPointerDrag(
+      startTrackedDrag(
         (moveEv) => {
           endX = moveEv.clientX
           endY = moveEv.clientY
@@ -613,7 +869,7 @@ const Map = ({
     const cameraDepartY = camera.y
     let stoppedFollow = false
 
-    attachWindowPointerDrag((evenementMouvement) => {
+    startTrackedDrag((evenementMouvement) => {
       const dx = evenementMouvement.clientX - sourisDepartX
       const dy = evenementMouvement.clientY - sourisDepartY
       if (!stoppedFollow && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) {
@@ -630,6 +886,7 @@ const Map = ({
   const handleStartConnect = useCallback(
     (cardId: number, side: Side, e: React.PointerEvent) => {
       e.stopPropagation()
+      if (isPinchingRef.current || touchPointersRef.current.size >= 2) return
       if (readOnlyRef.current || e.button !== 0) return
       e.preventDefault()
 
@@ -641,7 +898,7 @@ const Map = ({
         currentY: worldPos.y,
       })
 
-      attachWindowPointerDrag(
+      startTrackedDrag(
         (moveEv) => {
           const pos = screenToWorld(moveEv.clientX, moveEv.clientY)
           setDraftWire((prev) => (prev ? { ...prev, currentX: pos.x, currentY: pos.y } : null))
@@ -662,12 +919,13 @@ const Map = ({
         },
       )
     },
-    [screenToWorld, addWire],
+    [screenToWorld, startTrackedDrag, addWire],
   )
 
   const handleStartQuickConnect = useCallback(
     (cardId: number, side: Side, e: React.PointerEvent) => {
       e.stopPropagation()
+      if (isPinchingRef.current || touchPointersRef.current.size >= 2) return
       if (readOnlyRef.current || e.button !== 0) return
       e.preventDefault()
 
@@ -681,7 +939,7 @@ const Map = ({
         currentY: worldPos.y,
       })
 
-      attachWindowPointerDrag(
+      startTrackedDrag(
         (moveEv) => {
           const pos = screenToWorld(moveEv.clientX, moveEv.clientY)
           setDraftWire((prev) => (prev ? { ...prev, currentX: pos.x, currentY: pos.y } : null))
@@ -733,7 +991,7 @@ const Map = ({
         },
       )
     },
-    [screenToWorld, addWire, onQuickConnectCreateCard],
+    [screenToWorld, startTrackedDrag, addWire, onQuickConnectCreateCard],
   )
 
   const handleMapContextMenu = (e: React.MouseEvent) => {
@@ -889,6 +1147,7 @@ const Map = ({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
+      onPointerDownCapture={handleRootPointerDownCapture}
       onPointerDown={(e) => {
         setContextMenu(null)
         quandPointeurEnfonceSurFond(e)
@@ -909,11 +1168,11 @@ const Map = ({
       }}
       onContextMenu={handleMapContextMenu}
       onClick={(e) => {
-        setContextMenu(null)
         if (suppressNextCanvasClickRef.current) {
           suppressNextCanvasClickRef.current = false
           return
         }
+        setContextMenu(null)
         if (!e.shiftKey) {
           setSelectedIds([])
         }
@@ -1092,13 +1351,15 @@ const Map = ({
             onStartQuickConnect={handleStartQuickConnect}
             onContextMenu={handleCardContextMenu}
             onEditingCardChange={onEditingCardChange}
+            onOpenComments={onOpenComments}
+            onToggleReaction={onToggleReaction}
             autoEdit={autoEditCardId === card.id}
             onAutoEditConsumed={onAutoEditConsumed}
           />
         ))}
 
         {/* Curseurs temps réel des collaborateurs */}
-        <RemoteCursors store={cursorStore} />
+        <RemoteCursors store={cursorStore} zoom={zoom} />
       </div>
 
       {lasso && (
@@ -1113,17 +1374,19 @@ const Map = ({
         />
       )}
 
-      <Minimap
-        cards={cards}
-        selectedIds={selectedIds}
-        camera={camera}
-        zoom={zoom}
-        onNavigateToWorld={navigateToWorld}
-        onZoomIn={() => adjustZoom(1.2)}
-        onZoomOut={() => adjustZoom(1 / 1.2)}
-        onZoomReset={resetZoom}
-        onFitToView={fitToView}
-      />
+      <div data-map-overlay="true">
+        <Minimap
+          cards={cards}
+          selectedIds={selectedIds}
+          camera={camera}
+          zoom={zoom}
+          onNavigateToWorld={navigateToWorld}
+          onZoomIn={() => adjustZoom(1.2)}
+          onZoomOut={() => adjustZoom(1 / 1.2)}
+          onZoomReset={resetZoom}
+          onFitToView={fitToView}
+        />
+      </div>
 
       {isImageDragOver && (
         <div className="fixed inset-4 z-50 rounded-2xl border-2 border-dashed border-primary bg-primary/10 backdrop-blur-[1px] pointer-events-none flex items-center justify-center">
@@ -1134,22 +1397,24 @@ const Map = ({
       )}
 
       {contextMenu && (
-        <ContextMenu
-          menu={contextMenu}
-          zoom={zoom}
-          selectedCount={selectedIds.length}
-          readOnly={readOnly}
-          onClose={() => setContextMenu(null)}
-          onAddCardAt={addCardAt}
-          onZoomIn={() => adjustZoom(1.2)}
-          onZoomOut={() => adjustZoom(1 / 1.2)}
-          onZoomReset={resetZoom}
-          onDeleteCard={removeCard}
-          onChangeZIndex={changeCardZIndex}
-          onCustomizeCard={openCardCustomization}
-          onAlignCards={onAlignCards}
-          onDistributeCards={onDistributeCards}
-        />
+        <div data-map-overlay="true">
+          <ContextMenu
+            menu={contextMenu}
+            zoom={zoom}
+            selectedCount={selectedIds.length}
+            readOnly={readOnly}
+            onClose={() => setContextMenu(null)}
+            onAddCardAt={addCardAt}
+            onZoomIn={() => adjustZoom(1.2)}
+            onZoomOut={() => adjustZoom(1 / 1.2)}
+            onZoomReset={resetZoom}
+            onDeleteCard={removeCard}
+            onChangeZIndex={changeCardZIndex}
+            onCustomizeCard={openCardCustomization}
+            onAlignCards={onAlignCards}
+            onDistributeCards={onDistributeCards}
+          />
+        </div>
       )}
     </div>
   )

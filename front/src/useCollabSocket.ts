@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { getAccessToken, WS_BASE_URL } from "./fetch"
 import { translate } from "./i18nContext"
-import type { Card, Projet, Wire } from "./types"
+import type { Card, CardCommentItem, ProjectRestoredPayload, Projet, Wire } from "./types"
 
 export type RemoteCursor = {
   id: string
@@ -123,6 +123,21 @@ export type CollabEvent =
   | { type: "wire_deleted"; payload: { id: number } }
   | { type: "project_updated"; payload: Projet }
   | { type: "project_deleted"; payload: { id: number } }
+  | { type: "project_restored"; payload: ProjectRestoredPayload }
+  | { type: "comment_created"; payload: CardCommentItem }
+  | { type: "comment_resolved"; payload: CardCommentItem }
+  | { type: "comment_deleted"; payload: { id: number; card?: number; card_id?: number } }
+  | {
+      type: "reaction_toggled"
+      payload: {
+        card?: number
+        card_id?: number
+        emoji: string
+        user_id: number
+        reacted: boolean
+        reactions: Array<{ emoji: string; count: number }>
+      }
+    }
 
 const INITIAL_RECONNECT_DELAY_MS = 1000
 const MAX_RECONNECT_DELAY_MS = 30000

@@ -9,6 +9,7 @@ import {
   FileCode2,
   FileJson,
   Globe,
+  History,
   Image as ImageIcon,
   Keyboard,
   Loader2,
@@ -57,6 +58,8 @@ export type TopBarProps = {
   onToggleFileMenu: () => void
   onToggleShareMenu: () => void
   onClosePopovers: () => void
+  onToggleHistory?: () => void
+  historyOpen?: boolean
 }
 
 const AVATAR_PALETTE = [
@@ -119,6 +122,8 @@ export default function TopBar({
   onToggleFileMenu,
   onToggleShareMenu,
   onClosePopovers,
+  onToggleHistory,
+  historyOpen = false,
 }: TopBarProps) {
   const { t, locale, setLocale } = useI18n()
   const [isEditingTitle, setIsEditingTitle] = useState(false)
@@ -191,12 +196,12 @@ export default function TopBar({
 
   return (
     <header
-      className="fixed top-3 left-3 right-3 z-30 pointer-events-none flex items-start justify-between gap-2 select-none"
+      className="fixed top-2 left-2 right-2 sm:top-3 sm:left-3 sm:right-3 z-30 pointer-events-none flex items-start justify-between gap-1.5 sm:gap-2 select-none"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       {/* Left floating island: Home + Logo + Inline Title + File Menu */}
-      <div className="pointer-events-auto relative flex items-center gap-1 rounded-2xl bg-base-100/95 backdrop-blur-md border border-base-300/80 text-base-content shadow-lg px-2 py-1.5 max-w-[62vw] sm:max-w-[54vw]">
+      <div className="pointer-events-auto relative flex items-center gap-0.5 sm:gap-1 rounded-2xl bg-base-100/95 backdrop-blur-md border border-base-300/80 text-base-content shadow-lg px-1.5 sm:px-2 py-1.5 min-w-0 max-w-[calc(100vw-7.25rem)] sm:max-w-[54vw]">
         <button
           type="button"
           onClick={onRetourMenu}
@@ -208,7 +213,7 @@ export default function TopBar({
         </button>
 
         <div
-          className="w-7 h-7 rounded-lg bg-primary text-primary-content font-extrabold text-sm flex items-center justify-center shadow-xs shrink-0"
+          className="hidden sm:flex w-7 h-7 rounded-lg bg-primary text-primary-content font-extrabold text-sm items-center justify-center shadow-xs shrink-0"
           aria-hidden="true"
         >
           J
@@ -232,14 +237,14 @@ export default function TopBar({
               }
             }}
             aria-label={t("toolbar.renameTitle")}
-            className="input input-bordered input-xs h-7 text-sm font-semibold w-36 sm:w-52 bg-base-100 text-base-content"
+            className="input input-bordered input-xs h-7 text-sm font-semibold w-28 sm:w-52 min-w-0 bg-base-100 text-base-content"
           />
         ) : (
           <button
             type="button"
             onClick={beginEditTitle}
             title={!readOnly && onRenameProject ? t("toolbar.renameTitle") : projectTitle}
-            className={`px-2 py-1 rounded-lg text-sm font-semibold truncate max-w-[110px] sm:max-w-[220px] text-left transition-colors ${
+            className={`px-1.5 sm:px-2 py-1 rounded-lg text-sm font-semibold truncate min-w-0 max-w-[120px] sm:max-w-[220px] text-left transition-colors ${
               !readOnly && onRenameProject ? "hover:bg-base-200/80 cursor-text" : "cursor-default"
             }`}
           >
@@ -272,7 +277,7 @@ export default function TopBar({
           {fileMenuOpen && (
             <div
               role="menu"
-              className="absolute top-full left-0 mt-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-base-100 text-base-content border border-base-300 shadow-2xl p-2 space-y-1.5 z-50"
+              className="fixed left-2 right-2 top-14 sm:absolute sm:left-0 sm:right-auto sm:top-full sm:mt-2 sm:w-72 sm:max-w-[calc(100vw-1.5rem)] rounded-2xl bg-base-100 text-base-content border border-base-300 shadow-2xl p-2 space-y-1.5 z-50"
             >
               <div className="px-2 pt-1 text-[11px] font-semibold uppercase tracking-wider opacity-60">
                 {t("toolbar.fileSection")}
@@ -505,7 +510,7 @@ export default function TopBar({
       </div>
 
       {/* Right floating island: Collab avatars + Unified Share + Style toggle */}
-      <div className="pointer-events-auto relative flex items-center gap-1.5 rounded-2xl bg-base-100/95 backdrop-blur-md border border-base-300/80 text-base-content shadow-lg px-2 py-1.5">
+      <div className="pointer-events-auto relative flex items-center gap-1 sm:gap-1.5 rounded-2xl bg-base-100/95 backdrop-blur-md border border-base-300/80 text-base-content shadow-lg px-1.5 sm:px-2 py-1.5 shrink-0">
         {(collabParticipants.length > 0 || remoteParticipants.length > 0) && (
           <>
             <div className="hidden sm:flex items-center gap-1.5 pl-1 pr-1">
@@ -584,6 +589,24 @@ export default function TopBar({
           </>
         )}
 
+        {onToggleHistory && (
+          <button
+            type="button"
+            data-history-toggle
+            onClick={onToggleHistory}
+            aria-expanded={historyOpen}
+            aria-haspopup="dialog"
+            title={t("history.open")}
+            aria-label={t("history.open")}
+            className={`btn btn-sm btn-square sm:w-auto sm:px-3 rounded-xl gap-1.5 ${
+              historyOpen ? "btn-active btn-neutral" : "btn-ghost"
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{t("history.open")}</span>
+          </button>
+        )}
+
         {/* Unified Share popover */}
         <div className="relative" data-toolbar-popover="share">
           <button
@@ -592,7 +615,8 @@ export default function TopBar({
             aria-expanded={shareMenuOpen}
             aria-haspopup="dialog"
             title={t("toolbar.share")}
-            className={`btn btn-sm rounded-xl gap-1.5 ${
+            aria-label={t("toolbar.share")}
+            className={`btn btn-sm btn-square sm:w-auto sm:px-3 rounded-xl gap-1.5 ${
               shareMenuOpen ? "btn-primary" : "btn-primary"
             }`}
           >
@@ -604,7 +628,7 @@ export default function TopBar({
             <div
               role="dialog"
               aria-label={t("toolbar.shareModalTitle")}
-              className="absolute top-full right-0 mt-2 w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-base-100 text-base-content border border-base-300 shadow-2xl p-4 space-y-3.5 z-50"
+              className="fixed left-2 right-2 top-14 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:max-w-[calc(100vw-1.5rem)] rounded-2xl bg-base-100 text-base-content border border-base-300 shadow-2xl p-4 space-y-3.5 z-50"
             >
               <div className="flex items-center justify-between border-b border-base-300 pb-2">
                 <span className="text-sm font-bold flex items-center gap-2">
@@ -712,15 +736,16 @@ export default function TopBar({
           disabled={readOnly}
           onClick={onToggleStylePanel}
           title={`${t("toolbar.customize")} (P)`}
+          aria-label={t("toolbar.customize")}
           aria-pressed={!readOnly && stylePanelOpen}
-          className={`btn btn-sm rounded-xl gap-1.5 disabled:opacity-35 disabled:cursor-not-allowed ${
+          className={`btn btn-sm btn-square sm:w-auto sm:px-3 rounded-xl gap-1.5 disabled:opacity-35 disabled:cursor-not-allowed ${
             !readOnly && stylePanelOpen ? "btn-accent" : "btn-ghost border border-base-300/80"
           }`}
         >
           <SlidersHorizontal className="w-3.5 h-3.5" />
           <span className="hidden md:inline">{t("toolbar.styleToggle")}</span>
           <kbd
-            className={`kbd kbd-xs hidden sm:inline-flex ${
+            className={`kbd kbd-xs hidden md:inline-flex ${
               stylePanelOpen ? "bg-accent-content/20 border-0 text-accent-content" : "opacity-75"
             }`}
           >
