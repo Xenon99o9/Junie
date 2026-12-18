@@ -829,6 +829,20 @@ export function useProjectData({
       nextPositions: { id: number; x: number; y: number }[],
       previousPositions: { id: number; x: number; y: number }[],
     ) => {
+      if (nextPositions.length > 1) {
+        // Déplacement groupé (multi-sélection / cadre) : un seul appel bulk + une seule entrée d'historique
+        pushHistory({
+          target: "cards_bulk_update",
+          previous: previousPositions,
+          next: nextPositions,
+        })
+        if (!isLocalOnly) {
+          void trackSave(bulkUpdateCards(nextPositions)).catch((error: unknown) => {
+            reportError(getErrorMessage(error, translate("error.bulkUpdateCards", undefined, locale)))
+          })
+        }
+        return
+      }
       pushHistory({
         target: "cards_move",
         previous: previousPositions,
@@ -838,7 +852,7 @@ export function useProjectData({
         saveCardPatch(pos.id, { x: pos.x, y: pos.y })
       }
     },
-    [pushHistory, saveCardPatch],
+    [pushHistory, saveCardPatch, isLocalOnly, trackSave, reportError, locale],
   )
 
   const updateCardText = useCallback(
@@ -1158,15 +1172,21 @@ export function useProjectData({
     async (cardType: CardType = "text", position?: { x: number; y: number }) => {
       if (activeProjectId === null) return
       const isImageCard = cardType === "image" || cardType === "image_text"
+      const isFrame = cardType === "frame"
       const defaultCard = {
         project: activeProjectId,
         card_type: cardType,
-        text: cardType === "image" ? "" : translate("card.defaultText", undefined, locale),
+        text: cardType === "image"
+          ? ""
+          : translate(isFrame ? "card.defaultFrameTitle" : "card.defaultText", undefined, locale),
         x: position?.x ?? 0,
         y: position?.y ?? 0,
-        width: isImageCard ? 220 : 120,
-        height: cardType === "image_text" ? 220 : isImageCard ? 160 : 100,
-        index: 10,
+        width: isFrame ? 340 : isImageCard ? 220 : 120,
+        height: isFrame ? 440 : cardType === "image_text" ? 220 : isImageCard ? 160 : 100,
+        index: isFrame ? -10 : 10,
+        ...(isFrame
+          ? { background_color: "#94a3b8", border_color: "#64748b", border_width: 2, border_radius: 16, shadow: "none" as const }
+          : {}),
       }
 
       if (isLocalOnly) {
@@ -1200,7 +1220,10 @@ export function useProjectData({
     (id: number, delta: number) => {
       const target = cardsRef.current.find((card) => card.id === id)
       if (!target) return
-      const nextIndex = Math.max(1, target.index + delta)
+      const isFrameCard = target.card_type === "frame"
+      const nextIndex = isFrameCard
+        ? Math.min(-1, Math.max(-1000, target.index + delta))
+        : Math.max(1, target.index + delta)
       if (nextIndex === target.index) return
       pushHistory({
         target: "card",
@@ -1232,6 +1255,7 @@ export function useProjectData({
         border_color: src.border_color || "",
         border_width: src.border_width ?? 2,
         border_radius: src.border_radius ?? 12,
+        shape: src.shape || "rect",
         shadow: src.shadow || "md",
         text_align: src.text_align || "center",
         font_family: src.font_family || "sans",
@@ -1423,6 +1447,7 @@ export function useProjectData({
             border_color: src.border_color || "",
             border_width: src.border_width ?? 2,
             border_radius: src.border_radius ?? 12,
+            shape: src.shape || "rect",
             shadow: src.shadow || "md",
             text_align: src.text_align || "center",
             font_family: src.font_family || "sans",
@@ -1811,6 +1836,7 @@ export function useProjectData({
             border_color: card.border_color || "",
             border_width: card.border_width ?? 2,
             border_radius: card.border_radius ?? 12,
+            shape: card.shape || "rect",
             shadow: card.shadow || "md",
             text_align: card.text_align || "center",
             font_family: card.font_family || "sans",
@@ -1949,6 +1975,7 @@ export function useProjectData({
               border_color: raw.border_color || "",
               border_width: raw.border_width ?? 2,
               border_radius: raw.border_radius ?? 12,
+              shape: raw.shape || "rect",
               shadow: raw.shadow || "md",
               text_align: raw.text_align || "center",
               font_family: raw.font_family || "sans",
@@ -2049,6 +2076,7 @@ export function useProjectData({
         background_color: c.background_color,
         border_color: c.border_color,
         border_radius: c.border_radius,
+        shape: c.shape,
         text_color: c.text_color,
         x: c.x,
         y: c.y,

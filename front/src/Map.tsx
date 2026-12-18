@@ -725,7 +725,23 @@ const Map = ({
       }
       setSelectedWire(null)
 
-      const movingCards = cardsRef.current.filter((card) => dragIds.includes(card.id))
+      // Frames : embarquer les cartes dont le centre est dans le cadre
+      const dragIdSet = new Set(dragIds)
+      const draggedFrames = cardsRef.current.filter(
+        (card) => dragIdSet.has(card.id) && card.card_type === "frame",
+      )
+      if (draggedFrames.length > 0) {
+        for (const child of cardsRef.current) {
+          if (child.card_type === "frame" || dragIdSet.has(child.id)) continue
+          const inside = draggedFrames.some(
+            (f) =>
+              Math.abs(child.x - f.x) <= f.width / 2 && Math.abs(child.y - f.y) <= f.height / 2,
+          )
+          if (inside) dragIdSet.add(child.id)
+        }
+      }
+
+      const movingCards = cardsRef.current.filter((card) => dragIdSet.has(card.id))
       if (movingCards.length === 0) return
 
       const startSourisX = e.clientX

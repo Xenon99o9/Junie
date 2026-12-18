@@ -182,6 +182,39 @@ export default function ProjectPreview({ project, className = 'w-full h-full' }:
       <rect x={vx} y={vy} width={vw} height={vh} fill={bgColor} />
       {pattern !== 'none' && <rect x={vx} y={vy} width={vw} height={vh} fill={`url(#pat-${uid})`} />}
 
+      {/* Frames (arrière-plan) */}
+      {sortedCards
+        .filter((c) => c.card_type === 'frame')
+        .map((c) => (
+          <g key={`frame-${c.id}`}>
+            <rect
+              x={c.x - c.width / 2}
+              y={c.y - c.height / 2}
+              width={c.width}
+              height={c.height}
+              rx={16}
+              fill={c.background_color || '#94a3b8'}
+              fillOpacity={0.18}
+              stroke={c.border_color || '#64748b'}
+              strokeWidth={2.5}
+              strokeDasharray="10 6"
+            />
+            {(c.text || '').trim() && (
+              <text
+                x={c.x - c.width / 2 + 14}
+                y={c.y - c.height / 2 + 20}
+                dominantBaseline="central"
+                fontFamily="ui-sans-serif, system-ui, sans-serif"
+                fontSize={15}
+                fontWeight={700}
+                fill={c.text_color || defaultTextColor}
+              >
+                {(c.text || '').trim().slice(0, 40)}
+              </text>
+            )}
+          </g>
+        ))}
+
       {/* Wires */}
       {wires.map((w) => {
         const fromCard = cardsById.get(w.fromId);
@@ -211,7 +244,7 @@ export default function ProjectPreview({ project, className = 'w-full h-full' }:
       })}
 
       {/* Cards */}
-      {sortedCards.map((c) => {
+      {sortedCards.filter((c) => c.card_type !== 'frame').map((c) => {
         const left = c.x - c.width / 2;
         const top = c.y - c.height / 2;
         const radius = Math.min(c.border_radius ?? 12, Math.min(c.width, c.height) / 2);
@@ -242,16 +275,36 @@ export default function ProjectPreview({ project, className = 'w-full h-full' }:
 
         return (
           <g key={c.id}>
-            <rect
-              x={left}
-              y={top}
-              width={c.width}
-              height={c.height}
-              rx={radius}
-              fill={fill}
-              stroke={stroke}
-              strokeWidth={2.5}
-            />
+            {c.shape === 'diamond' ? (
+              <polygon
+                points={`${c.x},${top} ${left + c.width},${c.y} ${c.x},${top + c.height} ${left},${c.y}`}
+                fill={fill}
+                stroke={stroke}
+                strokeWidth={2.5}
+                strokeLinejoin="round"
+              />
+            ) : c.shape === 'circle' ? (
+              <ellipse
+                cx={c.x}
+                cy={c.y}
+                rx={c.width / 2}
+                ry={c.height / 2}
+                fill={fill}
+                stroke={stroke}
+                strokeWidth={2.5}
+              />
+            ) : (
+              <rect
+                x={left}
+                y={top}
+                width={c.width}
+                height={c.height}
+                rx={c.shape === 'pill' ? Math.min(c.width, c.height) / 2 : radius}
+                fill={fill}
+                stroke={stroke}
+                strokeWidth={2.5}
+              />
+            )}
             {isImageCard && (
               <g transform={`translate(${c.x - 14}, ${c.y - (c.card_type === 'image_text' ? 22 : 14)})`}>
                 <ImageIcon width={28} height={28} color={textColor} opacity={0.45} />

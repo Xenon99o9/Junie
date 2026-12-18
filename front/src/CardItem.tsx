@@ -5,6 +5,7 @@ import type { Card, Direction, Mode, Side } from "./types"
 import { CARD_SHADOW_CSS, getFontCss, getStickerById } from "./stickers"
 import { attachWindowPointerDrag } from "./utils/pointerDrag"
 import { useI18n } from "./i18nContext"
+import { MarkdownContent } from "./MarkdownContent"
 
 export type RemoteCardSelector = {
   channel: string
@@ -122,8 +123,10 @@ const CardItem = memo(({
   const cardType = card.card_type || "text"
   const isSticker = cardType === "sticker"
   const hasImage = cardType === "image" || cardType === "image_text"
+  const isFrame = cardType === "frame"
   const hasText = cardType === "text" || cardType === "image_text"
-  const editing = !readOnly && isSelected && hasText && (isEditing || autoEdit)
+  const canEditText = hasText || isFrame
+  const editing = !readOnly && isSelected && canEditText && (isEditing || autoEdit)
   const primaryRemoteSelector =
     remoteSelectors && remoteSelectors.length > 0
       ? (remoteSelectors.find((s) => s.isEditing) ?? remoteSelectors[0])
@@ -168,9 +171,29 @@ const CardItem = memo(({
     color: card.text_color || undefined,
   }
 
-  const borderRadius = isSticker ? 12 : (card.border_radius ?? 12)
+  const shape = cardType === "text" ? (card.shape ?? "rect") : "rect"
+  const isDiamond = shape === "diamond"
+  const baseRadius = isSticker ? 12 : (card.border_radius ?? (isFrame ? 16 : 12))
+  const borderRadius = shape === "pill" ? 9999 : shape === "circle" ? card.width : baseRadius
+  const borderRadiusCss = shape === "circle" ? "50%" : `${borderRadius}px`
   const borderWidth = isSticker ? 1 : (card.border_width ?? 2)
-  const boxShadow = isSticker ? "none" : CARD_SHADOW_CSS[card.shadow || "md"]
+  const shapeShadow = isSticker ? "none" : CARD_SHADOW_CSS[card.shadow || "md"]
+  const boxShadow = isDiamond || isFrame ? "none" : shapeShadow
+  const diamondFilter =
+    isDiamond && (card.shadow || "md") !== "none"
+      ? "drop-shadow(0 4px 6px rgba(0,0,0,0.22))"
+      : undefined
+  const shapePadding: React.CSSProperties | undefined = isDiamond
+    ? { padding: `${card.height * 0.25}px ${card.width * 0.25}px` }
+    : shape === "circle"
+      ? { padding: `${card.height * 0.146}px ${card.width * 0.146}px` }
+      : shape === "pill"
+        ? { padding: `4px ${Math.min(card.width, card.height) * 0.3}px` }
+        : undefined
+  const fillColor = card.background_color || "var(--color-secondary)"
+  const diamondStroke = isSelected
+    ? "var(--color-primary)"
+    : card.border_color || "color-mix(in oklab, var(--color-neutral) 40%, transparent)"
   const invScale = 1 / Math.max(zoom, 0.1)
   const quickConnectOffset = 20 * invScale
 
@@ -254,7 +277,7 @@ const CardItem = memo(({
       }}
       onDoubleClick={(e) => {
         e.stopPropagation()
-        if (readOnly || !hasText) return
+        if (readOnly || !canEditText) return
         if (!isSelected) {
           onSelect(card.id, false)
         }
@@ -270,28 +293,55 @@ const CardItem = memo(({
         top: `${card.y}px`,
         width: `${card.width}px`,
         height: `${card.height}px`,
-        zIndex: isSelected ? 1000 : card.index,
+        zIndex: isSelected && !isFrame ? 1000 : card.index,
         opacity: card.opacity ?? 1,
-        borderRadius: `${borderRadius}px`,
+        borderRadius: borderRadiusCss,
         boxShadow,
-        backgroundColor: !isSticker && card.background_color ? card.background_color : undefined,
+        filter: diamondFilter,
+        backgroundColor: isDiamond
+          ? "transparent"
+          : isFrame
+            ? `color-mix(in oklab, ${card.background_color || "#94a3b8"} 18%, transparent)`
+            : !isSticker && card.background_color
+              ? card.background_color
+              : undefined,
         WebkitTouchCallout: "none",
       }}
       className={`group absolute -translate-x-1/2 -translate-y-1/2 select-none touch-none ${
         readOnly ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"
       } ${
-        isSticker ? "bg-transparent" : card.background_color ? "" : "bg-secondary"
+        isSticker || isDiamond || isFrame ? "bg-transparent" : card.background_color ? "" : "bg-secondary"
       }`}
     >
+      {isDiamond && (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+        >
+          <polygon
+            points="50,0 100,50 50,100 0,50"
+            style={{
+              fill: fillColor,
+              stroke: diamondStroke,
+              strokeWidth: isSelected ? 3 : borderWidth,
+            }}
+            vectorEffect="non-scaling-stroke"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
       <div
         tabIndex={0}
         style={{
-          borderRadius: `${borderRadius}px`,
-          borderWidth: isSelected ? "3px" : `${borderWidth}px`,
+          borderRadius: borderRadiusCss,
+          borderWidth: isDiamond ? 0 : isSelected ? "3px" : `${isFrame ? Math.max(borderWidth, 1) : borderWidth}px`,
           borderColor: !isSelected && !isSticker && card.border_color ? card.border_color : undefined,
-          borderStyle: "solid",
+          borderStyle: isFrame && !isSelected ? "dashed" : "solid",
+          ...shapePadding,
         }}
-        className={`h-full w-full flex flex-col items-center justify-center p-2 overflow-hidden ${
+        className={`h-full w-full flex flex-col items-center justify-center p-2 overflow-hidden relative ${
           isSelected
             ? "border-primary"
             : isSticker
@@ -375,6 +425,49 @@ const CardItem = memo(({
           </div>
         )}
 
+        {isFrame && (
+          <div
+            className="absolute inset-x-0 top-0 h-9 px-3 flex items-center"
+            style={{
+              backgroundColor: `color-mix(in oklab, ${card.border_color || card.background_color || "#64748b"} 18%, transparent)`,
+            }}
+          >
+            {editing ? (
+              <input
+                value={card.text || ""}
+                onChange={(e) => updateCardText(card.id, e.target.value)}
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === "Escape") {
+                    e.preventDefault()
+                    e.currentTarget.blur()
+                  }
+                }}
+                onBlur={(e) => {
+                  if (e.currentTarget.value !== initialTextRef.current) {
+                    saveCardText(card.id, e.currentTarget.value, initialTextRef.current)
+                  }
+                  setIsEditing(false)
+                  if (autoEdit) {
+                    onAutoEditConsumed?.()
+                  }
+                }}
+                style={{ ...textStyle, textAlign: "left", fontSize: "15px" }}
+                className="w-full bg-transparent font-bold outline-none cursor-text select-text"
+                autoFocus
+              />
+            ) : (
+              <span
+                style={{ ...textStyle, textAlign: "left", fontSize: "15px", fontWeight: 700 }}
+                className="truncate text-sm opacity-80 select-none"
+              >
+                {card.text}
+              </span>
+            )}
+          </div>
+        )}
+
         {hasText && (
           <div className={`w-full ${cardType === "image_text" ? "h-2/5" : "h-full"} flex items-center justify-center`}>
             {editing ? (
@@ -404,12 +497,15 @@ const CardItem = memo(({
                 autoFocus
               />
             ) : (
-              <p
+              <MarkdownContent
+                text={card.text || ""}
+                onToggleChecklist={(nextText) => saveCardText(card.id, nextText, card.text)}
+                readOnly={readOnly}
+                textAlign={card.text_align}
+                fontSize={card.font_size}
                 style={textStyle}
-                className="text-secondary-content text-center w-full break-words select-none"
-              >
-                {card.text}
-              </p>
+                className="text-secondary-content"
+              />
             )}
           </div>
         )}
@@ -437,7 +533,7 @@ const CardItem = memo(({
           <div
             aria-hidden="true"
             style={{
-              borderRadius: `${borderRadius + 2}px`,
+              borderRadius: shape === "circle" ? "50%" : `${borderRadius + 2}px`,
               boxShadow: `0 0 0 2.5px ${primaryRemoteSelector.color}`,
             }}
             className="pointer-events-none absolute -inset-0.5 z-20"

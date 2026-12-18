@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react"
 import {
   Copy,
+  Frame,
   HelpCircle,
   Image as ImageIcon,
   ImagePlus,
@@ -198,6 +199,13 @@ export default function ToolDock({
           />
 
           {/* Stickers popover trigger */}
+          <DockButton
+            icon={<Frame className="w-4 h-4" />}
+            label={t("toolbar.addFrame")}
+            disabled={readOnly}
+            onClick={() => addCard("frame")}
+          />
+
           <div className="relative shrink-0" data-toolbar-popover="stickers">
             <DockButton
               icon={<Sparkles className="w-4 h-4" />}

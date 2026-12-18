@@ -25,6 +25,7 @@ import type {
   BackgroundPattern,
   Card,
   CardShadow,
+  CardShape,
   FontFamily,
   Projet,
   TextAlign,
@@ -39,7 +40,7 @@ import {
   PROJECT_THEMES,
   STICKERS,
 } from "./stickers"
-import { useI18n } from "./i18nContext"
+import { useI18n, type TranslationKey } from "./i18nContext"
 import StickerGrid from "./StickerGrid"
 
 interface StylePanelProps {
@@ -509,6 +510,7 @@ export default function StylePanel({
                     border_color: "",
                     border_width: 2,
                     border_radius: 12,
+                    shape: "rect",
                     shadow: "md",
                     text_align: "center",
                     font_family: "sans",
@@ -607,6 +609,33 @@ export default function StylePanel({
                     ))}
                   </div>
                 </div>
+
+                {hasTextCard && (
+                  <div>
+                    <label className="block text-xs font-medium mb-1">{t("style.shape")}</label>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          ["rect", "style.shapeRect"],
+                          ["diamond", "style.shapeDiamond"],
+                          ["pill", "style.shapePill"],
+                          ["circle", "style.shapeCircle"],
+                        ] as [CardShape, TranslationKey][]
+                      ).map(([shape, labelKey]) => (
+                        <button
+                          key={shape}
+                          type="button"
+                          onClick={() => applyCardPatch({ shape })}
+                          className={`btn btn-xs px-1 ${
+                            (primaryCard.shape || "rect") === shape ? "btn-primary" : "btn-outline"
+                          }`}
+                        >
+                          {t(labelKey)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </>
             )}
 

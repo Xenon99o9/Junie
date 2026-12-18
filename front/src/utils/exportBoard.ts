@@ -774,7 +774,24 @@ export function buildBoardSvg(
     })
     .join("\n")
 
-  const sortedCards = [...cards].sort((a, b) => a.index - b.index)
+  const sortedAll = [...cards].sort((a, b) => a.index - b.index)
+  const frameMarkup = sortedAll
+    .filter((c) => c.card_type === "frame")
+    .map((c) => {
+      const left = c.x - c.width / 2
+      const top = c.y - c.height / 2
+      const stroke = escapeXml(c.border_color || palette.neutralBorder)
+      const fill = escapeXml(c.background_color || palette.base200)
+      const title = escapeXml(((c.text || "").split("\n")[0] || "").slice(0, 60))
+      const radius = Math.min(c.border_radius ?? 16, 24)
+      return `<g opacity="${c.opacity ?? 1}">
+        <rect x="${left}" y="${top}" width="${c.width}" height="${c.height}" rx="${radius}" fill="${fill}" fill-opacity="0.35" stroke="${stroke}" stroke-width="2" stroke-dasharray="10 6" />
+        <rect x="${left}" y="${top}" width="${c.width}" height="36" rx="${radius}" fill="${stroke}" fill-opacity="0.18" />
+        <text x="${left + 14}" y="${top + 18}" dominant-baseline="central" font-family="${escapeXml(getFontCss(c.font_family))}" font-size="15" font-weight="700" fill="${escapeXml(c.text_color || palette.secondaryContent)}">${title}</text>
+      </g>`
+    })
+    .join("\n")
+  const sortedCards = sortedAll.filter((c) => c.card_type !== "frame")
   const cardMarkup = sortedCards
     .map((c) => {
       const opacity = c.opacity ?? 1
@@ -796,9 +813,21 @@ export function buildBoardSvg(
       const shadowAttr = shadow !== "none" ? ` filter="url(#exp-shadow-${shadow})"` : ""
 
       const clipId = `exp-card-clip-${c.id}`
-      clipDefs.push(
-        `<clipPath id="${clipId}"><rect x="${left}" y="${top}" width="${c.width}" height="${c.height}" rx="${radius}" /></clipPath>`,
-      )
+      const shape = c.shape || "rect"
+      const shapeAttrs = (extra: string) => {
+        if (shape === "diamond") {
+          const pts = `${c.x},${top} ${left + c.width},${c.y} ${c.x},${top + c.height} ${left},${c.y}`
+          return `<polygon points="${pts}" ${extra} />`
+        }
+        if (shape === "circle") {
+          return `<ellipse cx="${c.x}" cy="${c.y}" rx="${c.width / 2}" ry="${c.height / 2}" ${extra} />`
+        }
+        const rx = shape === "pill" ? Math.min(c.width, c.height) / 2 : radius
+        return `<rect x="${left}" y="${top}" width="${c.width}" height="${c.height}" rx="${rx}" ${extra} />`
+      }
+      const insetX = shape === "diamond" ? c.width * 0.25 : shape === "circle" ? c.width * 0.146 : shape === "pill" ? Math.min(c.width, c.height) * 0.25 : 0
+      const insetY = shape === "diamond" ? c.height * 0.25 : shape === "circle" ? c.height * 0.146 : 0
+      clipDefs.push(`<clipPath id="${clipId}">${shapeAttrs("")}</clipPath>`)
 
       const padInner = 8
       const hasImage = cardType === "image" || cardType === "image_text"
@@ -832,16 +861,18 @@ export function buildBoardSvg(
         const align: TextAlign = c.text_align || "center"
 
         const textAreaTop =
-          cardType === "image_text" ? top + padInner + (c.height - padInner * 2) * 0.6 : top + padInner
+          cardType === "image_text"
+            ? top + padInner + (c.height - padInner * 2) * 0.6
+            : top + padInner + insetY
         const textAreaH =
           cardType === "image_text"
             ? (c.height - padInner * 2) * 0.4
-            : c.height - padInner * 2
+            : c.height - padInner * 2 - insetY * 2
 
         textMarkup = renderCardMarkdownSvg({
           text: (c.text || "").trim(),
-          left,
-          width: c.width,
+          left: left + insetX,
+          width: c.width - insetX * 2,
           centerX: c.x,
           textAreaTop,
           textAreaH,
@@ -857,7 +888,7 @@ export function buildBoardSvg(
       }
 
       return `<g opacity="${opacity}">
-        <rect x="${left}" y="${top}" width="${c.width}" height="${c.height}" rx="${radius}" fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}"${shadowAttr} />
+        ${shapeAttrs(`fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}"${shadowAttr}`)}
         <g clip-path="url(#${clipId})">
           ${imageMarkup}
           ${textMarkup}
@@ -876,6 +907,7 @@ export function buildBoardSvg(
   </defs>
   <rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${escapeXml(bgColor)}" />
   ${patternDef ? `<rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="url(#exp-bg-pattern)" />` : ""}
+  ${frameMarkup}
   ${wireMarkup}
   ${cardMarkup}
 </svg>`

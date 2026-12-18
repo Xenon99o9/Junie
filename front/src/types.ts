@@ -1,4 +1,6 @@
-export type CardType = "text" | "image" | "image_text" | "sticker"
+export type CardType = "text" | "image" | "image_text" | "sticker" | "frame"
+
+export type CardShape = "rect" | "diamond" | "pill" | "circle"
 
 export type FontFamily =
   | "sans"
@@ -33,6 +35,7 @@ export type Card = {
   border_color?: string
   border_width?: number
   border_radius?: number
+  shape?: CardShape
   shadow?: CardShadow
   text_align?: TextAlign
   font_family?: FontFamily
@@ -56,6 +59,7 @@ export type PreviewCard = {
   background_color?: string
   border_color?: string
   border_radius?: number
+  shape?: CardShape
   text_color?: string
   x: number
   y: number
