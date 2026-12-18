@@ -68,6 +68,7 @@ function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const [dialog, setDialog] = useState<DialogRequest | null>(null)
   const toastIdRef = useRef(1)
+  const editingCardIdRef = useRef<number | null>(null)
 
   const showAuthView = !isAuthenticated && (route.kind === "auth" || hasOAuthRedirectParams())
   const modeMenu: "menu" | "canevas" =
@@ -80,9 +81,16 @@ function App() {
       const filtered = prev.filter((item) => item.message !== message)
       return [...filtered.slice(-2), { id, kind, message }]
     })
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id))
-    }, 2600)
+    window.setTimeout(
+      () => {
+        setToasts((prev) => prev.filter((item) => item.id !== id))
+      },
+      kind === "error" ? 5000 : 2600,
+    )
+  }, [])
+
+  const handleEditingCardChange = useCallback((cardId: number | null) => {
+    editingCardIdRef.current = cardId
   }, [])
 
   const toggleCardSelection = useCallback((id: number, shiftKey: boolean) => {
@@ -120,19 +128,45 @@ function App() {
     pushToast,
   })
 
-  const { collabParticipants, cursorStore, collabConnected, sendCursor, liveSocketToken } =
-    useCollabSync({
-      modeMenu,
-      collabToken: data.collabToken,
-      isLocalOnly: data.isLocalOnly,
-      projects: data.projects,
-      activeProjectId: data.activeProjectId,
-      displayName: user?.username || "Invité",
-      setCards: data.setCards,
-      setWires: data.setWires,
-      setProjects: data.setProjects,
-      setCollabProject: data.setCollabProject,
-    })
+  const { clearRemoteProjectView, setProjects } = data
+
+  const handleRemoteProjectDeleted = useCallback(
+    (deletedProjectId: number) => {
+      clearRemoteProjectView()
+      setProjects((prev) => prev.filter((p) => p.id !== deletedProjectId))
+      setSelectedIds([])
+      setSelectedWire(null)
+      setStylePanelOpen(false)
+      navigateRoute({ kind: "dashboard", tab: data.isGuest ? "accueil" : "projets" }, locale, true)
+      pushToast(
+        locale === "en" ? "This project was deleted." : "Ce projet a été supprimé.",
+        "error",
+      )
+    },
+    [clearRemoteProjectView, setProjects, data.isGuest, locale, pushToast],
+  )
+
+  const {
+    collabParticipants,
+    cursorStore,
+    collabConnected,
+    collabStatus,
+    sendCursor,
+    liveSocketToken,
+  } = useCollabSync({
+    modeMenu,
+    collabToken: data.collabToken,
+    isLocalOnly: data.isLocalOnly,
+    projects: data.projects,
+    activeProjectId: data.activeProjectId,
+    displayName: user?.username || "Invité",
+    editingCardIdRef,
+    setCards: data.setCards,
+    setWires: data.setWires,
+    setProjects: data.setProjects,
+    setCollabProject: data.setCollabProject,
+    onProjectDeleted: handleRemoteProjectDeleted,
+  })
 
   useCanvasShortcuts({
     enabled: modeMenu === "canevas",
@@ -353,6 +387,7 @@ function App() {
           user={user}
           projets={data.displayedProjects}
           error={data.projectError}
+          isCreatingProject={data.isCreatingProject}
           onOuvrirProjet={data.openProject}
           onCreerProjet={data.createProject}
           onRenommerProjet={data.renameProject}
@@ -379,11 +414,6 @@ function App() {
     selectedIds.length === 1 ? (data.cards.find((c) => c.id === selectedIds[0]) ?? null) : null
   const activeSelectedWire = data.wires.find((w) => w.id === selectedWire) ?? null
 
-  const errorAlerts = [
-    { key: "wire", message: data.wireError, topClass: "top-4" },
-    { key: "card", message: data.cardError, topClass: "top-16" },
-  ]
-
   return (
     <div
       data-theme={data.activeProject?.theme || DEFAULT_THEME}
@@ -400,9 +430,13 @@ function App() {
         isSharedView={data.isSharedView}
         isGuest={data.isGuest}
         isLocalOnly={data.isLocalOnly}
+        hasLiveSocket={Boolean(liveSocketToken)}
         collabParticipants={collabParticipants}
         collabConnected={collabConnected}
+        collabStatus={collabStatus}
         saveStatus={data.saveStatus}
+        toasts={toasts}
+        onDismissToast={(id) => setToasts((prev) => prev.filter((item) => item.id !== id))}
         onChangeDefaultArrowMode={setDefaultArrowMode}
         onExitConnectMode={() => setMode("select")}
         onRequestCloneShared={data.handleRequestCloneShared}
@@ -444,20 +478,8 @@ function App() {
         cursorStore={cursorStore}
         onPointerMoveWorld={liveSocketToken ? sendCursor : undefined}
         onRequestImageUrl={handleRequestImageUrl}
+        onEditingCardChange={handleEditingCardChange}
       />
-
-      {errorAlerts.map(
-        ({ key, message, topClass }) =>
-          message && (
-            <div
-              key={key}
-              role="alert"
-              className={`absolute left-4 ${topClass} z-50 rounded bg-red-100 px-4 py-2 text-red-800`}
-            >
-              {message}
-            </div>
-          ),
-      )}
 
       <ToolBar
         addCard={data.addCard}
@@ -477,7 +499,7 @@ function App() {
             void exportBoardAsPng(data.activeProject, data.cards, data.wires)
               .then(() => pushToast("Export PNG téléchargé.", "success"))
               .catch((err: unknown) =>
-                data.setCardError(getErrorMessage(err, "Erreur lors de l'export PNG")),
+                pushToast(getErrorMessage(err, "Erreur lors de l'export PNG"), "error"),
               )
           }
         }}
@@ -494,6 +516,7 @@ function App() {
           }
         }}
         onImportJson={(file) => void data.importBoardJson(file)}
+        isImportingJson={data.isImportingJson}
         onRetourMenu={() => {
           if (data.isSharedView || data.isCollabView) {
             data.clearRemoteProjectView()
@@ -542,15 +565,15 @@ function App() {
           onClose={() => setStylePanelOpen(false)}
           onUpdateProject={data.updateProjectStyle}
           onUpdateCard={data.updateCardStyle}
+          onPreviewCard={data.previewCardStyle}
+          onCommitCard={data.commitCardStyle}
           onUpdateWire={data.updateWireStyle}
+          onPreviewWire={data.previewWireStyle}
+          onCommitWire={data.commitWireStyle}
           onAddSticker={(stickerId, defaultColor) => void data.addSticker(stickerId, defaultColor)}
         />
       )}
 
-      <ToastStack
-        toasts={toasts}
-        onDismiss={(id) => setToasts((prev) => prev.filter((item) => item.id !== id))}
-      />
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
       {dialog && <DialogModal dialog={dialog} onClose={() => setDialog(null)} />}
     </div>

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { X, Trash2, KeyRound, User } from 'lucide-react';
 import type { UserProfile } from './types';
 import { useI18n } from './i18nContext';
@@ -34,6 +34,14 @@ export default function AccountModal({
 
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const handleProfileSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -96,11 +104,14 @@ export default function AccountModal({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="account-modal-title"
         className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-gray-200 pb-4">
-          <h2 className="text-xl font-bold text-gray-900">
+          <h2 id="account-modal-title" className="text-xl font-bold text-gray-900">
             {isEn ? 'Account settings' : 'Gestion du compte'}
           </h2>
           <button

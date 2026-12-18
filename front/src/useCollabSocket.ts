@@ -61,6 +61,8 @@ function createCursorStore(): MutableCursorStore {
   }
 }
 
+export type ConnectionStatus = "connected" | "reconnecting" | "disconnected"
+
 export type CollabEvent =
   | { type: "presence"; payload: { participants: string[] } }
   | { type: "cursor_move"; payload: RemoteCursor }
@@ -72,16 +74,24 @@ export type CollabEvent =
   | { type: "wire_updated"; payload: Wire }
   | { type: "wire_deleted"; payload: { id: number } }
   | { type: "project_updated"; payload: Projet }
+  | { type: "project_deleted"; payload: { id: number } }
+
+const INITIAL_RECONNECT_DELAY_MS = 1000
+const MAX_RECONNECT_DELAY_MS = 30000
+const MAX_RECONNECT_ATTEMPTS = 12
 
 export function useCollabSocket(
   collabToken: string | null | undefined,
   displayName: string,
   onEvent: (event: CollabEvent) => void,
+  onReconnect?: () => void,
 ) {
   const [participants, setParticipants] = useState<string[]>([])
-  const [connected, setConnected] = useState(false)
+  const [status, setStatus] = useState<ConnectionStatus>("disconnected")
   const [cursorStore] = useState<MutableCursorStore>(() => createCursorStore())
   const onEventRef = useRef(onEvent)
+  const onReconnectRef = useRef(onReconnect)
+  const displayNameRef = useRef(displayName)
   const socketRef = useRef<WebSocket | null>(null)
   const lastCursorSentRef = useRef(0)
 
@@ -90,61 +100,127 @@ export function useCollabSocket(
   }, [onEvent])
 
   useEffect(() => {
+    onReconnectRef.current = onReconnect
+  }, [onReconnect])
+
+  useEffect(() => {
+    displayNameRef.current = displayName
+    const socket = socketRef.current
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "update_name", name: displayName || "Invité" }))
+    }
+  }, [displayName])
+
+  useEffect(() => {
     if (!collabToken) {
       socketRef.current = null
       cursorStore.clear()
       return
     }
 
-    const url = `${WS_BASE_URL}collab/${collabToken}/?name=${encodeURIComponent(
-      displayName || "Invité",
-    )}`
-    const socket = new WebSocket(url)
-    socketRef.current = socket
+    let disposed = false
+    let hasConnectedOnce = false
+    let reconnectAttempt = 0
+    let reconnectTimer: number | null = null
 
-    socket.onopen = () => {
-      setConnected(true)
-    }
-
-    socket.onmessage = (messageEvent) => {
-      try {
-        const parsed = JSON.parse(String(messageEvent.data)) as CollabEvent
-        if (parsed.type === "presence") {
-          setParticipants(parsed.payload.participants)
-          return
-        }
-        if (parsed.type === "cursor_move") {
-          cursorStore.set(parsed.payload)
-          return
-        }
-        if (parsed.type === "cursor_leave") {
-          cursorStore.remove(parsed.payload.id)
-          return
-        }
-        onEventRef.current(parsed)
-      } catch {
-        // Ignore malformed websocket frames
+    const clearReconnectTimer = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer)
+        reconnectTimer = null
       }
     }
 
-    socket.onclose = () => {
-      setConnected(false)
-      setParticipants([])
-      cursorStore.clear()
-      if (socketRef.current === socket) {
-        socketRef.current = null
+    const connect = () => {
+      if (disposed) return
+
+      const url = `${WS_BASE_URL}collab/${collabToken}/?name=${encodeURIComponent(
+        displayNameRef.current || "Invité",
+      )}`
+      const socket = new WebSocket(url)
+      socketRef.current = socket
+
+      socket.onopen = () => {
+        if (disposed) {
+          socket.close()
+          return
+        }
+        const wasReconnect = hasConnectedOnce
+        hasConnectedOnce = true
+        reconnectAttempt = 0
+        setStatus("connected")
+        if (wasReconnect) {
+          onReconnectRef.current?.()
+        }
+      }
+
+      socket.onmessage = (messageEvent) => {
+        try {
+          const parsed = JSON.parse(String(messageEvent.data)) as CollabEvent
+          if (parsed.type === "presence") {
+            setParticipants(parsed.payload.participants)
+            return
+          }
+          if (parsed.type === "cursor_move") {
+            cursorStore.set(parsed.payload)
+            return
+          }
+          if (parsed.type === "cursor_leave") {
+            cursorStore.remove(parsed.payload.id)
+            return
+          }
+          onEventRef.current(parsed)
+        } catch {
+          // Ignore malformed websocket frames
+        }
+      }
+
+      socket.onclose = () => {
+        setParticipants([])
+        cursorStore.clear()
+        if (socketRef.current === socket) {
+          socketRef.current = null
+        }
+        if (disposed) {
+          setStatus("disconnected")
+          return
+        }
+        if (reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
+          setStatus("disconnected")
+          return
+        }
+        setStatus("reconnecting")
+        const delay = Math.min(
+          MAX_RECONNECT_DELAY_MS,
+          INITIAL_RECONNECT_DELAY_MS * 2 ** reconnectAttempt,
+        )
+        reconnectAttempt += 1
+        clearReconnectTimer()
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null
+          connect()
+        }, delay)
+      }
+
+      socket.onerror = () => {
+        // onclose will handle state transitions and reconnection scheduling
       }
     }
 
-    socket.onerror = () => {
-      setConnected(false)
-    }
+    connect()
 
     return () => {
+      disposed = true
+      clearReconnectTimer()
       cursorStore.clear()
-      socket.close()
+      const current = socketRef.current
+      socketRef.current = null
+      if (current) {
+        current.close()
+      }
+      setStatus("disconnected")
+      setParticipants([])
     }
-  }, [collabToken, displayName, cursorStore])
+  }, [collabToken, cursorStore])
 
   const sendCursor = useCallback((x: number, y: number) => {
     const socket = socketRef.current
@@ -155,5 +231,13 @@ export function useCollabSocket(
     socket.send(JSON.stringify({ type: "cursor_move", x, y }))
   }, [])
 
-  return { participants, cursorStore: cursorStore as CursorStore, connected, sendCursor }
+  const effectiveStatus: ConnectionStatus = collabToken ? status : "disconnected"
+
+  return {
+    participants,
+    cursorStore: cursorStore as CursorStore,
+    connected: effectiveStatus === "connected",
+    status: effectiveStatus,
+    sendCursor,
+  }
 }

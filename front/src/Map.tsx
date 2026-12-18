@@ -60,6 +60,7 @@ type Props = {
   cursorStore?: CursorStore
   onPointerMoveWorld?: (x: number, y: number) => void
   onRequestImageUrl?: (cardId: number, currentUrl: string) => void
+  onEditingCardChange?: (cardId: number | null) => void
 }
 
 type LassoRect = {
@@ -72,6 +73,22 @@ type LassoRect = {
 const GRID_STEP = 20
 const snapCoord = (value: number, enabled: boolean) =>
   enabled ? Math.round(value / GRID_STEP) * GRID_STEP : value
+
+let labelMeasureCtx: CanvasRenderingContext2D | null | undefined
+
+function measureWireLabelWidth(text: string): number {
+  if (labelMeasureCtx === undefined && typeof document !== "undefined") {
+    const canvas = document.createElement("canvas")
+    labelMeasureCtx = canvas.getContext("2d")
+    if (labelMeasureCtx) {
+      labelMeasureCtx.font = "600 12px system-ui, -apple-system, sans-serif"
+    }
+  }
+  const textWidth = labelMeasureCtx
+    ? labelMeasureCtx.measureText(text).width
+    : text.length * 8.5
+  return Math.max(36, Math.ceil(textWidth) + 24)
+}
 
 type DraftWire = {
   fromId: number
@@ -154,12 +171,15 @@ const Map = ({
   cursorStore,
   onPointerMoveWorld,
   onRequestImageUrl,
+  onEditingCardChange,
 }: Props) => {
   const [camera, setCamera] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
   const [draftWire, setDraftWire] = useState<DraftWire>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [lasso, setLasso] = useState<LassoRect>(null)
+  const suppressNextCardClickRef = useRef(false)
+  const suppressNextCanvasClickRef = useRef(false)
 
   // Références miroir pour accéder aux valeurs à jour dans les écouteurs fenêtre
   const cameraRef = useRef(camera)
@@ -300,6 +320,17 @@ const Map = ({
     }
   }, [])
 
+  const handleCardSelect = useCallback(
+    (id: number, shiftKey: boolean) => {
+      if (suppressNextCardClickRef.current) {
+        suppressNextCardClickRef.current = false
+        return
+      }
+      toggleCardSelection(id, shiftKey)
+    },
+    [toggleCardSelection],
+  )
+
   const handlePointerDown = useCallback(
     (cardId: number, e: React.PointerEvent) => {
       e.stopPropagation()
@@ -347,6 +378,10 @@ const Map = ({
         },
         () => {
           if (moved) {
+            suppressNextCardClickRef.current = true
+            window.setTimeout(() => {
+              suppressNextCardClickRef.current = false
+            }, 0)
             saveCardsPositions(latestPositions, startPositions)
           }
         },
@@ -390,6 +425,10 @@ const Map = ({
             .map((card) => card.id)
           setSelectedIds(hitIds)
           setLasso(null)
+          suppressNextCanvasClickRef.current = true
+          window.setTimeout(() => {
+            suppressNextCanvasClickRef.current = false
+          }, 0)
         },
       )
       return
@@ -551,7 +590,7 @@ const Map = ({
     return { entries, colorToKey }
   }, [wires, defaultWireColor])
 
-  const patternSize = Math.max(12, 24 * zoom)
+  const patternSize = Math.max(10, GRID_STEP * zoom)
   const bgStyle: React.CSSProperties = {
     backgroundColor: backgroundColor || undefined,
     backgroundPosition: `${camera.x}px ${camera.y}px`,
@@ -580,12 +619,15 @@ const Map = ({
       onContextMenu={handleMapContextMenu}
       onClick={(e) => {
         setContextMenu(null)
+        if (suppressNextCanvasClickRef.current) {
+          suppressNextCanvasClickRef.current = false
+          return
+        }
         if (!e.shiftKey) {
           setSelectedIds([])
         }
         setSelectedWire(null)
       }}
-      onClickCapture={() => setSelectedWire(null)}
       style={bgStyle}
       className="relative w-screen h-screen overflow-hidden bg-base-100 text-base-content touch-none"
     >
@@ -684,28 +726,31 @@ const Map = ({
                   className={isSelected ? "text-accent" : resolvedColor ? "" : "text-primary"}
                   pointerEvents="none"
                 />
-                {labelText && (
-                  <g transform={`translate(${midX}, ${midY})`} pointerEvents="none">
-                    <rect
-                      x={-(labelText.length * 4 + 12)}
-                      y={-12}
-                      width={labelText.length * 8 + 24}
-                      height={24}
-                      rx={12}
-                      className="fill-base-100 stroke-base-300"
-                      strokeWidth={1.5}
-                    />
-                    <text
-                      textAnchor="middle"
-                      dominantBaseline="central"
-                      fontSize={12}
-                      fontWeight={600}
-                      className="fill-base-content select-none"
-                    >
-                      {labelText}
-                    </text>
-                  </g>
-                )}
+                {labelText && (() => {
+                  const pillWidth = measureWireLabelWidth(labelText)
+                  return (
+                    <g transform={`translate(${midX}, ${midY})`} pointerEvents="none">
+                      <rect
+                        x={-pillWidth / 2}
+                        y={-12}
+                        width={pillWidth}
+                        height={24}
+                        rx={12}
+                        className="fill-base-100 stroke-base-300"
+                        strokeWidth={1.5}
+                      />
+                      <text
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize={12}
+                        fontWeight={600}
+                        className="fill-base-content select-none"
+                      >
+                        {labelText}
+                      </text>
+                    </g>
+                  )
+                })()}
               </g>
             )
           })}
@@ -738,7 +783,7 @@ const Map = ({
             zoom={zoom}
             snapToGrid={snapToGrid}
             isSelected={selectedIds.includes(card.id)}
-            onSelect={toggleCardSelection}
+            onSelect={handleCardSelect}
             onPointerDown={handlePointerDown}
             updateCardText={updateCardText}
             saveCardText={saveCardText}
@@ -747,10 +792,10 @@ const Map = ({
             onRequestImageUrl={onRequestImageUrl}
             updateCardPositionAndSize={updateCardPositionAndSize}
             saveCardPositionAndSize={saveCardPositionAndSize}
-            removeCard={removeCard}
             mode={mode}
             onStartConnect={handleStartConnect}
             onContextMenu={handleCardContextMenu}
+            onEditingCardChange={onEditingCardChange}
           />
         ))}
 

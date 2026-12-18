@@ -11,6 +11,7 @@ import {
   Lock,
   SlidersHorizontal,
   Layers,
+  Loader2,
 } from 'lucide-react';
 import type { Projet, UserProfile } from './types';
 import { useI18n } from './i18nContext';
@@ -21,6 +22,7 @@ interface PageMesProjetsProps {
   projets: Projet[];
   currentUser: UserProfile | null;
   isGuest: boolean;
+  isCreatingProject?: boolean;
   onOuvrirProjet: (projectId: number) => void;
   onCreerProjet: (title?: string) => Promise<void>;
   onRenommerProjet: (projectId: number, title: string) => Promise<void>;
@@ -41,6 +43,7 @@ export default function PageMesProjets({
   projets,
   currentUser,
   isGuest,
+  isCreatingProject = false,
   onOuvrirProjet,
   onCreerProjet,
   onRenommerProjet,
@@ -87,10 +90,15 @@ export default function PageMesProjets({
       <div className="flex items-center justify-between mb-8">
         <h2 className="text-2xl md:text-3xl font-bold text-gray-900">{t('projects.title')}</h2>
         <button
+          disabled={isCreatingProject}
           onClick={() => void onCreerProjet()}
-          className="flex items-center bg-indigo-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-indigo-700 transition-colors shadow-sm"
+          className="flex items-center bg-indigo-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-indigo-700 transition-colors shadow-sm disabled:opacity-60"
         >
-          <Plus className="w-5 h-5 mr-2" />
+          {isCreatingProject ? (
+            <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+          ) : (
+            <Plus className="w-5 h-5 mr-2" />
+          )}
           {t('projects.new')}
         </button>
       </div>

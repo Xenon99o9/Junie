@@ -28,6 +28,27 @@ import { pickPreviousFields, useCanvasHistory } from "./useCanvasHistory"
 
 export const GUEST_PROJECT_ID = -1
 const GUEST_CANVAS_STORAGE_KEY = "junie_guest_canvas_v1"
+const MAX_GUEST_IMAGE_BYTES = 5 * 1024 * 1024
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result)
+      } else {
+        reject(new Error("Impossible de lire le fichier image"))
+      }
+    }
+    reader.onerror = () => reject(new Error("Impossible de lire le fichier image"))
+    reader.readAsDataURL(file)
+  })
+}
+
+async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
+  const res = await fetch(dataUrl)
+  return res.blob()
+}
 
 export const getErrorMessage = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback
@@ -125,9 +146,11 @@ export function useProjectData({
   )
   const [loadedRouteKey, setLoadedRouteKey] = useState<string | null>(null)
   const [projectError, setProjectError] = useState<string | null>(null)
-  const [wireError, setWireError] = useState<string | null>(null)
-  const [cardError, setCardError] = useState<string | null>(null)
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle")
+  const [isCreatingProject, setIsCreatingProject] = useState(false)
+  const [isImportingJson, setIsImportingJson] = useState(false)
+  const inFlightSavesRef = useRef(0)
+  const hadSaveErrorRef = useRef(false)
 
   const [cards, setCards] = useState<Card[]>(() => {
     if (!hasStoredSession()) {
@@ -195,6 +218,35 @@ export function useProjectData({
   const isCollabView = Boolean(collabToken && collabProject)
   const isLocalOnly = !isCollabView && (isGuest || activeProjectId === GUEST_PROJECT_ID || isSharedView)
 
+  const reportError = useCallback(
+    (message: string) => {
+      pushToast(message, "error")
+    },
+    [pushToast],
+  )
+
+  const trackSave = useCallback(async <T,>(promise: Promise<T>): Promise<T> => {
+    inFlightSavesRef.current += 1
+    setSaveStatus("saving")
+    try {
+      const result = await promise
+      inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1)
+      if (inFlightSavesRef.current === 0) {
+        setSaveStatus(hadSaveErrorRef.current ? "error" : "saved")
+        hadSaveErrorRef.current = false
+      }
+      return result
+    } catch (error) {
+      inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1)
+      hadSaveErrorRef.current = true
+      if (inFlightSavesRef.current === 0) {
+        setSaveStatus("error")
+        hadSaveErrorRef.current = false
+      }
+      throw error
+    }
+  }, [])
+
   const { undoCount, redoCount, pushHistory, clearHistory, handleUndo, handleRedo } =
     useCanvasHistory({
       isLocalOnly,
@@ -206,22 +258,11 @@ export function useProjectData({
       setGuestProject,
       setSharedProject,
       setCollabProject,
-      setCardError,
-      setWireError,
-      setProjectError,
+      setSelectedIds,
+      setSelectedWire,
+      trackSave,
+      onError: reportError,
     })
-
-  const trackSave = useCallback(async <T,>(promise: Promise<T>): Promise<T> => {
-    setSaveStatus("saving")
-    try {
-      const result = await promise
-      setSaveStatus("saved")
-      return result
-    } catch (error) {
-      setSaveStatus("error")
-      throw error
-    }
-  }, [])
 
   // Auto-save guest canvas to localStorage so F5 never loses local work
   useEffect(() => {
@@ -358,13 +399,11 @@ export function useProjectData({
         if (!active) return
         setWires(wiresData)
         setCards(cardsData)
-        setWireError(null)
-        setCardError(null)
         setLoadedRouteKey(`project:${targetProjectId}`)
       })
       .catch((error: unknown) => {
         if (active) {
-          setCardError(getErrorMessage(error, "Erreur lors du chargement du projet"))
+          reportError(getErrorMessage(error, "Erreur lors du chargement du projet"))
           setLoadedRouteKey(`project:${targetProjectId}`)
         }
       })
@@ -372,7 +411,7 @@ export function useProjectData({
     return () => {
       active = false
     }
-  }, [isAuthenticated, route])
+  }, [isAuthenticated, route, reportError])
 
   const resetSessionData = useCallback(() => {
     setProjects([])
@@ -466,6 +505,7 @@ export function useProjectData({
         (templateId === "blank"
           ? `Nouveau projet ${projects.length + 1}`
           : `${template.defaultTitle} ${projects.length + 1}`)
+      setIsCreatingProject(true)
       try {
         const created: Projet = await apiFetchPost("projects/", {
           title: nextTitle,
@@ -516,6 +556,8 @@ export function useProjectData({
         openProject(created.id)
       } catch (error) {
         setProjectError(getErrorMessage(error, "Erreur lors de la création du projet"))
+      } finally {
+        setIsCreatingProject(false)
       }
     },
     [isGuest, projects.length, openProject, locale, nextLocalId, setSelectedIds, setSelectedWire, clearHistory],
@@ -632,21 +674,27 @@ export function useProjectData({
 
   const removeWire = useCallback(
     async (id: number) => {
+      const targetWire = wiresRef.current.find((wire) => wire.id === id)
       if (isLocalOnly) {
         setWires((prevWires) => prevWires.filter((wire) => wire.id !== id))
         setSelectedWire((selectedId) => (selectedId === id ? null : selectedId))
+        if (targetWire) {
+          pushHistory({ target: "wire_delete", wire: targetWire })
+        }
         return
       }
       try {
-        await apiFetchDelete("wires", id)
+        await trackSave(apiFetchDelete("wires", id))
         setWires((prevWires) => prevWires.filter((wire) => wire.id !== id))
         setSelectedWire((selectedId) => (selectedId === id ? null : selectedId))
-        setWireError(null)
+        if (targetWire) {
+          pushHistory({ target: "wire_delete", wire: targetWire })
+        }
       } catch (error) {
-        setWireError(getErrorMessage(error, "Erreur lors de la suppression du wire"))
+        reportError(getErrorMessage(error, "Erreur lors de la suppression du wire"))
       }
     },
-    [isLocalOnly, setSelectedWire],
+    [isLocalOnly, setSelectedWire, pushHistory, trackSave, reportError],
   )
 
   const patchCardLocal = useCallback((id: number, patch: Partial<Card>) => {
@@ -658,13 +706,11 @@ export function useProjectData({
   const saveCardPatch = useCallback(
     (id: number, patch: Partial<Card>) => {
       if (isLocalOnly) return
-      void trackSave(apiFetchUpdate("cards", id, patch))
-        .then(() => setCardError(null))
-        .catch((error: unknown) => {
-          setCardError(getErrorMessage(error, "Erreur lors de la mise à jour de la card"))
-        })
+      void trackSave(apiFetchUpdate("cards", id, patch)).catch((error: unknown) => {
+        reportError(getErrorMessage(error, "Erreur lors de la mise à jour de la card"))
+      })
     },
-    [isLocalOnly, trackSave],
+    [isLocalOnly, trackSave, reportError],
   )
 
   const updateCardsPositions = useCallback((positions: { id: number; x: number; y: number }[]) => {
@@ -712,21 +758,28 @@ export function useProjectData({
   const uploadCardImage = useCallback(
     async (id: number, file: File) => {
       if (isLocalOnly) {
-        const localUrl = URL.createObjectURL(file)
-        patchCardLocal(id, { image: localUrl, image_url: null })
+        if (file.size > MAX_GUEST_IMAGE_BYTES) {
+          reportError("L'image dépasse la taille maximale autorisée (5 Mo).")
+          return
+        }
+        try {
+          const dataUrl = await readFileAsDataUrl(file)
+          patchCardLocal(id, { image: dataUrl, image_url: null })
+        } catch (error) {
+          reportError(getErrorMessage(error, "Erreur lors de la lecture de l'image"))
+        }
         return
       }
       const formData = new FormData()
       formData.append("image", file)
       try {
-        const updated: Card = await apiFetchPatchFormData("cards", id, formData)
+        const updated: Card = await trackSave(apiFetchPatchFormData("cards", id, formData))
         setCards((prevCards) => prevCards.map((card) => (card.id === id ? updated : card)))
-        setCardError(null)
       } catch (error) {
-        setCardError(getErrorMessage(error, "Erreur lors de l'envoi de l'image"))
+        reportError(getErrorMessage(error, "Erreur lors de l'envoi de l'image"))
       }
     },
-    [isLocalOnly, patchCardLocal],
+    [isLocalOnly, patchCardLocal, trackSave, reportError],
   )
 
   const saveCardImageUrl = useCallback(
@@ -735,6 +788,22 @@ export function useProjectData({
       saveCardPatch(id, { image_url: imageUrl || null, image: null })
     },
     [patchCardLocal, saveCardPatch],
+  )
+
+  const previewCardStyle = useCallback(
+    (id: number, patch: Partial<Card>) => {
+      patchCardLocal(id, patch)
+    },
+    [patchCardLocal],
+  )
+
+  const commitCardStyle = useCallback(
+    (id: number, patch: Partial<Card>, previous: Partial<Card>) => {
+      pushHistory({ target: "card", id, previous, next: patch })
+      patchCardLocal(id, patch)
+      saveCardPatch(id, patch)
+    },
+    [pushHistory, patchCardLocal, saveCardPatch],
   )
 
   const updateCardStyle = useCallback(
@@ -796,10 +865,10 @@ export function useProjectData({
           prev.map((p) => (p.id === activeProjectId ? { ...p, ...patch } : p)),
         )
       }
-      apiFetchUpdate("projects", activeProjectId, patch)
+      void trackSave(apiFetchUpdate("projects", activeProjectId, patch))
         .then(() => setProjectError(null))
         .catch((error: unknown) => {
-          setProjectError(
+          reportError(
             getErrorMessage(error, "Erreur lors de la mise à jour du style du projet"),
           )
         })
@@ -814,7 +883,25 @@ export function useProjectData({
       collabProject,
       projects,
       pushHistory,
+      trackSave,
+      reportError,
     ],
+  )
+
+  const previewWireStyle = useCallback((id: number, patch: Partial<Wire>) => {
+    setWires((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)))
+  }, [])
+
+  const commitWireStyle = useCallback(
+    (id: number, patch: Partial<Wire>, previous: Partial<Wire>) => {
+      pushHistory({ target: "wire", id, previous, next: patch })
+      setWires((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)))
+      if (isLocalOnly) return
+      void trackSave(apiFetchUpdate("wires", id, patch)).catch((error: unknown) => {
+        reportError(getErrorMessage(error, "Erreur lors de la mise à jour du wire"))
+      })
+    },
+    [pushHistory, isLocalOnly, trackSave, reportError],
   )
 
   const updateWireStyle = useCallback(
@@ -830,13 +917,11 @@ export function useProjectData({
       }
       setWires((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)))
       if (isLocalOnly) return
-      apiFetchUpdate("wires", id, patch)
-        .then(() => setWireError(null))
-        .catch((error: unknown) => {
-          setWireError(getErrorMessage(error, "Erreur lors de la mise à jour du wire"))
-        })
+      void trackSave(apiFetchUpdate("wires", id, patch)).catch((error: unknown) => {
+        reportError(getErrorMessage(error, "Erreur lors de la mise à jour du wire"))
+      })
     },
-    [pushHistory, isLocalOnly],
+    [pushHistory, isLocalOnly, trackSave, reportError],
   )
 
   const addSticker = useCallback(
@@ -858,18 +943,21 @@ export function useProjectData({
         const localCard: Card = { id: nextLocalId(), ...payload }
         setCards((prevCards) => [localCard, ...prevCards])
         setSelectedIds([localCard.id])
+        pushHistory({ target: "card_create", card: localCard })
         return
       }
       try {
-        const savedCard: Card = await apiFetchPost("cards/", payload)
-        setCards((prevCards) => [savedCard, ...prevCards])
+        const savedCard: Card = await trackSave(apiFetchPost("cards/", payload))
+        setCards((prevCards) =>
+          prevCards.some((c) => c.id === savedCard.id) ? prevCards : [savedCard, ...prevCards],
+        )
         setSelectedIds([savedCard.id])
-        setCardError(null)
+        pushHistory({ target: "card_create", card: savedCard })
       } catch (error) {
-        setCardError(getErrorMessage(error, "Erreur lors de l'ajout du sticker"))
+        reportError(getErrorMessage(error, "Erreur lors de l'ajout du sticker"))
       }
     },
-    [activeProjectId, isLocalOnly, nextLocalId, setSelectedIds],
+    [activeProjectId, isLocalOnly, nextLocalId, setSelectedIds, pushHistory, trackSave, reportError],
   )
 
   const updateCardPositionAndSize = useCallback(
@@ -913,18 +1001,21 @@ export function useProjectData({
       if (isLocalOnly) {
         const localCard: Card = { id: nextLocalId(), ...defaultCard }
         setCards((prevCards) => [localCard, ...prevCards])
+        pushHistory({ target: "card_create", card: localCard })
         return
       }
 
       try {
-        const savedCard: Card = await apiFetchPost("cards/", defaultCard)
-        setCards((prevCards) => [savedCard, ...prevCards])
-        setCardError(null)
+        const savedCard: Card = await trackSave(apiFetchPost("cards/", defaultCard))
+        setCards((prevCards) =>
+          prevCards.some((c) => c.id === savedCard.id) ? prevCards : [savedCard, ...prevCards],
+        )
+        pushHistory({ target: "card_create", card: savedCard })
       } catch (error) {
-        setCardError(getErrorMessage(error, "Erreur lors de l'enregistrement de la card"))
+        reportError(getErrorMessage(error, "Erreur lors de l'enregistrement de la card"))
       }
     },
-    [activeProjectId, isLocalOnly, nextLocalId],
+    [activeProjectId, isLocalOnly, nextLocalId, pushHistory, trackSave, reportError],
   )
 
   const addCardAt = useCallback(
@@ -987,45 +1078,59 @@ export function useProjectData({
       if (isLocalOnly) {
         const localCard: Card = { id: nextLocalId(), ...payload }
         setCards((prev) => [localCard, ...prev])
+        pushHistory({ target: "card_create", card: localCard })
         createdIds.push(localCard.id)
       } else {
         try {
-          const saved: Card = await apiFetchPost("cards/", payload)
+          const saved: Card = await trackSave(apiFetchPost("cards/", payload))
           setCards((prev) => (prev.some((c) => c.id === saved.id) ? prev : [saved, ...prev]))
+          pushHistory({ target: "card_create", card: saved })
           createdIds.push(saved.id)
         } catch (error) {
-          setCardError(getErrorMessage(error, "Erreur lors de la duplication"))
+          reportError(getErrorMessage(error, "Erreur lors de la duplication"))
         }
       }
     }
     if (createdIds.length > 0) {
       setSelectedIds(createdIds)
     }
-  }, [activeProjectId, selectedIds, isLocalOnly, nextLocalId, setSelectedIds])
+  }, [activeProjectId, selectedIds, isLocalOnly, nextLocalId, setSelectedIds, pushHistory, trackSave, reportError])
 
   const removeCard = useCallback(
     async (id: number) => {
+      const targetCard = cardsRef.current.find((card) => card.id === id)
+      const attachedWires = wiresRef.current.filter(
+        (wire) => wire.fromId === id || wire.toId === id,
+      )
       if (isLocalOnly) {
         setCards((prevCards) => prevCards.filter((card) => card.id !== id))
         setSelectedIds((ids) => ids.filter((item) => item !== id))
-        setSelectedWire(null)
+        setSelectedWire((currentWireId) =>
+          attachedWires.some((w) => w.id === currentWireId) ? null : currentWireId,
+        )
         setWires((prevWires) => prevWires.filter((wire) => wire.fromId !== id && wire.toId !== id))
+        if (targetCard) {
+          pushHistory({ target: "card_delete", card: targetCard, wires: attachedWires })
+        }
         return
       }
       try {
-        await apiFetchDelete("cards", id)
+        await trackSave(apiFetchDelete("cards", id))
         setCards((prevCards) => prevCards.filter((card) => card.id !== id))
         setSelectedIds((ids) => ids.filter((item) => item !== id))
-        setSelectedWire(null)
-        wiresRef.current
-          .filter((wire) => wire.fromId === id || wire.toId === id)
-          .forEach((wire) => void removeWire(wire.id))
-        setCardError(null)
+        setSelectedWire((currentWireId) =>
+          attachedWires.some((w) => w.id === currentWireId) ? null : currentWireId,
+        )
+        // Backend cascades wire deletion; update local state without redundant DELETE requests
+        setWires((prevWires) => prevWires.filter((wire) => wire.fromId !== id && wire.toId !== id))
+        if (targetCard) {
+          pushHistory({ target: "card_delete", card: targetCard, wires: attachedWires })
+        }
       } catch (error) {
-        setCardError(getErrorMessage(error, "Erreur lors de la suppression de la card"))
+        reportError(getErrorMessage(error, "Erreur lors de la suppression de la card"))
       }
     },
-    [isLocalOnly, removeWire, setSelectedIds, setSelectedWire],
+    [isLocalOnly, setSelectedIds, setSelectedWire, pushHistory, trackSave, reportError],
   )
 
   const addWire = useCallback(
@@ -1053,19 +1158,23 @@ export function useProjectData({
         arrow_mode: defaultArrowMode,
       }
       if (isLocalOnly) {
-        setWires((prevWires) => [...prevWires, { id: nextLocalId(), ...payload }])
+        const localWire: Wire = { id: nextLocalId(), ...payload }
+        setWires((prevWires) => [...prevWires, localWire])
+        pushHistory({ target: "wire_create", wire: localWire })
         return
       }
 
       try {
-        const savedWire: Wire = await apiFetchPost("wires/", payload)
-        setWires((prevWires) => [...prevWires, savedWire])
-        setWireError(null)
+        const savedWire: Wire = await trackSave(apiFetchPost("wires/", payload))
+        setWires((prevWires) =>
+          prevWires.some((w) => w.id === savedWire.id) ? prevWires : [...prevWires, savedWire],
+        )
+        pushHistory({ target: "wire_create", wire: savedWire })
       } catch (error) {
-        setWireError(getErrorMessage(error, "Erreur lors de l'enregistrement du wire"))
+        reportError(getErrorMessage(error, "Erreur lors de l'enregistrement du wire"))
       }
     },
-    [activeProjectId, defaultArrowMode, isLocalOnly, nextLocalId],
+    [activeProjectId, defaultArrowMode, isLocalOnly, nextLocalId, pushHistory, trackSave, reportError],
   )
 
   const importGuestCanvas = useCallback(
@@ -1077,13 +1186,15 @@ export function useProjectData({
           public: false,
           theme: guestSnap.theme || "default",
           background_color: guestSnap.background_color || "",
+          background_pattern: guestSnap.background_pattern || "dots",
           wire_color: guestSnap.wire_color || "",
+          wire_style: guestSnap.wire_style || "curved",
         })
 
         const idMap = new globalThis.Map<number, number>()
         const savedCards: Card[] = []
         for (const card of guestCards) {
-          const saved: Card = await apiFetchPost("cards/", {
+          let saved: Card = await apiFetchPost("cards/", {
             project: created.id,
             card_type: card.card_type || "text",
             text: card.text || "",
@@ -1091,10 +1202,16 @@ export function useProjectData({
             sticker_name: card.sticker_name || "",
             background_color: card.background_color || "",
             text_color: card.text_color || "",
+            border_color: card.border_color || "",
+            border_width: card.border_width ?? 2,
+            border_radius: card.border_radius ?? 12,
+            shadow: card.shadow || "md",
+            text_align: card.text_align || "center",
             font_family: card.font_family || "sans",
             font_size: card.font_size ?? 16,
             font_bold: Boolean(card.font_bold),
             font_italic: Boolean(card.font_italic),
+            font_underline: Boolean(card.font_underline),
             opacity: card.opacity ?? 1,
             x: card.x,
             y: card.y,
@@ -1102,6 +1219,17 @@ export function useProjectData({
             height: card.height,
             index: card.index,
           })
+          if (card.image && card.image.startsWith("data:")) {
+            try {
+              const blob = await dataUrlToBlob(card.image)
+              const ext = blob.type.split("/")[1] || "png"
+              const formData = new FormData()
+              formData.append("image", blob, `guest-card-${saved.id}.${ext}`)
+              saved = await apiFetchPatchFormData("cards", saved.id, formData)
+            } catch {
+              // Keep card even if image re-upload fails
+            }
+          }
           idMap.set(card.id, saved.id)
           savedCards.push(saved)
         }
@@ -1118,6 +1246,10 @@ export function useProjectData({
               toId: mappedTo,
               toSide: wire.toSide,
               color: wire.color || "",
+              style: wire.style ?? "",
+              stroke_width: wire.stroke_width ?? 3,
+              label: wire.label || "",
+              arrow_mode: wire.arrow_mode || "end",
             })
             savedWires.push(saved)
           }
@@ -1147,7 +1279,9 @@ export function useProjectData({
             description: projectSnap.description || "",
             theme: projectSnap.theme || "default",
             background_color: projectSnap.background_color || "",
+            background_pattern: projectSnap.background_pattern || "dots",
             wire_color: projectSnap.wire_color || "",
+            wire_style: projectSnap.wire_style || "curved",
           },
           cards: cardsSnap,
           wires: wiresSnap,
@@ -1186,83 +1320,101 @@ export function useProjectData({
   const importBoardJson = useCallback(
     async (file: File) => {
       if (activeProjectId === null) return
+      setIsImportingJson(true)
       try {
         const text = await file.text()
         const parsed = parseImportedBoardJson(text)
         const idMap = new globalThis.Map<number, number>()
         const createdCards: Card[] = []
 
-        for (const raw of parsed.cards) {
-          const payload = {
-            project: activeProjectId,
-            card_type: raw.card_type || "text",
-            text: raw.text || "",
-            image_url: raw.image_url || null,
-            sticker_name: raw.sticker_name || "",
-            background_color: raw.background_color || "",
-            text_color: raw.text_color || "",
-            border_color: raw.border_color || "",
-            border_width: raw.border_width ?? 2,
-            border_radius: raw.border_radius ?? 12,
-            shadow: raw.shadow || "md",
-            text_align: raw.text_align || "center",
-            font_family: raw.font_family || "sans",
-            font_size: raw.font_size ?? 16,
-            font_bold: Boolean(raw.font_bold),
-            font_italic: Boolean(raw.font_italic),
-            font_underline: Boolean(raw.font_underline),
-            opacity: raw.opacity ?? 1,
-            x: Number(raw.x ?? 0),
-            y: Number(raw.y ?? 0),
-            width: Number(raw.width ?? 140),
-            height: Number(raw.height ?? 100),
-            index: Number(raw.index ?? 10),
+        const runImport = async () => {
+          for (const raw of parsed.cards) {
+            const payload = {
+              project: activeProjectId,
+              card_type: raw.card_type || "text",
+              text: raw.text || "",
+              image_url: raw.image_url || null,
+              sticker_name: raw.sticker_name || "",
+              background_color: raw.background_color || "",
+              text_color: raw.text_color || "",
+              border_color: raw.border_color || "",
+              border_width: raw.border_width ?? 2,
+              border_radius: raw.border_radius ?? 12,
+              shadow: raw.shadow || "md",
+              text_align: raw.text_align || "center",
+              font_family: raw.font_family || "sans",
+              font_size: raw.font_size ?? 16,
+              font_bold: Boolean(raw.font_bold),
+              font_italic: Boolean(raw.font_italic),
+              font_underline: Boolean(raw.font_underline),
+              opacity: raw.opacity ?? 1,
+              x: Number(raw.x ?? 0),
+              y: Number(raw.y ?? 0),
+              width: Number(raw.width ?? 140),
+              height: Number(raw.height ?? 100),
+              index: Number(raw.index ?? 10),
+            }
+            if (isLocalOnly) {
+              const local: Card = { id: nextLocalId(), ...payload }
+              if (typeof raw.id === "number") idMap.set(raw.id, local.id)
+              createdCards.push(local)
+            } else {
+              const saved: Card = await apiFetchPost("cards/", payload)
+              if (typeof raw.id === "number") idMap.set(raw.id, saved.id)
+              createdCards.push(saved)
+            }
           }
-          if (isLocalOnly) {
-            const local: Card = { id: nextLocalId(), ...payload }
-            if (typeof raw.id === "number") idMap.set(raw.id, local.id)
-            createdCards.push(local)
-          } else {
-            const saved: Card = await apiFetchPost("cards/", payload)
-            if (typeof raw.id === "number") idMap.set(raw.id, saved.id)
-            createdCards.push(saved)
+
+          const createdWires: Wire[] = []
+          for (const rawW of parsed.wires) {
+            const mappedFrom = typeof rawW.fromId === "number" ? idMap.get(rawW.fromId) : undefined
+            const mappedTo = typeof rawW.toId === "number" ? idMap.get(rawW.toId) : undefined
+            if (!mappedFrom || !mappedTo) continue
+            const payload = {
+              project: activeProjectId,
+              fromId: mappedFrom,
+              fromSide: rawW.fromSide || "e",
+              toId: mappedTo,
+              toSide: rawW.toSide || "w",
+              color: rawW.color || "",
+              style: rawW.style ?? "",
+              stroke_width: rawW.stroke_width ?? 3,
+              label: rawW.label || "",
+              arrow_mode: rawW.arrow_mode || "end",
+            }
+            if (isLocalOnly) {
+              createdWires.push({ id: nextLocalId(), ...payload })
+            } else {
+              const saved: Wire = await apiFetchPost("wires/", payload)
+              createdWires.push(saved)
+            }
           }
+
+          setCards((prev) => {
+            const existingIds = new Set(prev.map((c) => c.id))
+            const uniqueNew = createdCards.filter((c) => !existingIds.has(c.id))
+            return [...uniqueNew, ...prev]
+          })
+          setWires((prev) => {
+            const existingIds = new Set(prev.map((w) => w.id))
+            const uniqueNew = createdWires.filter((w) => !existingIds.has(w.id))
+            return [...prev, ...uniqueNew]
+          })
         }
 
-        const createdWires: Wire[] = []
-        for (const rawW of parsed.wires) {
-          const mappedFrom = typeof rawW.fromId === "number" ? idMap.get(rawW.fromId) : undefined
-          const mappedTo = typeof rawW.toId === "number" ? idMap.get(rawW.toId) : undefined
-          if (!mappedFrom || !mappedTo) continue
-          const payload = {
-            project: activeProjectId,
-            fromId: mappedFrom,
-            fromSide: rawW.fromSide || "e",
-            toId: mappedTo,
-            toSide: rawW.toSide || "w",
-            color: rawW.color || "",
-            style: rawW.style ?? "",
-            stroke_width: rawW.stroke_width ?? 3,
-            label: rawW.label || "",
-            arrow_mode: rawW.arrow_mode || "end",
-          }
-          if (isLocalOnly) {
-            createdWires.push({ id: nextLocalId(), ...payload })
-          } else {
-            const saved: Wire = await apiFetchPost("wires/", payload)
-            createdWires.push(saved)
-          }
+        if (isLocalOnly) {
+          await runImport()
+        } else {
+          await trackSave(runImport())
         }
-
-        setCards((prev) => [...createdCards, ...prev])
-        setWires((prev) => [...prev, ...createdWires])
-        setCardError(null)
         pushToast(`${createdCards.length} carte(s) importée(s) depuis JSON.`, "success")
       } catch (error) {
-        setCardError(getErrorMessage(error, "Erreur lors de l'import JSON"))
+        reportError(getErrorMessage(error, "Erreur lors de l'import JSON"))
+      } finally {
+        setIsImportingJson(false)
       }
     },
-    [activeProjectId, isLocalOnly, nextLocalId, pushToast],
+    [activeProjectId, isLocalOnly, nextLocalId, pushToast, trackSave, reportError],
   )
 
   const activeProject = isCollabView
@@ -1322,10 +1474,9 @@ export function useProjectData({
     wires,
     setWires,
     projectError,
-    wireError,
-    cardError,
-    setCardError,
     saveStatus,
+    isCreatingProject,
+    isImportingJson,
     activeProjectId,
     activeProject,
     displayedProjects,
@@ -1363,6 +1514,8 @@ export function useProjectData({
     saveCardText,
     uploadCardImage,
     saveCardImageUrl,
+    previewCardStyle,
+    commitCardStyle,
     updateCardStyle,
     updateCardPositionAndSize,
     saveCardPositionAndSize,
@@ -1370,6 +1523,8 @@ export function useProjectData({
     duplicateSelectedCards,
     addWire,
     removeWire,
+    previewWireStyle,
+    commitWireStyle,
     updateWireStyle,
     updateProjectStyle,
   }
