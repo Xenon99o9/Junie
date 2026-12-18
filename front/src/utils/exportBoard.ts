@@ -1,7 +1,8 @@
 import { createElement, type ReactElement } from "react"
-import type { ArrowMode, Card, Projet, Side, Wire, WireStyle } from "../types"
+import type { ArrowMode, Card, Projet, Side, TextAlign, Wire, WireStyle } from "../types"
 import { DEFAULT_THEME, getFontCss, getStickerById } from "../stickers"
 import { translate } from "../i18nContext"
+import { parseMarkdownBlocks, type InlineToken } from "./markdown"
 
 type RenderStaticFn = (element: ReactElement) => string
 
@@ -109,76 +110,459 @@ function resolveThemePalette(theme?: string): ThemePalette {
   }
 }
 
-function wrapTextLines(
+const MONO_FONT_CSS = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+
+interface StyledRun {
+  text: string
+  bold: boolean
+  italic: boolean
+  code: boolean
+  link: boolean
+}
+
+interface WrappedStyledLine {
+  runs: StyledRun[]
+  width: number
+}
+
+function flattenInlineTokens(
+  tokens: InlineToken[],
+  inherited: { bold: boolean; italic: boolean } = { bold: false, italic: false },
+): StyledRun[] {
+  const runs: StyledRun[] = []
+  for (const token of tokens) {
+    switch (token.type) {
+      case "text":
+        if (token.value) {
+          runs.push({
+            text: token.value,
+            bold: inherited.bold,
+            italic: inherited.italic,
+            code: false,
+            link: false,
+          })
+        }
+        break
+      case "code":
+        if (token.value) {
+          runs.push({
+            text: token.value,
+            bold: inherited.bold,
+            italic: false,
+            code: true,
+            link: false,
+          })
+        }
+        break
+      case "link":
+        if (token.label) {
+          runs.push({
+            text: token.label,
+            bold: inherited.bold,
+            italic: inherited.italic,
+            code: false,
+            link: true,
+          })
+        }
+        break
+      case "bold":
+        runs.push(...flattenInlineTokens(token.children, { bold: true, italic: inherited.italic }))
+        break
+      case "italic":
+        runs.push(...flattenInlineTokens(token.children, { bold: inherited.bold, italic: true }))
+        break
+    }
+  }
+  return runs
+}
+
+function createTextMeasurer(): (
   text: string,
-  maxWidth: number,
   fontFamily: string,
   fontSize: number,
-  fontWeight: string,
-  fontStyle: string,
-): string[] {
-  const safeMaxWidth = Math.max(24, maxWidth)
-  let measure: (s: string) => number
-
+  bold: boolean,
+  italic: boolean,
+) => number {
   if (typeof document !== "undefined") {
     const canvas = document.createElement("canvas")
     const ctx = canvas.getContext("2d")
     if (ctx) {
-      ctx.font = `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`
-      measure = (s) => ctx.measureText(s).width
-    } else {
-      measure = (s) => s.length * fontSize * 0.56
+      return (text, fontFamily, fontSize, bold, italic) => {
+        ctx.font = `${italic ? "italic" : "normal"} ${bold ? "700" : "400"} ${fontSize}px ${fontFamily}`
+        return ctx.measureText(text).width
+      }
     }
-  } else {
-    measure = (s) => s.length * fontSize * 0.56
+  }
+  return (text, _fontFamily, fontSize) => text.length * fontSize * 0.56
+}
+
+function mergeAdjacentRuns(runs: StyledRun[]): StyledRun[] {
+  const merged: StyledRun[] = []
+  for (const run of runs) {
+    if (!run.text) continue
+    const prev = merged[merged.length - 1]
+    if (
+      prev &&
+      prev.bold === run.bold &&
+      prev.italic === run.italic &&
+      prev.code === run.code &&
+      prev.link === run.link
+    ) {
+      prev.text += run.text
+    } else {
+      merged.push({ ...run })
+    }
+  }
+  return merged
+}
+
+function trimLineRuns(runs: StyledRun[]): StyledRun[] {
+  const copy = runs.map((r) => ({ ...r }))
+  while (copy.length > 0) {
+    copy[0].text = copy[0].text.replace(/^\s+/, "")
+    if (!copy[0].text) {
+      copy.shift()
+    } else {
+      break
+    }
+  }
+  while (copy.length > 0) {
+    const last = copy[copy.length - 1]
+    last.text = last.text.replace(/\s+$/, "")
+    if (!last.text) {
+      copy.pop()
+    } else {
+      break
+    }
+  }
+  return mergeAdjacentRuns(copy)
+}
+
+function wrapStyledRuns(
+  runs: StyledRun[],
+  maxWidth: number,
+  baseFontFamily: string,
+  fontSize: number,
+  measure: ReturnType<typeof createTextMeasurer>,
+): WrappedStyledLine[] {
+  const safeMaxWidth = Math.max(24, maxWidth)
+  const measureRun = (run: StyledRun, text = run.text) =>
+    measure(
+      text,
+      run.code ? MONO_FONT_CSS : baseFontFamily,
+      run.code ? fontSize * 0.88 : fontSize,
+      run.bold,
+      run.italic,
+    )
+
+  const measureLineWidth = (lineRuns: StyledRun[]) =>
+    lineRuns.reduce((acc, r) => acc + measureRun(r), 0)
+
+  const pieces: StyledRun[] = []
+  for (const run of runs) {
+    const parts = run.text.match(/\S+|\s+/g)
+    if (!parts) continue
+    for (const part of parts) {
+      pieces.push({ ...run, text: part })
+    }
   }
 
-  const result: string[] = []
-  const paragraphs = text.split("\n")
+  if (pieces.length === 0) {
+    return [{ runs: [], width: 0 }]
+  }
 
-  for (const para of paragraphs) {
-    if (!para.trim()) {
-      result.push("")
+  const lines: WrappedStyledLine[] = []
+  let currentRuns: StyledRun[] = []
+  let currentWidth = 0
+
+  const flushLine = () => {
+    const trimmed = trimLineRuns(currentRuns)
+    lines.push({ runs: trimmed, width: measureLineWidth(trimmed) })
+    currentRuns = []
+    currentWidth = 0
+  }
+
+  for (const piece of pieces) {
+    const isSpace = /^\s+$/.test(piece.text)
+    if (isSpace && currentRuns.length === 0) {
       continue
     }
-    const words = para.split(/\s+/)
-    let current = ""
 
-    for (const word of words) {
-      const candidate = current ? `${current} ${word}` : word
-      if (measure(candidate) <= safeMaxWidth) {
-        current = candidate
-        continue
-      }
-
-      if (current) {
-        result.push(current)
-        current = ""
-      }
-
-      if (measure(word) <= safeMaxWidth) {
-        current = word
-      } else {
-        // Break overly long words character by character
-        let chunk = ""
-        for (const ch of word) {
-          if (chunk && measure(chunk + ch) > safeMaxWidth) {
-            result.push(chunk)
-            chunk = ch
-          } else {
-            chunk += ch
-          }
-        }
-        current = chunk
-      }
+    const pieceWidth = measureRun(piece)
+    if (currentWidth + pieceWidth <= safeMaxWidth) {
+      currentRuns.push(piece)
+      currentWidth += pieceWidth
+      continue
     }
 
-    if (current) {
-      result.push(current)
+    if (isSpace) {
+      flushLine()
+      continue
+    }
+
+    if (currentRuns.length > 0) {
+      flushLine()
+    }
+
+    if (pieceWidth <= safeMaxWidth) {
+      currentRuns.push(piece)
+      currentWidth = pieceWidth
+      continue
+    }
+
+    // Break overly long words character by character
+    let chunk = ""
+    for (const ch of piece.text) {
+      if (chunk && measureRun(piece, chunk + ch) > safeMaxWidth) {
+        const chunkRun: StyledRun = { ...piece, text: chunk }
+        lines.push({ runs: [chunkRun], width: measureRun(chunkRun) })
+        chunk = ch
+      } else {
+        chunk += ch
+      }
+    }
+    if (chunk) {
+      const chunkRun: StyledRun = { ...piece, text: chunk }
+      currentRuns.push(chunkRun)
+      currentWidth = measureRun(chunkRun)
     }
   }
 
-  return result
+  if (currentRuns.length > 0) {
+    flushLine()
+  }
+
+  return lines.length > 0 ? lines : [{ runs: [], width: 0 }]
+}
+
+function renderCardMarkdownSvg(params: {
+  text: string
+  left: number
+  width: number
+  centerX: number
+  textAreaTop: number
+  textAreaH: number
+  font: string
+  fontSize: number
+  baseBold: boolean
+  baseItalic: boolean
+  baseUnderline: boolean
+  textColor: string
+  linkColor: string
+  align: TextAlign
+}): string {
+  const {
+    text,
+    left,
+    width,
+    centerX,
+    textAreaTop,
+    textAreaH,
+    font,
+    fontSize,
+    baseBold,
+    baseItalic,
+    baseUnderline,
+    textColor,
+    linkColor,
+    align,
+  } = params
+
+  const blocks = parseMarkdownBlocks(text)
+  if (blocks.length === 0) return ""
+
+  const measure = createTextMeasurer()
+  const textPadX = 12
+  const contentMaxW = Math.max(24, width - textPadX * 2)
+
+  interface LayoutRow {
+    kind: "spacer" | "line"
+    height: number
+    fontSize: number
+    runs: StyledRun[]
+    lineWidth: number
+    marker?: {
+      type: "bullet" | "checkbox"
+      checked?: boolean
+      advance: number
+      boxSize: number
+    }
+    strikethrough?: boolean
+    dimmed?: boolean
+  }
+
+  const rows: LayoutRow[] = []
+
+  for (const block of blocks) {
+    if (block.type === "blank") {
+      rows.push({
+        kind: "spacer",
+        height: fontSize * 0.55,
+        fontSize,
+        runs: [],
+        lineWidth: 0,
+      })
+      continue
+    }
+
+    let blockFontSize = fontSize
+    let blockBold = baseBold
+    let lineHeight = fontSize * 1.28
+
+    if (block.type === "heading") {
+      blockBold = true
+      if (block.level === 1) {
+        blockFontSize = Math.round(fontSize * 1.35)
+        lineHeight = blockFontSize * 1.22
+      } else if (block.level === 2) {
+        blockFontSize = Math.round(fontSize * 1.2)
+        lineHeight = blockFontSize * 1.24
+      } else {
+        blockFontSize = Math.round(fontSize * 1.08)
+        lineHeight = blockFontSize * 1.26
+      }
+    }
+
+    let markerAdvance = 0
+    let boxSize = 0
+    if (block.type === "bullet") {
+      markerAdvance = Math.max(12, Math.round(blockFontSize * 0.85))
+    } else if (block.type === "checklist") {
+      boxSize = Math.max(10, Math.round(blockFontSize * 0.85))
+      markerAdvance = boxSize + Math.max(6, Math.round(blockFontSize * 0.38))
+    }
+
+    const runs = flattenInlineTokens(block.tokens, { bold: blockBold, italic: baseItalic })
+    const wrapped = wrapStyledRuns(
+      runs,
+      Math.max(24, contentMaxW - markerAdvance),
+      font,
+      blockFontSize,
+      measure,
+    )
+
+    wrapped.forEach((line, idx) => {
+      rows.push({
+        kind: "line",
+        height: lineHeight,
+        fontSize: blockFontSize,
+        runs: line.runs,
+        lineWidth: line.width,
+        marker:
+          idx === 0 && (block.type === "bullet" || block.type === "checklist")
+            ? {
+                type: block.type === "checklist" ? "checkbox" : "bullet",
+                checked: block.type === "checklist" ? block.checked : undefined,
+                advance: markerAdvance,
+                boxSize,
+              }
+            : undefined,
+        strikethrough: block.type === "checklist" && block.checked,
+        dimmed: block.type === "checklist" && block.checked,
+      })
+    })
+  }
+
+  const totalHeight = rows.reduce((sum, r) => sum + r.height, 0)
+  let cursorY = Math.max(textAreaTop + 4, textAreaTop + (textAreaH - totalHeight) / 2)
+  const parts: string[] = []
+
+  for (const row of rows) {
+    if (row.kind === "spacer") {
+      cursorY += row.height
+      continue
+    }
+
+    const rowCenterY = cursorY + row.height / 2
+    let textX: number
+    let textAnchor: "start" | "middle" | "end"
+    let markerX = 0
+
+    if (row.marker) {
+      if (align === "left") {
+        markerX = left + textPadX
+        textX = markerX + row.marker.advance
+        textAnchor = "start"
+      } else if (align === "right") {
+        textX = left + width - textPadX
+        textAnchor = "end"
+        markerX = textX - row.lineWidth - row.marker.advance
+      } else {
+        const totalRowW = row.marker.advance + row.lineWidth
+        markerX = centerX - totalRowW / 2
+        textX = markerX + row.marker.advance
+        textAnchor = "start"
+      }
+
+      if (row.marker.type === "bullet") {
+        const r = Math.max(2, row.fontSize * 0.14)
+        parts.push(
+          `<circle cx="${markerX + r + 2}" cy="${rowCenterY}" r="${r}" fill="${escapeXml(textColor)}" opacity="0.75" />`,
+        )
+      } else {
+        const bs = row.marker.boxSize
+        const boxY = rowCenterY - bs / 2
+        if (row.marker.checked) {
+          const p1x = markerX + bs * 0.24
+          const p1y = boxY + bs * 0.52
+          const p2x = markerX + bs * 0.44
+          const p2y = boxY + bs * 0.72
+          const p3x = markerX + bs * 0.78
+          const p3y = boxY + bs * 0.3
+          parts.push(
+            `<rect x="${markerX}" y="${boxY}" width="${bs}" height="${bs}" rx="2.5" fill="${escapeXml(linkColor)}" />` +
+              `<polyline points="${p1x},${p1y} ${p2x},${p2y} ${p3x},${p3y}" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />`,
+          )
+        } else {
+          parts.push(
+            `<rect x="${markerX}" y="${boxY}" width="${bs}" height="${bs}" rx="2.5" fill="none" stroke="${escapeXml(textColor)}" stroke-opacity="0.6" stroke-width="1.5" />`,
+          )
+        }
+      }
+    } else {
+      textAnchor = align === "left" ? "start" : align === "right" ? "end" : "middle"
+      textX =
+        align === "left"
+          ? left + textPadX
+          : align === "right"
+            ? left + width - textPadX
+            : centerX
+    }
+
+    if (row.runs.length > 0) {
+      const tspans = row.runs
+        .map((run) => {
+          const attrs: string[] = []
+          if (run.bold) attrs.push('font-weight="700"')
+          if (run.italic) attrs.push('font-style="italic"')
+          if (run.code) {
+            attrs.push(`font-family="${escapeXml(MONO_FONT_CSS)}"`)
+            attrs.push(`font-size="${Math.round(row.fontSize * 0.88)}"`)
+          }
+          if (run.link) {
+            attrs.push(`fill="${escapeXml(linkColor)}"`)
+          }
+          const decos: string[] = []
+          if (row.strikethrough) decos.push("line-through")
+          if (run.link || baseUnderline) decos.push("underline")
+          if (decos.length > 0) {
+            attrs.push(`text-decoration="${decos.join(" ")}"`)
+          }
+          const attrStr = attrs.length > 0 ? ` ${attrs.join(" ")}` : ""
+          return `<tspan${attrStr}>${escapeXml(run.text)}</tspan>`
+        })
+        .join("")
+
+      const opacityAttr = row.dimmed ? ' opacity="0.65"' : ""
+      parts.push(
+        `<text x="${textX}" y="${rowCenterY}" text-anchor="${textAnchor}" dominant-baseline="central" font-family="${escapeXml(font)}" font-size="${row.fontSize}" fill="${escapeXml(textColor)}"${opacityAttr}>${tspans}</text>`,
+      )
+    }
+
+    cursorY += row.height
+  }
+
+  return parts.join("")
 }
 
 async function urlToDataUrl(url: string): Promise<string | null> {
@@ -444,19 +828,8 @@ export function buildBoardSvg(
       if (hasText && (c.text || "").trim()) {
         const font = getFontCss(c.font_family)
         const fontSize = c.font_size ?? 16
-        const fontWeight = c.font_bold ? "700" : "400"
-        const fontStyle = c.font_italic ? "italic" : "normal"
-        const textDeco = c.font_underline ? "underline" : "none"
-        const textColor = escapeXml(c.text_color || palette.secondaryContent)
-        const align = c.text_align || "center"
-        const textAnchor = align === "left" ? "start" : align === "right" ? "end" : "middle"
-        const textPadX = 12
-        const textX =
-          align === "left"
-            ? left + textPadX
-            : align === "right"
-              ? left + c.width - textPadX
-              : c.x
+        const textColor = c.text_color || palette.secondaryContent
+        const align: TextAlign = c.text_align || "center"
 
         const textAreaTop =
           cardType === "image_text" ? top + padInner + (c.height - padInner * 2) * 0.6 : top + padInner
@@ -464,26 +837,23 @@ export function buildBoardSvg(
           cardType === "image_text"
             ? (c.height - padInner * 2) * 0.4
             : c.height - padInner * 2
-        const textCenterY = textAreaTop + textAreaH / 2
 
-        const lines = wrapTextLines(
-          (c.text || "").trim(),
-          c.width - textPadX * 2,
+        textMarkup = renderCardMarkdownSvg({
+          text: (c.text || "").trim(),
+          left,
+          width: c.width,
+          centerX: c.x,
+          textAreaTop,
+          textAreaH,
           font,
           fontSize,
-          fontWeight,
-          fontStyle,
-        )
-        const lineHeight = fontSize * 1.28
-        const startY = textCenterY - ((lines.length - 1) * lineHeight) / 2
-        const tspans = lines
-          .map(
-            (line, idx) =>
-              `<tspan x="${textX}" y="${startY + idx * lineHeight}">${escapeXml(line)}</tspan>`,
-          )
-          .join("")
-
-        textMarkup = `<text text-anchor="${textAnchor}" dominant-baseline="central" font-family="${escapeXml(font)}" font-size="${fontSize}" font-weight="${fontWeight}" font-style="${fontStyle}" text-decoration="${textDeco}" fill="${textColor}">${tspans}</text>`
+          baseBold: Boolean(c.font_bold),
+          baseItalic: Boolean(c.font_italic),
+          baseUnderline: Boolean(c.font_underline),
+          textColor,
+          linkColor: palette.primary,
+          align,
+        })
       }
 
       return `<g opacity="${opacity}">
